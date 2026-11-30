@@ -1,14 +1,22 @@
 //! Termonet binary entry point.
 
 use std::env;
+#[cfg(feature = "registry")]
 use std::io::{BufRead, Write};
-use std::path::{Path, PathBuf};
+#[cfg(feature = "registry")]
+use std::path::Path;
+#[cfg(feature = "tui")]
+use std::path::PathBuf;
+#[cfg(any(feature = "registry", feature = "tui"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 use termonet::cli::{CliArgs, run_cli_mode_with_context};
 use termonet::config::AppConfig;
+#[cfg(feature = "tui")]
 use termonet::core::GeneratedPalette;
 use termonet::error::{Result, TermonetError};
+#[cfg(feature = "registry")]
 use termonet::registry::{AutoUpdateOutcome, CatalogStatus, RegistryService, RegistryTransport};
+#[cfg(feature = "tui")]
 use termonet::tui::{AppState, run_tui};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -40,59 +48,175 @@ enum CliAction {
     },
 }
 
-fn print_help() {
-    println!("Termonet v{}", env!("CARGO_PKG_VERSION"));
-    println!("Usage: termonet [OPTIONS] [WALLPAPER_PATH]");
-    println!("\nHeadless / Automation Options:");
-    println!(
-        "  -a, --apply              Headless mode: apply theme from active wallpaper and exit"
-    );
-    println!("  -f, --force              Force re-application or overwrite locally edited rules");
-    println!(
-        "  -c, --color <HEX>        Generate palette directly from seed HEX color (e.g. '#385e72')"
-    );
-    println!("      --toggle-theme       Instantly toggle between dark and light themes and apply");
-    println!("      --theme <MODE>       Set and apply theme mode ('dark' or 'light')");
-    println!("\nRegistry & Template Management:");
-    println!("      --list-rules         List installed, local custom, and repository programs");
-    println!(
-        "      --install <ID>       Install rule & template from repository (supports repo/id)"
-    );
-    println!("      --remove-rule <ID>   Uninstall a registry-managed rule & template");
-    println!("      --update-rules       Sync repositories and update unmodified installed rules");
-    println!("      --reset-rules        Force-reset tracked rules to upstream (creates .bak)");
-    println!("      --sync-repos         Refresh cached repository indexes without installing");
-    println!("  -y, --yes                Confirm install/remove prompts non-interactively");
-    println!("\nGeneral Options:");
-    println!("  -w, --wallpaper <PATH>   Path to wallpaper image (PNG, JPG, GIF, WebP)");
-    println!("  -i, --wizard, --init     Launch first-run configuration wizard");
-    println!("      --no-backup          Disable creation of backup copies (.bak, .original)");
-    println!("      --backup             Enable creation of backup copies (.bak, .original)");
-    println!("      --debug-wallpaper    Print active wallpaper managers diagnostic report");
-    println!("  -V, --version            Print version information");
-    println!("  -h, --help               Print help information");
-    println!("\nTUI Controls:");
-    println!("  Left / Right (h / l)     Switch between steps / windows (1..4)");
-    println!("  1, 2, 3, 4               Jump directly to specific step");
-    println!("  Up / Down (k / j)        Navigate programs and hooks list");
-    println!("  Space                    Toggle program/hook or install available [↓] program");
-    println!("  u                        Sync repositories and update installed rules (in Step 2)");
-    println!("  d / Delete               Remove downloaded registry program files (in Step 2)");
-    println!("  Enter                    Apply theme (in Step 4) / Toggle or save (in Wizard)");
-    println!(
-        "  Tab / m                  Cycle active monitor wallpapers (in Step 1, multi-monitor)"
-    );
-    println!("  w / o                    Enter manual wallpaper path (in Step 1)");
-    println!("  r                        Auto-detect wallpaper from active daemon (in Step 1)");
-    println!("  s / F2                   Open settings wizard");
-    println!("  q / Esc                  Quit");
+/// Formats the binary version string alongside active Cargo feature flags.
+pub fn format_version_string() -> String {
+    let flags = [
+        ("tui", cfg!(feature = "tui")),
+        ("registry", cfg!(feature = "registry")),
+        ("images", cfg!(feature = "images")),
+        ("wallpaper", cfg!(feature = "wallpaper")),
+        ("wayland", cfg!(feature = "wayland")),
+        ("x11", cfg!(feature = "x11")),
+        ("de", cfg!(feature = "de")),
+    ];
+    let rendered: Vec<String> = flags
+        .into_iter()
+        .map(|(name, enabled)| {
+            let prefix = if enabled { '+' } else { '-' };
+            format!("{prefix}{name}")
+        })
+        .collect();
+    format!(
+        "termonet {} ({})",
+        env!("CARGO_PKG_VERSION"),
+        rendered.join(" ")
+    )
 }
 
+fn format_help_string() -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("Termonet v{}", env!("CARGO_PKG_VERSION")));
+    if cfg!(feature = "images") {
+        lines.push("Usage: termonet [OPTIONS] [WALLPAPER_PATH]".to_string());
+    } else {
+        lines.push("Usage: termonet [OPTIONS]".to_string());
+    }
+
+    lines.push(String::new());
+    lines.push("Headless / Automation Options:".to_string());
+    if cfg!(feature = "images") {
+        lines.push(
+            "  -a, --apply              Headless mode: apply theme from active wallpaper and exit"
+                .to_string(),
+        );
+    } else {
+        lines.push(
+            "  -a, --apply              Headless mode: apply theme (requires -c/--color) and exit"
+                .to_string(),
+        );
+    }
+    lines.push(
+        "  -f, --force              Force re-application or overwrite locally edited rules"
+            .to_string(),
+    );
+    lines.push(
+        "  -c, --color <HEX>        Generate palette directly from seed HEX color (e.g. '#385e72')"
+            .to_string(),
+    );
+    lines.push(
+        "      --toggle-theme       Instantly toggle between dark and light themes and apply"
+            .to_string(),
+    );
+    lines.push(
+        "      --theme <MODE>       Set and apply theme mode ('dark' or 'light')".to_string(),
+    );
+
+    #[cfg(feature = "registry")]
+    {
+        lines.push(String::new());
+        lines.push("Registry & Template Management:".to_string());
+        lines.push(
+            "      --list-rules         List installed, local custom, and repository programs"
+                .to_string(),
+        );
+        lines.push(
+            "      --install <ID>       Install rule & template from repository (supports repo/id)"
+                .to_string(),
+        );
+        lines.push(
+            "      --remove-rule <ID>   Uninstall a registry-managed rule & template".to_string(),
+        );
+        lines.push(
+            "      --update-rules       Sync repositories and update unmodified installed rules"
+                .to_string(),
+        );
+        lines.push(
+            "      --reset-rules        Force-reset tracked rules to upstream (creates .bak)"
+                .to_string(),
+        );
+        lines.push(
+            "      --sync-repos         Refresh cached repository indexes without installing"
+                .to_string(),
+        );
+        lines.push(
+            "  -y, --yes                Confirm install/remove prompts non-interactively"
+                .to_string(),
+        );
+    }
+
+    lines.push(String::new());
+    lines.push("General Options:".to_string());
+    #[cfg(feature = "images")]
+    lines.push(
+        "  -w, --wallpaper <PATH>   Path to wallpaper image (PNG, JPG, GIF, WebP)".to_string(),
+    );
+    #[cfg(feature = "tui")]
+    lines.push("  -i, --wizard, --init     Launch first-run configuration wizard".to_string());
+    lines.push(
+        "      --no-backup          Disable creation of backup copies (.bak, .original)"
+            .to_string(),
+    );
+    lines.push(
+        "      --backup             Enable creation of backup copies (.bak, .original)".to_string(),
+    );
+    #[cfg(feature = "wallpaper")]
+    lines.push(
+        "      --debug-wallpaper    Print active wallpaper managers diagnostic report".to_string(),
+    );
+    lines.push("  -V, --version            Print version information".to_string());
+    lines.push("  -h, --help               Print help information".to_string());
+
+    #[cfg(feature = "tui")]
+    {
+        lines.push(String::new());
+        lines.push("TUI Controls:".to_string());
+        lines.push("  Left / Right (h / l)     Switch between steps / windows (1..4)".to_string());
+        lines.push("  1, 2, 3, 4               Jump directly to specific step".to_string());
+        lines.push("  Up / Down (k / j)        Navigate programs and hooks list".to_string());
+        lines.push(
+            "  Space                    Toggle program/hook or install available [↓] program"
+                .to_string(),
+        );
+        lines.push(
+            "  u                        Sync repositories and update installed rules (in Step 2)"
+                .to_string(),
+        );
+        lines.push(
+            "  d / Delete               Remove downloaded registry program files (in Step 2)"
+                .to_string(),
+        );
+        lines.push(
+            "  Enter                    Apply theme (in Step 4) / Toggle or save (in Wizard)"
+                .to_string(),
+        );
+        lines.push(
+            "  Tab / m                  Cycle active monitor wallpapers (in Step 1, multi-monitor)"
+                .to_string(),
+        );
+        lines
+            .push("  w / o                    Enter manual wallpaper path (in Step 1)".to_string());
+        lines.push(
+            "  r                        Auto-detect wallpaper from active daemon (in Step 1)"
+                .to_string(),
+        );
+        lines.push("  s / F2                   Open settings wizard".to_string());
+        lines.push("  q / Esc                  Quit".to_string());
+    }
+
+    lines.join("\n")
+}
+
+fn print_help() {
+    println!("{}", format_help_string());
+}
+
+#[cfg(any(feature = "registry", test))]
 #[must_use]
 fn should_run_weekly_auto_update(cli_args: &CliArgs) -> bool {
     cli_args.apply && !cli_args.toggle_theme && cli_args.theme.is_none()
 }
 
+#[cfg(any(feature = "registry", feature = "tui"))]
 fn current_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -108,6 +232,7 @@ fn apply_backup_flags(cfg: &mut AppConfig, no_backup: bool, backup: bool) {
     }
 }
 
+#[cfg(feature = "registry")]
 fn handle_list_rules() -> Result<()> {
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
@@ -176,6 +301,7 @@ fn handle_list_rules() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "registry")]
 fn handle_sync_repos() -> Result<()> {
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
@@ -187,6 +313,7 @@ fn handle_sync_repos() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "registry")]
 #[allow(clippy::too_many_arguments)]
 fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     service: &RegistryService<T>,
@@ -259,6 +386,7 @@ fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     Ok(true)
 }
 
+#[cfg(feature = "registry")]
 fn execute_remove_rule_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     service: &RegistryService<T>,
     id: &str,
@@ -294,6 +422,7 @@ fn execute_remove_rule_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     Ok(true)
 }
 
+#[cfg(feature = "registry")]
 fn handle_update_rules(force: bool, no_backup: bool, backup: bool) -> Result<()> {
     let mut cfg = AppConfig::load()?.unwrap_or_default();
     apply_backup_flags(&mut cfg, no_backup, backup);
@@ -344,7 +473,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliAction> {
     while i < args.len() {
         match args[i].as_str() {
             "-V" | "--version" => {
-                println!("termonet {}", env!("CARGO_PKG_VERSION"));
+                println!("{}", format_version_string());
                 return Ok(CliAction::Exit);
             }
             "-h" | "--help" => {
@@ -532,6 +661,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliAction> {
     })
 }
 
+#[cfg(feature = "tui")]
 fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> Option<PathBuf> {
     if let Some(cli_p) = cli_wallpaper {
         let p = termonet::config::paths::AppPaths::expand_tilde(cli_p);
@@ -542,6 +672,7 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
         return None;
     }
 
+    #[cfg(feature = "wallpaper")]
     let wp = if state.config.wallpaper_backend != termonet::config::WallpaperBackend::Manual {
         if let Ok(monitors) = termonet::wallpaper::get_wallpaper_monitors(
             &state.config.wallpaper_backend,
@@ -574,6 +705,9 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
         None
     };
 
+    #[cfg(not(feature = "wallpaper"))]
+    let wp: Option<PathBuf> = None;
+
     wp.or_else(|| {
         state
             .config
@@ -584,18 +718,28 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
     })
 }
 
-fn main() -> Result<()> {
-    let args: Vec<String> = env::args().collect();
-    let (cli_args, wallpaper_path, force_wizard) = match parse_cli_args(&args)? {
+#[cfg(not(feature = "tui"))]
+fn tui_disabled_error() -> TermonetError {
+    TermonetError::Config(
+        "Interactive TUI mode requires the 'tui' feature to be enabled (pass -a/--apply with -c/--color or -w/--wallpaper for headless mode)"
+            .to_string(),
+    )
+}
+
+fn dispatch_action(action: CliAction) -> Result<()> {
+    let (cli_args, wallpaper_path, force_wizard) = match action {
         CliAction::Exit => return Ok(()),
+        #[cfg(feature = "registry")]
         CliAction::ListRules => {
             handle_list_rules()?;
             return Ok(());
         }
+        #[cfg(feature = "registry")]
         CliAction::SyncRepos => {
             handle_sync_repos()?;
             return Ok(());
         }
+        #[cfg(feature = "registry")]
         CliAction::Install {
             specs,
             yes,
@@ -625,6 +769,7 @@ fn main() -> Result<()> {
             )?;
             return Ok(());
         }
+        #[cfg(feature = "registry")]
         CliAction::RemoveRule { id, yes } => {
             let service = RegistryService::from_system_paths()?;
             let mut cfg = AppConfig::load()?.unwrap_or_default();
@@ -644,6 +789,7 @@ fn main() -> Result<()> {
             )?;
             return Ok(());
         }
+        #[cfg(feature = "registry")]
         CliAction::UpdateRules {
             force,
             no_backup,
@@ -652,10 +798,31 @@ fn main() -> Result<()> {
             handle_update_rules(force, no_backup, backup)?;
             return Ok(());
         }
+        #[cfg(not(feature = "registry"))]
+        CliAction::ListRules
+        | CliAction::SyncRepos
+        | CliAction::Install { .. }
+        | CliAction::RemoveRule { .. }
+        | CliAction::UpdateRules { .. } => {
+            return Err(TermonetError::Config(
+                "Registry management commands require the 'registry' feature to be enabled"
+                    .to_string(),
+            ));
+        }
         CliAction::DebugWallpaper => {
-            let report = termonet::wallpaper::provider::run_all_diagnostics();
-            println!("{report}");
-            return Ok(());
+            #[cfg(feature = "wallpaper")]
+            {
+                let report = termonet::wallpaper::provider::run_all_diagnostics();
+                println!("{report}");
+                return Ok(());
+            }
+            #[cfg(not(feature = "wallpaper"))]
+            {
+                return Err(TermonetError::Config(
+                    "Wallpaper diagnostics (--debug-wallpaper) require the 'wallpaper' feature to be enabled"
+                        .to_string(),
+                ));
+            }
         }
         CliAction::Run {
             cli_args,
@@ -664,13 +831,31 @@ fn main() -> Result<()> {
         } => (cli_args, wallpaper_path, force_wizard),
     };
 
+    #[cfg(not(feature = "images"))]
+    if wallpaper_path.is_some() || cli_args.wallpaper.is_some() {
+        return Err(TermonetError::Config(
+            "Wallpaper image support (-w/--wallpaper) requires the 'images' feature to be enabled"
+                .to_string(),
+        ));
+    }
+
+    let is_headless = cli_args.apply || cli_args.toggle_theme || cli_args.theme.is_some();
+
+    #[cfg(not(feature = "tui"))]
+    if !is_headless {
+        let _ = (wallpaper_path, force_wizard);
+        return Err(tui_disabled_error());
+    }
+
     let loaded_config = AppConfig::load()?;
+    #[cfg(feature = "tui")]
     let is_first_run = loaded_config.is_none();
     let mut config = loaded_config.unwrap_or_default();
     apply_backup_flags(&mut config, cli_args.no_backup, cli_args.backup);
 
     // 1. Fast-path check for headless CLI mode (skip registry network checks on --toggle-theme / --theme)
-    if cli_args.apply || cli_args.toggle_theme || cli_args.theme.is_some() {
+    if is_headless {
+        #[cfg(feature = "registry")]
         if should_run_weekly_auto_update(&cli_args)
             && let Ok(service) = RegistryService::from_system_paths()
         {
@@ -694,72 +879,96 @@ fn main() -> Result<()> {
     }
 
     // 2. Interactive TUI mode
-    let mut state = if force_wizard || is_first_run {
-        AppState::new_wizard(config)
-    } else {
-        AppState::new(config)
-    };
+    #[cfg(feature = "tui")]
+    {
+        let mut state = if force_wizard || is_first_run {
+            AppState::new_wizard(config)
+        } else {
+            AppState::new(config)
+        };
 
-    if let Ok(service) = RegistryService::from_system_paths() {
-        let _ = service.ensure_default_repo_config();
-        let _ = service.adopt_legacy_v1_5_assets();
-        state.set_registry(std::sync::Arc::new(service));
-        state.run_startup_auto_update(current_epoch_secs());
-        state.refresh_catalog();
-    }
+        #[cfg(feature = "registry")]
+        if let Ok(service) = RegistryService::from_system_paths() {
+            let _ = service.ensure_default_repo_config();
+            let _ = service.adopt_legacy_v1_5_assets();
+            state.set_registry(std::sync::Arc::new(service));
+            state.run_startup_auto_update(current_epoch_secs());
+            state.refresh_catalog();
+        }
 
-    let resolved_wallpaper = if cli_args.color.is_none() {
-        resolve_tui_wallpaper(&mut state, wallpaper_path.as_deref())
-    } else {
-        None
-    };
+        let resolved_wallpaper = if cli_args.color.is_none() {
+            resolve_tui_wallpaper(&mut state, wallpaper_path.as_deref())
+        } else {
+            None
+        };
 
-    if let Some(ref hex_str) = cli_args.color {
-        let color = termonet::core::RgbColor::from_hex(hex_str)?;
-        let palette = GeneratedPalette::from_seed_color(color.into());
-        state.palette = Some(palette);
-        state.custom_seed_color = Some(color);
-        state.wallpaper_path = None;
-    } else if let Some(path) = resolved_wallpaper {
-        match GeneratedPalette::from_image_path(&path) {
-            Ok(palette) => {
-                state.palette = Some(palette);
-                state.wallpaper_path = Some(path.display().to_string());
-                state.custom_seed_color = None;
+        if let Some(ref hex_str) = cli_args.color {
+            let color = termonet::core::RgbColor::from_hex(hex_str)?;
+            let palette = GeneratedPalette::from_seed_color(color.into());
+            state.palette = Some(palette);
+            state.custom_seed_color = Some(color);
+            state.wallpaper_path = None;
+        } else if let Some(path) = resolved_wallpaper {
+            #[cfg(feature = "images")]
+            match GeneratedPalette::from_image_path(&path) {
+                Ok(palette) => {
+                    state.palette = Some(palette);
+                    state.wallpaper_path = Some(path.display().to_string());
+                    state.custom_seed_color = None;
+                }
+                Err(e) => {
+                    state.status_message = Some(format!(
+                        "Failed to load wallpaper {}: {}",
+                        path.display(),
+                        e
+                    ));
+                }
             }
-            Err(e) => {
-                state.status_message = Some(format!(
-                    "Failed to load wallpaper {}: {}",
-                    path.display(),
-                    e
-                ));
+            #[cfg(not(feature = "images"))]
+            {
+                let _ = path;
             }
         }
+
+        if state.palette.is_none() {
+            let default_seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
+            let palette = GeneratedPalette::from_seed_color(default_seed);
+            state.palette = Some(palette);
+            state.wallpaper_path = None;
+        }
+
+        // Ensure terminal restores clean screen and normal cursor on unhandled panics
+        let original_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic_info| {
+            let _ = crossterm::terminal::disable_raw_mode();
+            let _ = crossterm::execute!(
+                std::io::stdout(),
+                crossterm::terminal::LeaveAlternateScreen,
+                crossterm::cursor::Show
+            );
+            original_hook(panic_info);
+        }));
+
+        // Launch interactive TUI
+        run_tui(state)?;
+        Ok(())
     }
 
-    if state.palette.is_none() {
-        let default_seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
-        let palette = GeneratedPalette::from_seed_color(default_seed);
-        state.palette = Some(palette);
-        state.wallpaper_path = None;
+    #[cfg(not(feature = "tui"))]
+    {
+        let _ = (wallpaper_path, force_wizard);
+        Err(tui_disabled_error())
     }
+}
 
-    // Ensure terminal restores clean screen and normal cursor on unhandled panics
-    let original_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic_info| {
-        let _ = crossterm::terminal::disable_raw_mode();
-        let _ = crossterm::execute!(
-            std::io::stdout(),
-            crossterm::terminal::LeaveAlternateScreen,
-            crossterm::cursor::Show
-        );
-        original_hook(panic_info);
-    }));
+fn run_with_args(args: &[String]) -> Result<()> {
+    let action = parse_cli_args(args)?;
+    dispatch_action(action)
+}
 
-    // Launch interactive TUI
-    run_tui(state)?;
-
-    Ok(())
+fn main() -> Result<()> {
+    let args: Vec<String> = env::args().collect();
+    run_with_args(&args)
 }
 
 #[cfg(test)]
@@ -903,6 +1112,7 @@ mod tests {
         assert!(!should_run_weekly_auto_update(&CliArgs::default()));
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_cli_install_aborts_without_modifying_config_on_decline_or_error() {
         let temp_dir =
@@ -956,6 +1166,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_cli_install_preview_warning_decline_accept_and_remove() {
         let temp_dir = std::env::temp_dir().join(format!(
@@ -1129,43 +1340,46 @@ mod tests {
         }
 
         // Invalid program ID in --remove-rule must fail before modifying config or filesystem
-        let temp_dir =
-            std::env::temp_dir().join(format!("termonet_cli_stress_rm_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let paths = termonet::registry::RegistryPaths {
-            repos_dir: temp_dir.join("repos"),
-            rules_dir: temp_dir.join("rules"),
-            templates_dir: temp_dir.join("templates"),
-            cache_dir: temp_dir.join("cache"),
-            installed_file: temp_dir.join("installed.toml"),
-            state_file: temp_dir.join("state.toml"),
-        };
-        struct EmptyMock;
-        impl termonet::registry::RegistryTransport for EmptyMock {
-            fn fetch_text(&self, url: &str, _max_bytes: usize) -> Result<String> {
-                Err(termonet::TermonetError::Registry(format!(
-                    "offline mock: {url}"
-                )))
+        #[cfg(feature = "registry")]
+        {
+            let temp_dir =
+                std::env::temp_dir().join(format!("termonet_cli_stress_rm_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            let paths = termonet::registry::RegistryPaths {
+                repos_dir: temp_dir.join("repos"),
+                rules_dir: temp_dir.join("rules"),
+                templates_dir: temp_dir.join("templates"),
+                cache_dir: temp_dir.join("cache"),
+                installed_file: temp_dir.join("installed.toml"),
+                state_file: temp_dir.join("state.toml"),
+            };
+            struct EmptyMock;
+            impl termonet::registry::RegistryTransport for EmptyMock {
+                fn fetch_text(&self, url: &str, _max_bytes: usize) -> Result<String> {
+                    Err(termonet::TermonetError::Registry(format!(
+                        "offline mock: {url}"
+                    )))
+                }
             }
+            let svc = RegistryService::with_paths_and_transport(paths, EmptyMock, "1.6.0".into());
+            let mut cfg = AppConfig::default();
+            let cfg_file = temp_dir.join("config.toml");
+            let mut input = std::io::Cursor::new(b"");
+            let mut output = Vec::new();
+            assert!(
+                execute_remove_rule_with_io(
+                    &svc,
+                    "../etc/passwd",
+                    true,
+                    &mut cfg,
+                    &cfg_file,
+                    &mut input,
+                    &mut output,
+                )
+                .is_err()
+            );
+            let _ = std::fs::remove_dir_all(&temp_dir);
         }
-        let svc = RegistryService::with_paths_and_transport(paths, EmptyMock, "1.6.0".into());
-        let mut cfg = AppConfig::default();
-        let cfg_file = temp_dir.join("config.toml");
-        let mut input = std::io::Cursor::new(b"");
-        let mut output = Vec::new();
-        assert!(
-            execute_remove_rule_with_io(
-                &svc,
-                "../etc/passwd",
-                true,
-                &mut cfg,
-                &cfg_file,
-                &mut input,
-                &mut output,
-            )
-            .is_err()
-        );
-        let _ = std::fs::remove_dir_all(&temp_dir);
 
         assert_eq!(
             parse_cli_args(&["termonet".into(), "--help".into()]).unwrap(),
@@ -1175,5 +1389,101 @@ mod tests {
             parse_cli_args(&["termonet".into(), "--version".into()]).unwrap(),
             CliAction::Exit
         );
+    }
+
+    #[test]
+    fn test_format_version_string_lists_all_seven_flags() {
+        let ver = format_version_string();
+        let expected_prefix = format!("termonet {} (", env!("CARGO_PKG_VERSION"));
+        assert!(
+            ver.starts_with(&expected_prefix) && ver.ends_with(')'),
+            "Unexpected version string format: {ver}"
+        );
+
+        for (flag, enabled) in [
+            ("tui", cfg!(feature = "tui")),
+            ("registry", cfg!(feature = "registry")),
+            ("images", cfg!(feature = "images")),
+            ("wallpaper", cfg!(feature = "wallpaper")),
+            ("wayland", cfg!(feature = "wayland")),
+            ("x11", cfg!(feature = "x11")),
+            ("de", cfg!(feature = "de")),
+        ] {
+            let token = format!("{}{flag}", if enabled { '+' } else { '-' });
+            assert!(
+                ver.contains(&token),
+                "Expected '{token}' in version string '{ver}'"
+            );
+        }
+    }
+
+    #[test]
+    fn test_disabled_feature_cli_flags_return_clear_error() {
+        #[cfg(not(feature = "registry"))]
+        for argv in [
+            vec!["termonet", "--install", "kitty"],
+            vec!["termonet", "--list-rules"],
+            vec!["termonet", "--sync-repos"],
+            vec!["termonet", "--remove-rule", "kitty"],
+            vec!["termonet", "--update-rules"],
+            vec!["termonet", "--reset-rules"],
+        ] {
+            let owned: Vec<String> = argv.into_iter().map(str::to_string).collect();
+            let err = run_with_args(&owned).unwrap_err();
+            assert!(
+                matches!(err, TermonetError::Config(ref msg) if msg.contains("registry")),
+                "Expected TermonetError::Config mentioning 'registry' for {owned:?}, got: {err:?}"
+            );
+        }
+
+        #[cfg(not(feature = "wallpaper"))]
+        {
+            let owned = vec!["termonet".to_string(), "--debug-wallpaper".to_string()];
+            let err = run_with_args(&owned).unwrap_err();
+            assert!(
+                matches!(err, TermonetError::Config(ref msg) if msg.contains("wallpaper")),
+                "Expected TermonetError::Config mentioning 'wallpaper', got: {err:?}"
+            );
+        }
+
+        #[cfg(not(feature = "images"))]
+        for argv in [
+            vec!["termonet", "-w", "foo.png"],
+            vec!["termonet", "-a", "-w", "foo.png"],
+        ] {
+            let owned: Vec<String> = argv.into_iter().map(str::to_string).collect();
+            let err = run_with_args(&owned).unwrap_err();
+            assert!(
+                matches!(err, TermonetError::Config(ref msg) if msg.contains("images")),
+                "Expected TermonetError::Config mentioning 'images' for {owned:?}, got: {err:?}"
+            );
+        }
+
+        #[cfg(not(feature = "tui"))]
+        for argv in [vec!["termonet"], vec!["termonet", "--wizard"]] {
+            let owned: Vec<String> = argv.into_iter().map(str::to_string).collect();
+            let err = run_with_args(&owned).unwrap_err();
+            assert!(
+                matches!(err, TermonetError::Config(ref msg) if msg.contains("tui")),
+                "Expected TermonetError::Config mentioning 'tui' for {owned:?}, got: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_help_output_matches_enabled_features() {
+        let help = format_help_string();
+        assert!(help.contains("--apply"));
+        assert!(help.contains("--color"));
+        assert!(help.contains("--version"));
+        assert_eq!(help.contains("--list-rules"), cfg!(feature = "registry"));
+        assert_eq!(help.contains("--install"), cfg!(feature = "registry"));
+        assert_eq!(help.contains("--wallpaper"), cfg!(feature = "images"));
+        assert_eq!(
+            help.contains("--debug-wallpaper"),
+            cfg!(feature = "wallpaper")
+        );
+        assert_eq!(help.contains("--wizard"), cfg!(feature = "tui"));
+        assert_eq!(help.contains("TUI Controls:"), cfg!(feature = "tui"));
     }
 }

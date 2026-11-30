@@ -16,6 +16,46 @@ pub struct CliArgs {
     pub backup: bool,
 }
 
+/// Resolves the configured wallpaper path when `-w/--wallpaper` is not explicitly provided.
+#[cfg(feature = "images")]
+fn resolve_configured_wallpaper(
+    config: &crate::config::AppConfig,
+) -> crate::error::Result<PathBuf> {
+    #[cfg(feature = "wallpaper")]
+    {
+        crate::wallpaper::get_current_wallpaper(
+            &config.wallpaper_backend,
+            config.manual_wallpaper_path.as_deref(),
+            config.primary_monitor.as_deref(),
+        )
+    }
+    #[cfg(not(feature = "wallpaper"))]
+    {
+        match config.wallpaper_backend {
+            crate::config::WallpaperBackend::Manual => {
+                let raw = config.manual_wallpaper_path.as_deref().ok_or_else(|| {
+                    crate::error::TermonetError::WallpaperNotFound(
+                        "Manual wallpaper path not specified in configuration".into(),
+                    )
+                })?;
+                let expanded = crate::config::paths::AppPaths::expand_tilde(raw);
+                if expanded.exists() {
+                    Ok(expanded)
+                } else {
+                    Err(crate::error::TermonetError::WallpaperNotFound(format!(
+                        "Manual wallpaper file not found: {}",
+                        expanded.display()
+                    )))
+                }
+            }
+            _ => Err(crate::error::TermonetError::Config(
+                "Wallpaper auto-detection requires the 'wallpaper' feature to be enabled (pass -w <PATH> or set wallpaper_backend = \"manual\")"
+                    .to_string(),
+            )),
+        }
+    }
+}
+
 /// Executes headless apply without TUI if `--apply`, `--toggle-theme`, or `--theme` is passed.
 /// Returns `Ok(true)` if headless mode was executed, `Ok(false)` if interactive TUI should proceed.
 pub fn run_cli_mode(args: &CliArgs) -> crate::error::Result<bool> {
@@ -108,85 +148,45 @@ pub fn run_cli_mode_with_context(
         }
         let palette = crate::core::GeneratedPalette::from_seed_color(rgb.into());
         (palette, src)
-    } else if (args.toggle_theme || args.theme.is_some()) && args.wallpaper.is_none() {
-        if cached_wallpaper_still_exists
-            && let Some(ref cached_hex) = cache.last_seed_color
-            && let Ok(rgb) = crate::core::RgbColor::from_hex(cached_hex)
-        {
-            let source = match fallback_wall_buf.as_deref() {
-                Some(p) => crate::config::CacheSource::Wallpaper(p),
-                None => crate::config::CacheSource::Color(rgb),
-            };
-            if !args.force
-                && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref())
-            {
-                println!("Theme is already up to date.");
-                return Ok(true);
-            }
-            let palette = crate::core::GeneratedPalette::from_seed_color(rgb.into());
-            (palette, source)
-        } else {
-            // No valid cached seed/wallpaper -> fallback to active wallpaper
-            #[cfg(feature = "wallpaper")]
-            {
-                let wp = crate::wallpaper::get_current_wallpaper(
-                    &config.wallpaper_backend,
-                    config.manual_wallpaper_path.as_deref(),
-                    config.primary_monitor.as_deref(),
-                )?;
-                let wp_path = wallpaper_path_buf.insert(wp).as_path();
-                let source = crate::config::CacheSource::Wallpaper(wp_path);
-                if !args.force
-                    && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref())
-                {
-                    println!(
-                        "Theme is already up to date with active wallpaper: {}",
-                        wp_path.display()
-                    );
-                    return Ok(true);
-                }
-                let palette = crate::core::GeneratedPalette::from_image_path(wp_path)?;
-                (palette, source)
-            }
-            #[cfg(not(feature = "wallpaper"))]
-            {
-                return Err(crate::error::TermonetError::Config(
-                    "Wallpaper auto-detection requires the 'wallpaper' feature to be enabled"
-                        .to_string(),
-                ));
-            }
-        }
-    } else {
-        // Standard wallpaper-based apply
-        let wp: PathBuf = if let Some(ref manual) = args.wallpaper {
-            let p = crate::config::paths::AppPaths::expand_tilde(manual);
-            if !p.exists() {
-                return Err(crate::error::TermonetError::WallpaperNotFound(format!(
-                    "Specified wallpaper not found: {}",
-                    p.display()
-                )));
-            }
-            p
-        } else {
-            #[cfg(feature = "wallpaper")]
-            {
-                crate::wallpaper::get_current_wallpaper(
-                    &config.wallpaper_backend,
-                    config.manual_wallpaper_path.as_deref(),
-                    config.primary_monitor.as_deref(),
-                )?
-            }
-            #[cfg(not(feature = "wallpaper"))]
-            {
-                return Err(crate::error::TermonetError::Config(
-                    "Wallpaper auto-detection requires the 'wallpaper' feature to be enabled"
-                        .to_string(),
-                ));
-            }
+    } else if (args.toggle_theme || args.theme.is_some())
+        && args.wallpaper.is_none()
+        && cached_wallpaper_still_exists
+        && let Some(ref cached_hex) = cache.last_seed_color
+        && let Ok(rgb) = crate::core::RgbColor::from_hex(cached_hex)
+    {
+        let source = match fallback_wall_buf.as_deref() {
+            Some(p) => crate::config::CacheSource::Wallpaper(p),
+            None => crate::config::CacheSource::Color(rgb),
         };
-
+        if !args.force && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref()) {
+            println!("Theme is already up to date.");
+            return Ok(true);
+        }
+        let palette = crate::core::GeneratedPalette::from_seed_color(rgb.into());
+        (palette, source)
+    } else {
+        #[cfg(not(feature = "images"))]
+        {
+            return Err(crate::error::TermonetError::Config(
+                "Image palette extraction requires the 'images' feature to be enabled (use -c/--color <HEX> instead)"
+                    .to_string(),
+            ));
+        }
         #[cfg(feature = "images")]
         {
+            let wp: PathBuf = if let Some(ref manual) = args.wallpaper {
+                let p = crate::config::paths::AppPaths::expand_tilde(manual);
+                if !p.exists() {
+                    return Err(crate::error::TermonetError::WallpaperNotFound(format!(
+                        "Specified wallpaper not found: {}",
+                        p.display()
+                    )));
+                }
+                p
+            } else {
+                resolve_configured_wallpaper(&config)?
+            };
+
             let wp_path = wallpaper_path_buf.insert(wp).as_path();
             let source = crate::config::CacheSource::Wallpaper(wp_path);
             if !args.force
@@ -202,13 +202,6 @@ pub fn run_cli_mode_with_context(
             println!("Generating Material You palette for: {}", wp_path.display());
             let palette = crate::core::GeneratedPalette::from_image_path(wp_path)?;
             (palette, source)
-        }
-        #[cfg(not(feature = "images"))]
-        {
-            let _ = wp;
-            return Err(crate::error::TermonetError::Config(
-                "Image palette extraction requires the 'images' feature to be enabled".to_string(),
-            ));
         }
     };
 
@@ -437,5 +430,136 @@ mod tests {
         assert_eq!(persisted.tui_theme, crate::config::TuiTheme::Dark);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_cli_color_mode_works_without_images_or_wallpaper() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "termonet_test_cli_color_headless_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let state_file = temp_dir.join("state.toml");
+
+        let args = CliArgs {
+            apply: true,
+            force: true,
+            color: Some("#385e72".to_string()),
+            ..Default::default()
+        };
+
+        let config = crate::config::AppConfig {
+            enabled_programs: Vec::new(),
+            ..Default::default()
+        };
+
+        let res =
+            run_cli_mode_with_context(&args, config, Some(Vec::new()), Some(&state_file), None);
+        assert!(res.unwrap());
+
+        let cache = AppStateCache::load_from_path(&state_file).unwrap();
+        assert_eq!(cache.last_seed_color.as_deref(), Some("#385e72"));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(all(feature = "images", not(feature = "wallpaper")))]
+    #[test]
+    fn test_cli_manual_backend_works_without_wallpaper_feature() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "termonet_test_cli_manual_no_wp_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let state_file = temp_dir.join("state.toml");
+        let img_path = temp_dir.join("wall.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([0x38, 0x5e, 0x72, 0xff]))
+            .save(&img_path)
+            .unwrap();
+
+        let args = CliArgs {
+            apply: true,
+            force: true,
+            ..Default::default()
+        };
+
+        let config = crate::config::AppConfig {
+            enabled_programs: Vec::new(),
+            wallpaper_backend: crate::config::WallpaperBackend::Manual,
+            manual_wallpaper_path: Some(img_path.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+
+        let res =
+            run_cli_mode_with_context(&args, config, Some(Vec::new()), Some(&state_file), None);
+        assert!(
+            res.is_ok(),
+            "Manual backend should succeed without wallpaper feature: {:?}",
+            res
+        );
+        assert!(res.unwrap());
+
+        let auto_config = crate::config::AppConfig {
+            enabled_programs: Vec::new(),
+            wallpaper_backend: crate::config::WallpaperBackend::Auto,
+            ..Default::default()
+        };
+        let auto_err = run_cli_mode_with_context(
+            &args,
+            auto_config,
+            Some(Vec::new()),
+            Some(&state_file),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            auto_err.to_string().contains("wallpaper"),
+            "Expected error mentioning wallpaper, got: {auto_err}"
+        );
+
+        let missing_manual_config = crate::config::AppConfig {
+            enabled_programs: Vec::new(),
+            wallpaper_backend: crate::config::WallpaperBackend::Manual,
+            manual_wallpaper_path: Some(
+                temp_dir.join("missing.png").to_string_lossy().into_owned(),
+            ),
+            ..Default::default()
+        };
+        let missing_err = run_cli_mode_with_context(
+            &args,
+            missing_manual_config,
+            Some(Vec::new()),
+            Some(&state_file),
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            missing_err,
+            crate::error::TermonetError::WallpaperNotFound(_)
+        ));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(not(feature = "images"))]
+    #[test]
+    fn test_cli_wallpaper_flag_errors_without_images_feature() {
+        let args = CliArgs {
+            apply: true,
+            wallpaper: Some("wall.png".to_string()),
+            ..Default::default()
+        };
+        let config = crate::config::AppConfig {
+            enabled_programs: Vec::new(),
+            ..Default::default()
+        };
+        let err =
+            run_cli_mode_with_context(&args, config, Some(Vec::new()), None, None).unwrap_err();
+        assert!(
+            err.to_string().contains("images"),
+            "Expected error mentioning images, got: {err}"
+        );
     }
 }
