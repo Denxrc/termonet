@@ -1,31 +1,46 @@
 //! External application template registry management.
 
+#[cfg(feature = "registry")]
 pub mod client;
 pub mod types;
 
+#[cfg(feature = "registry")]
 pub use client::{HttpTransport, MAX_ASSET_BYTES, MAX_MANIFEST_BYTES, RegistryTransport};
+pub use types::{CatalogEntry, CatalogStatus};
+#[cfg(feature = "registry")]
 pub use types::{
-    CatalogEntry, CatalogStatus, InstallPreview, InstalledEntry, InstalledManifest,
-    RegistryManifest, RegistryProgram, RepoConfig, UpdateReport, is_version_compatible,
-    sanitize_relative_repo_path, sanitize_single_filename, sha256_hex, validate_program_id,
+    InstallPreview, InstalledEntry, InstalledManifest, RegistryManifest, RegistryProgram,
+    RepoConfig, UpdateReport, is_version_compatible, sanitize_relative_repo_path,
+    sanitize_single_filename, sha256_hex, validate_program_id,
 };
 
+#[cfg(feature = "registry")]
 use crate::config::{AppConfig, AppPaths, AppStateCache};
+#[cfg(feature = "registry")]
 use crate::error::{Result, TermonetError};
+#[cfg(feature = "registry")]
 use crate::template::{ProgramRule, TemplateEngine, create_safety_backup, safe_write};
+#[cfg(feature = "registry")]
 use std::collections::{HashMap, HashSet};
+#[cfg(feature = "registry")]
 use std::fs;
+#[cfg(feature = "registry")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "registry")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Default official repository identifier.
+#[cfg(feature = "registry")]
 pub const OFFICIAL_REPO_NAME: &str = "official";
 /// Default raw GitHub base URL for the official `termonet-apps` repository.
+#[cfg(feature = "registry")]
 pub const OFFICIAL_REPO_URL: &str = "https://raw.githubusercontent.com/Denxrc/termonet-apps/main";
 /// Weekly auto-update interval in seconds (7 days).
+#[cfg(feature = "registry")]
 pub const WEEKLY_SYNC_INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// Known unmodified SHA-256 checksums for v1.5.2 built-in assets (used for seamless v1.5 -> v1.6 adoption).
+#[cfg(feature = "registry")]
 const LEGACY_V1_5_ASSETS: &[(&str, u32, &str, u32, &str)] = &[
     (
         "hyprland",
@@ -58,6 +73,7 @@ const LEGACY_V1_5_ASSETS: &[(&str, u32, &str, u32, &str)] = &[
 ];
 
 /// Filesystem paths operated on by `RegistryService`.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone)]
 pub struct RegistryPaths {
     pub repos_dir: PathBuf,
@@ -68,6 +84,7 @@ pub struct RegistryPaths {
     pub state_file: PathBuf,
 }
 
+#[cfg(feature = "registry")]
 impl RegistryPaths {
     /// Resolves canonical XDG paths for the active user.
     pub fn from_system() -> Result<Self> {
@@ -83,6 +100,7 @@ impl RegistryPaths {
 }
 
 /// Validated in-memory program package ready to be previewed and committed to disk.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone)]
 pub struct PreparedInstall {
     pub preview: InstallPreview,
@@ -92,6 +110,7 @@ pub struct PreparedInstall {
 }
 
 /// Outcome of the weekly automatic registry update check.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutoUpdateOutcome {
     SkippedDisabled,
@@ -102,6 +121,7 @@ pub enum AutoUpdateOutcome {
 }
 
 /// Trait object interface for registry operations used by the TUI and tests.
+#[cfg(feature = "registry")]
 pub trait RegistryOps: Send + Sync {
     fn sync_indexes(&self) -> Result<Vec<String>>;
     fn sync_indexes_if_empty(&self) -> Result<Vec<String>>;
@@ -125,6 +145,7 @@ pub trait RegistryOps: Send + Sync {
     fn rules_dir(&self) -> &Path;
 }
 
+#[cfg(feature = "registry")]
 impl<T: RegistryTransport> RegistryOps for RegistryService<T> {
     fn sync_indexes(&self) -> Result<Vec<String>> {
         Self::sync_indexes(self)
@@ -178,12 +199,14 @@ impl<T: RegistryTransport> RegistryOps for RegistryService<T> {
 }
 
 /// High-level service managing template repositories, local tracking, and safe installation.
+#[cfg(feature = "registry")]
 pub struct RegistryService<T: RegistryTransport> {
     paths: RegistryPaths,
     transport: T,
     current_version: String,
 }
 
+#[cfg(feature = "registry")]
 impl RegistryService<HttpTransport> {
     /// Constructs a `RegistryService` wired to standard XDG paths and HTTPS transport.
     pub fn from_system_paths() -> Result<Self> {
@@ -195,6 +218,7 @@ impl RegistryService<HttpTransport> {
     }
 }
 
+#[cfg(feature = "registry")]
 fn current_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -202,10 +226,12 @@ fn current_epoch_secs() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(feature = "registry")]
 fn join_repo_url(base_url: &str, rel_path: &str) -> String {
     format!("{}/{}", base_url.trim_end_matches('/'), rel_path)
 }
 
+#[cfg(feature = "registry")]
 fn normalize_rule_template_field(rule_text: &str, expected_template: &str) -> Result<Vec<u8>> {
     let mut table: toml::Table = toml::from_str(rule_text)?;
     let needs_update = table
@@ -225,6 +251,7 @@ fn normalize_rule_template_field(rule_text: &str, expected_template: &str) -> Re
     Ok(serialized.into_bytes())
 }
 
+#[cfg(feature = "registry")]
 fn entry_files_present(paths: &RegistryPaths, entry: &InstalledEntry) -> bool {
     if sanitize_single_filename(&entry.rule_file).is_err()
         || sanitize_single_filename(&entry.template_file).is_err()
@@ -235,6 +262,7 @@ fn entry_files_present(paths: &RegistryPaths, entry: &InstalledEntry) -> bool {
         && paths.templates_dir.join(&entry.template_file).is_file()
 }
 
+#[cfg(feature = "registry")]
 fn is_entry_locally_modified(paths: &RegistryPaths, entry: &InstalledEntry) -> bool {
     if sanitize_single_filename(&entry.rule_file).is_err()
         || sanitize_single_filename(&entry.template_file).is_err()
@@ -254,6 +282,7 @@ fn is_entry_locally_modified(paths: &RegistryPaths, entry: &InstalledEntry) -> b
     rule_modified || tmpl_modified
 }
 
+#[cfg(feature = "registry")]
 fn acquire_lock_file(lock_path: &Path) -> Result<fs::File> {
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;
@@ -268,6 +297,7 @@ fn acquire_lock_file(lock_path: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
+#[cfg(feature = "registry")]
 fn restore_or_remove_file(path: &Path, prev_bytes: Option<&[u8]>) {
     match prev_bytes {
         Some(old) => {
@@ -283,6 +313,7 @@ fn restore_or_remove_file(path: &Path, prev_bytes: Option<&[u8]>) {
     }
 }
 
+#[cfg(feature = "registry")]
 fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let text = std::str::from_utf8(bytes).map_err(|err| {
         TermonetError::Registry(format!(
@@ -294,6 +325,7 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     safe_write(path, text, false)
 }
 
+#[cfg(feature = "registry")]
 impl<T: RegistryTransport> RegistryService<T> {
     /// Constructs a `RegistryService` with explicit paths, transport, and binary semver.
     #[must_use]
@@ -1192,7 +1224,7 @@ impl<T: RegistryTransport> RegistryService<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "registry"))]
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};

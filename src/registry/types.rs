@@ -1,18 +1,24 @@
 //! Registry data models, validation helpers, and version checks.
 
+#[cfg(feature = "registry")]
 use crate::error::{Result, TermonetError};
+#[cfg(feature = "registry")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "registry")]
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "registry")]
 fn default_true() -> bool {
     true
 }
 
+#[cfg(feature = "registry")]
 fn default_schema_version() -> u32 {
     1
 }
 
 /// Repository source definition stored in `~/.config/termonet/repos/*.toml`.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoConfig {
     pub name: String,
@@ -24,6 +30,7 @@ pub struct RepoConfig {
 }
 
 /// Remote `registry.toml` catalog manifest.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistryManifest {
     pub schema_version: u32,
@@ -32,6 +39,7 @@ pub struct RegistryManifest {
 }
 
 /// Single application entry inside `registry.toml`.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistryProgram {
     pub id: String,
@@ -52,6 +60,7 @@ pub struct RegistryProgram {
 }
 
 /// Local manifest tracking registry-installed programs (`~/.local/state/termonet/installed.toml`).
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct InstalledManifest {
     #[serde(default = "default_schema_version")]
@@ -61,6 +70,7 @@ pub struct InstalledManifest {
 }
 
 /// Tracked installation record for a single program.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledEntry {
     pub id: String,
@@ -104,6 +114,7 @@ pub struct CatalogEntry {
 }
 
 /// Pre-flight install preview shown to the user before downloading/writing files.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallPreview {
     pub id: String,
@@ -118,6 +129,7 @@ pub struct InstallPreview {
 }
 
 /// Summary returned by `update_installed()`.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UpdateReport {
     pub updated: Vec<String>,
@@ -128,6 +140,7 @@ pub struct UpdateReport {
 }
 
 /// Validates that a program `id` matches `^[a-z0-9][a-z0-9_-]*$` without path separators.
+#[cfg(feature = "registry")]
 pub fn validate_program_id(id: &str) -> Result<()> {
     if id.is_empty() || id.len() > 64 {
         return Err(TermonetError::Registry(format!(
@@ -149,6 +162,7 @@ pub fn validate_program_id(id: &str) -> Result<()> {
 }
 
 /// Validates a single local filename (no `/`, `\`, `.` or `..` segments).
+#[cfg(feature = "registry")]
 pub fn sanitize_single_filename(name: &str) -> Result<&str> {
     if name.is_empty()
         || name == "."
@@ -165,6 +179,7 @@ pub fn sanitize_single_filename(name: &str) -> Result<&str> {
 }
 
 /// Validates a relative path inside a remote repository (rejects `..`, `\`, leading `/`).
+#[cfg(feature = "registry")]
 pub fn sanitize_relative_repo_path(rel: &str) -> Result<&str> {
     if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') {
         return Err(TermonetError::Registry(format!(
@@ -181,6 +196,7 @@ pub fn sanitize_relative_repo_path(rel: &str) -> Result<&str> {
     Ok(rel)
 }
 
+#[cfg(feature = "registry")]
 fn parse_semver(ver: &str) -> Result<(u64, u64, u64)> {
     let trimmed = ver.trim().strip_prefix('v').unwrap_or(ver.trim());
     let mut parts = trimmed.split('.');
@@ -205,6 +221,7 @@ fn parse_semver(ver: &str) -> Result<(u64, u64, u64)> {
 }
 
 /// Checks whether `current` semver (`major.minor.patch`) satisfies `>= min_required`.
+#[cfg(feature = "registry")]
 pub fn is_version_compatible(min_required: &str, current: &str) -> Result<bool> {
     let req = parse_semver(min_required)?;
     let cur = parse_semver(current)?;
@@ -212,6 +229,7 @@ pub fn is_version_compatible(min_required: &str, current: &str) -> Result<bool> 
 }
 
 /// Computes lowercase hex SHA-256 digest of a byte slice.
+#[cfg(feature = "registry")]
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
@@ -223,7 +241,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "registry"))]
 mod tests {
     use super::*;
 
