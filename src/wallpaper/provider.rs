@@ -1,11 +1,17 @@
 //! Wallpaper provider trait, registry, and concrete providers.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+#[cfg(any(feature = "wayland", feature = "de"))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(any(feature = "wayland", feature = "de"))]
 use std::process::Command;
 
-use crate::error::{Result, TermonetError};
+use crate::error::Result;
+#[cfg(feature = "x11")]
+use crate::error::TermonetError;
 use crate::wallpaper::monitor::MonitorWallpapers;
+#[cfg(any(feature = "de", feature = "x11"))]
 use crate::wallpaper::path::clean_wallpaper_path;
 
 /// Diagnostic inspection details for an individual wallpaper provider.
@@ -38,9 +44,11 @@ pub trait WallpaperProvider: Send + Sync {
 }
 
 /// Provider for `awww` and `swww` daemons.
+#[cfg(feature = "wayland")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AwwwProvider;
 
+#[cfg(feature = "wayland")]
 impl WallpaperProvider for AwwwProvider {
     fn id(&self) -> &'static str {
         "awww"
@@ -102,9 +110,11 @@ impl WallpaperProvider for AwwwProvider {
 }
 
 /// Provider for `hyprpaper`.
+#[cfg(feature = "wayland")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HyprpaperProvider;
 
+#[cfg(feature = "wayland")]
 impl WallpaperProvider for HyprpaperProvider {
     fn id(&self) -> &'static str {
         "hyprpaper"
@@ -186,9 +196,11 @@ impl WallpaperProvider for HyprpaperProvider {
 }
 
 /// Provider for `wpaperd`.
+#[cfg(feature = "wayland")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WpaperdProvider;
 
+#[cfg(feature = "wayland")]
 impl WallpaperProvider for WpaperdProvider {
     fn id(&self) -> &'static str {
         "wpaperd"
@@ -239,9 +251,11 @@ impl WallpaperProvider for WpaperdProvider {
 }
 
 /// Provider for `swaybg`.
+#[cfg(feature = "wayland")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SwaybgProvider;
 
+#[cfg(feature = "wayland")]
 impl WallpaperProvider for SwaybgProvider {
     fn id(&self) -> &'static str {
         "swaybg"
@@ -289,9 +303,11 @@ impl WallpaperProvider for SwaybgProvider {
 }
 
 /// Provider for GNOME Desktop.
+#[cfg(feature = "de")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GnomeProvider;
 
+#[cfg(feature = "de")]
 impl WallpaperProvider for GnomeProvider {
     fn id(&self) -> &'static str {
         "gnome"
@@ -407,9 +423,11 @@ impl WallpaperProvider for GnomeProvider {
 }
 
 /// Provider for KDE Plasma Desktop.
+#[cfg(feature = "de")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KdeProvider;
 
+#[cfg(feature = "de")]
 impl WallpaperProvider for KdeProvider {
     fn id(&self) -> &'static str {
         "kde"
@@ -465,6 +483,7 @@ impl WallpaperProvider for KdeProvider {
 }
 
 /// Tokenizes a shell command line respecting single quotes, double quotes, and backslash escapes.
+#[cfg(feature = "x11")]
 fn shell_tokenize(line: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -530,6 +549,7 @@ fn shell_tokenize(line: &str) -> Vec<String> {
 }
 
 /// Parses `~/.fehbg` script content and extracts the first existing wallpaper file path.
+#[cfg(feature = "x11")]
 #[must_use]
 pub fn parse_fehbg_content(content: &str) -> Option<PathBuf> {
     for line in content.lines() {
@@ -555,9 +575,11 @@ pub fn parse_fehbg_content(content: &str) -> Option<PathBuf> {
 }
 
 /// Provider for feh (X11).
+#[cfg(feature = "x11")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FehProvider;
 
+#[cfg(feature = "x11")]
 impl WallpaperProvider for FehProvider {
     fn id(&self) -> &'static str {
         "feh"
@@ -621,6 +643,7 @@ impl WallpaperProvider for FehProvider {
     }
 }
 
+#[cfg(feature = "x11")]
 fn nitrogen_config_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
@@ -633,6 +656,7 @@ fn nitrogen_config_candidates() -> Vec<PathBuf> {
 }
 
 /// Parses `~/.config/nitrogen/bg-saved.cfg` contents and validates file paths on disk.
+#[cfg(feature = "x11")]
 #[must_use]
 pub fn parse_nitrogen_cfg(content: &str) -> HashMap<String, PathBuf> {
     let mut outputs = HashMap::new();
@@ -653,9 +677,11 @@ pub fn parse_nitrogen_cfg(content: &str) -> HashMap<String, PathBuf> {
 }
 
 /// Provider for nitrogen (X11).
+#[cfg(feature = "x11")]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NitrogenProvider;
 
+#[cfg(feature = "x11")]
 impl WallpaperProvider for NitrogenProvider {
     fn id(&self) -> &'static str {
         "nitrogen"
@@ -716,6 +742,7 @@ impl WallpaperProvider for NitrogenProvider {
 }
 
 /// Helper function to check if a binary exists in system PATH.
+#[cfg(any(feature = "wayland", feature = "de"))]
 fn which(binary: &str) -> bool {
     let Ok(path_var) = std::env::var("PATH") else {
         return false;
@@ -729,19 +756,29 @@ fn which(binary: &str) -> bool {
     false
 }
 
-/// Instantiates and returns a vector of all supported wallpaper providers.
+/// Instantiates and returns a vector of all compiled wallpaper providers.
 #[must_use]
 pub fn all_providers() -> Vec<Box<dyn WallpaperProvider>> {
-    vec![
-        Box::new(AwwwProvider),
-        Box::new(HyprpaperProvider),
-        Box::new(WpaperdProvider),
-        Box::new(SwaybgProvider),
-        Box::new(GnomeProvider),
-        Box::new(KdeProvider),
-        Box::new(FehProvider),
-        Box::new(NitrogenProvider),
-    ]
+    #[allow(unused_mut)]
+    let mut providers: Vec<Box<dyn WallpaperProvider>> = Vec::new();
+    #[cfg(feature = "wayland")]
+    {
+        providers.push(Box::new(AwwwProvider));
+        providers.push(Box::new(HyprpaperProvider));
+        providers.push(Box::new(WpaperdProvider));
+        providers.push(Box::new(SwaybgProvider));
+    }
+    #[cfg(feature = "de")]
+    {
+        providers.push(Box::new(GnomeProvider));
+        providers.push(Box::new(KdeProvider));
+    }
+    #[cfg(feature = "x11")]
+    {
+        providers.push(Box::new(FehProvider));
+        providers.push(Box::new(NitrogenProvider));
+    }
+    providers
 }
 
 /// Runs all provider diagnostics and returns a formatted terminal report.
@@ -774,7 +811,13 @@ pub fn run_all_diagnostics() -> String {
         "\n------------------------------------------------------------------------------\n",
     );
 
-    for provider in all_providers() {
+    let providers = all_providers();
+    if providers.is_empty() {
+        out.push_str("No wallpaper backend providers are compiled in this build.\n");
+        out.push_str("Enable one or more of: wayland, x11, de.\n\n");
+    }
+
+    for provider in providers {
         let diag = provider.query_diagnostic();
         let status = if diag.resolved_monitors.is_some() {
             "✔ ACTIVE & DETECTED"
@@ -818,9 +861,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_all_providers_matches_compiled_features() {
+        let providers = all_providers();
+        let expected_count = if cfg!(feature = "wayland") { 4 } else { 0 }
+            + if cfg!(feature = "de") { 2 } else { 0 }
+            + if cfg!(feature = "x11") { 2 } else { 0 };
+        assert_eq!(providers.len(), expected_count);
+
+        let mut ids = std::collections::HashSet::new();
+        for p in &providers {
+            assert!(ids.insert(p.id()), "Duplicate provider id: {}", p.id());
+        }
+
+        let report = run_all_diagnostics();
+        assert!(report.contains("Termonet Wallpaper Diagnostics"));
+    }
+
+    #[test]
     fn test_all_providers_have_unique_ids() {
         let providers = all_providers();
-        assert_eq!(providers.len(), 8);
+        let expected_count = if cfg!(feature = "wayland") { 4 } else { 0 }
+            + if cfg!(feature = "de") { 2 } else { 0 }
+            + if cfg!(feature = "x11") { 2 } else { 0 };
+        assert_eq!(providers.len(), expected_count);
         let mut ids = std::collections::HashSet::new();
         for p in &providers {
             assert!(ids.insert(p.id()), "Duplicate provider id: {}", p.id());
@@ -831,11 +894,19 @@ mod tests {
     fn test_run_all_diagnostics_produces_report() {
         let report = run_all_diagnostics();
         assert!(report.contains("Termonet Wallpaper Diagnostics"));
-        assert!(report.contains("awww / swww"));
-        assert!(report.contains("hyprpaper"));
-        assert!(report.contains("swaybg"));
+        #[cfg(feature = "wayland")]
+        {
+            assert!(report.contains("awww / swww"));
+            assert!(report.contains("hyprpaper"));
+            assert!(report.contains("swaybg"));
+        }
+        #[cfg(all(not(feature = "wayland"), not(feature = "de"), not(feature = "x11")))]
+        {
+            assert!(report.contains("No wallpaper backend providers are compiled"));
+        }
     }
 
+    #[cfg(feature = "x11")]
     #[test]
     fn test_parse_fehbg_with_shebang_quotes_and_spaces() {
         let temp_dir =
@@ -859,6 +930,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
+    #[cfg(feature = "x11")]
     #[test]
     fn test_parse_nitrogen_cfg() {
         let temp_dir =

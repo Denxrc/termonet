@@ -1,9 +1,11 @@
 //! Wallpaper detection and extraction providers across Wayland, Desktop Environments, and X11.
 
+#[cfg(feature = "de")]
 pub mod de;
 pub mod monitor;
 pub mod path;
 pub mod provider;
+#[cfg(feature = "wayland")]
 pub mod wayland;
 
 pub use monitor::MonitorWallpapers;
@@ -40,6 +42,13 @@ pub fn get_current_wallpaper(
     })
 }
 
+#[cfg(not(all(feature = "wayland", feature = "de", feature = "x11")))]
+fn disabled_backend_error(backend_name: &str, feature: &str) -> TermonetError {
+    TermonetError::WallpaperNotFound(format!(
+        "{backend_name} backend requires the '{feature}' feature to be enabled"
+    ))
+}
+
 /// Discovers wallpaper paths mapped per monitor for the specified backend without resolving a primary monitor.
 pub fn get_wallpaper_monitors(
     backend: &WallpaperBackend,
@@ -63,68 +72,162 @@ pub fn get_wallpaper_monitors(
             }
         }
         WallpaperBackend::Auto => query_auto_monitors(),
-        WallpaperBackend::Awww | WallpaperBackend::Swww => wayland::query_awww_or_swww(),
-        WallpaperBackend::Hyprpaper => wayland::query_hyprpaper(),
-        WallpaperBackend::Swaybg => wayland::query_swaybg(),
-        WallpaperBackend::Wpaperd => wayland::query_wpaperd(),
-        WallpaperBackend::Gnome => de::query_gnome(),
-        WallpaperBackend::Kde => de::query_kde(),
-        WallpaperBackend::Feh => provider::FehProvider.query(),
-        WallpaperBackend::Nitrogen => provider::NitrogenProvider.query(),
+        WallpaperBackend::Awww | WallpaperBackend::Swww => {
+            #[cfg(feature = "wayland")]
+            {
+                wayland::query_awww_or_swww()
+            }
+            #[cfg(not(feature = "wayland"))]
+            {
+                Err(disabled_backend_error("awww/swww", "wayland"))
+            }
+        }
+        WallpaperBackend::Hyprpaper => {
+            #[cfg(feature = "wayland")]
+            {
+                wayland::query_hyprpaper()
+            }
+            #[cfg(not(feature = "wayland"))]
+            {
+                Err(disabled_backend_error("hyprpaper", "wayland"))
+            }
+        }
+        WallpaperBackend::Swaybg => {
+            #[cfg(feature = "wayland")]
+            {
+                wayland::query_swaybg()
+            }
+            #[cfg(not(feature = "wayland"))]
+            {
+                Err(disabled_backend_error("swaybg", "wayland"))
+            }
+        }
+        WallpaperBackend::Wpaperd => {
+            #[cfg(feature = "wayland")]
+            {
+                wayland::query_wpaperd()
+            }
+            #[cfg(not(feature = "wayland"))]
+            {
+                Err(disabled_backend_error("wpaperd", "wayland"))
+            }
+        }
+        WallpaperBackend::Gnome => {
+            #[cfg(feature = "de")]
+            {
+                de::query_gnome()
+            }
+            #[cfg(not(feature = "de"))]
+            {
+                Err(disabled_backend_error("GNOME", "de"))
+            }
+        }
+        WallpaperBackend::Kde => {
+            #[cfg(feature = "de")]
+            {
+                de::query_kde()
+            }
+            #[cfg(not(feature = "de"))]
+            {
+                Err(disabled_backend_error("KDE", "de"))
+            }
+        }
+        WallpaperBackend::Feh => {
+            #[cfg(feature = "x11")]
+            {
+                provider::FehProvider.query()
+            }
+            #[cfg(not(feature = "x11"))]
+            {
+                Err(disabled_backend_error("feh", "x11"))
+            }
+        }
+        WallpaperBackend::Nitrogen => {
+            #[cfg(feature = "x11")]
+            {
+                provider::NitrogenProvider.query()
+            }
+            #[cfg(not(feature = "x11"))]
+            {
+                Err(disabled_backend_error("nitrogen", "x11"))
+            }
+        }
     }
 }
 
 /// Automatically detects all active monitors and wallpapers by concurrently querying supported backends.
 pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .to_uppercase();
-    let is_gnome = desktop.contains("GNOME");
-    let is_kde = desktop.contains("KDE");
-    let is_hyprland =
-        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() || desktop.contains("HYPRLAND");
-    let is_sway = std::env::var_os("SWAYSOCK").is_some() || desktop.contains("SWAY");
+    #[cfg(not(any(feature = "wayland", feature = "de", feature = "x11")))]
+    {
+        Err(TermonetError::WallpaperNotFound(
+            "Automatic wallpaper detection failed: no wallpaper backend features (wayland, x11, de) are enabled".into(),
+        ))
+    }
 
-    // Execute backend detectors concurrently in parallel threads
-    let (res_awww, res_hypr, res_swaybg, res_wpaperd, res_gnome, res_kde) =
-        std::thread::scope(|s| {
-            let h_awww = s.spawn(wayland::query_awww_or_swww);
-            let h_hypr = s.spawn(wayland::query_hyprpaper);
-            let h_swaybg = s.spawn(wayland::query_swaybg);
-            let h_wpaperd = s.spawn(wayland::query_wpaperd);
-            let h_gnome = if is_gnome {
-                Some(s.spawn(de::query_gnome))
-            } else {
-                None
-            };
-            let h_kde = if is_kde {
-                Some(s.spawn(de::query_kde))
-            } else {
-                None
-            };
+    #[cfg(any(feature = "wayland", feature = "de", feature = "x11"))]
+    {
+        #[cfg(any(feature = "wayland", feature = "de"))]
+        {
+            let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+                .unwrap_or_default()
+                .to_uppercase();
+            let is_gnome = desktop.contains("GNOME");
+            let is_kde = desktop.contains("KDE");
+            #[cfg(feature = "wayland")]
+            let is_hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+                || desktop.contains("HYPRLAND");
+            #[cfg(feature = "wayland")]
+            let is_sway = std::env::var_os("SWAYSOCK").is_some() || desktop.contains("SWAY");
 
-            (
-                h_awww.join().unwrap_or_else(|_| {
+            // Execute backend detectors concurrently in parallel threads
+            let prioritized: Vec<Result<MonitorWallpapers>> = std::thread::scope(|s| {
+                #[cfg(feature = "wayland")]
+                let h_awww = s.spawn(wayland::query_awww_or_swww);
+                #[cfg(feature = "wayland")]
+                let h_hypr = s.spawn(wayland::query_hyprpaper);
+                #[cfg(feature = "wayland")]
+                let h_swaybg = s.spawn(wayland::query_swaybg);
+                #[cfg(feature = "wayland")]
+                let h_wpaperd = s.spawn(wayland::query_wpaperd);
+                #[cfg(feature = "de")]
+                let h_gnome = if is_gnome {
+                    Some(s.spawn(de::query_gnome))
+                } else {
+                    None
+                };
+                #[cfg(feature = "de")]
+                let h_kde = if is_kde {
+                    Some(s.spawn(de::query_kde))
+                } else {
+                    None
+                };
+
+                #[cfg(feature = "wayland")]
+                let res_awww = h_awww.join().unwrap_or_else(|_| {
                     Err(TermonetError::WallpaperNotFound(
                         "awww thread panicked".into(),
                     ))
-                }),
-                h_hypr.join().unwrap_or_else(|_| {
+                });
+                #[cfg(feature = "wayland")]
+                let res_hypr = h_hypr.join().unwrap_or_else(|_| {
                     Err(TermonetError::WallpaperNotFound(
                         "hyprpaper thread panicked".into(),
                     ))
-                }),
-                h_swaybg.join().unwrap_or_else(|_| {
+                });
+                #[cfg(feature = "wayland")]
+                let res_swaybg = h_swaybg.join().unwrap_or_else(|_| {
                     Err(TermonetError::WallpaperNotFound(
                         "swaybg thread panicked".into(),
                     ))
-                }),
-                h_wpaperd.join().unwrap_or_else(|_| {
+                });
+                #[cfg(feature = "wayland")]
+                let res_wpaperd = h_wpaperd.join().unwrap_or_else(|_| {
                     Err(TermonetError::WallpaperNotFound(
                         "wpaperd thread panicked".into(),
                     ))
-                }),
-                h_gnome
+                });
+                #[cfg(feature = "de")]
+                let res_gnome = h_gnome
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
                             Err(TermonetError::WallpaperNotFound(
@@ -136,8 +239,9 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                         Err(TermonetError::WallpaperNotFound(
                             "Not in GNOME session".into(),
                         ))
-                    }),
-                h_kde
+                    });
+                #[cfg(feature = "de")]
+                let res_kde = h_kde
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
                             Err(TermonetError::WallpaperNotFound(
@@ -149,74 +253,79 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                         Err(TermonetError::WallpaperNotFound(
                             "Not in KDE session".into(),
                         ))
-                    }),
-            )
-        });
+                    });
 
-    // Determine candidate evaluation order based on active session
-    let prioritized: Vec<Result<MonitorWallpapers>> = if is_gnome {
-        vec![
-            res_gnome,
-            res_awww,
-            res_hypr,
-            res_swaybg,
-            res_wpaperd,
-            res_kde,
-        ]
-    } else if is_kde {
-        vec![
-            res_kde,
-            res_awww,
-            res_hypr,
-            res_swaybg,
-            res_wpaperd,
-            res_gnome,
-        ]
-    } else if is_hyprland {
-        vec![res_awww, res_hypr, res_swaybg, res_wpaperd]
-    } else if is_sway {
-        vec![res_awww, res_swaybg, res_wpaperd, res_hypr]
-    } else {
-        vec![
-            res_awww,
-            res_hypr,
-            res_swaybg,
-            res_wpaperd,
-            res_gnome,
-            res_kde,
-        ]
-    };
+                #[allow(unused_mut)]
+                let mut order = Vec::new();
+                if is_gnome {
+                    #[cfg(feature = "de")]
+                    order.push(res_gnome);
+                    #[cfg(feature = "wayland")]
+                    order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd]);
+                    #[cfg(feature = "de")]
+                    order.push(res_kde);
+                } else if is_kde {
+                    #[cfg(feature = "de")]
+                    order.push(res_kde);
+                    #[cfg(feature = "wayland")]
+                    order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd]);
+                    #[cfg(feature = "de")]
+                    order.push(res_gnome);
+                } else {
+                    #[cfg(feature = "wayland")]
+                    {
+                        if is_hyprland {
+                            order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd]);
+                        } else if is_sway {
+                            order.extend([res_awww, res_swaybg, res_wpaperd, res_hypr]);
+                        } else {
+                            order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd]);
+                            #[cfg(feature = "de")]
+                            order.extend([res_gnome, res_kde]);
+                        }
+                    }
+                    #[cfg(all(not(feature = "wayland"), feature = "de"))]
+                    order.extend([res_gnome, res_kde]);
+                }
+                order
+            });
 
-    for mut monitors in prioritized.into_iter().flatten() {
-        monitors
-            .outputs
-            .retain(|_, p| path::validate_wallpaper_path(p));
-        if !monitors.outputs.is_empty() {
-            return Ok(monitors);
+            for mut monitors in prioritized.into_iter().flatten() {
+                monitors
+                    .outputs
+                    .retain(|_, p| path::validate_wallpaper_path(p));
+                if !monitors.outputs.is_empty() {
+                    return Ok(monitors);
+                }
+            }
         }
-    }
 
-    // Secondary fallbacks for X11 tools (feh, nitrogen)
-    if let Ok(mut monitors) = provider::FehProvider.query() {
-        monitors
-            .outputs
-            .retain(|_, p| path::validate_wallpaper_path(p));
-        if !monitors.outputs.is_empty() {
-            return Ok(monitors);
+        // Secondary fallbacks for X11 tools (feh, nitrogen)
+        #[cfg(feature = "x11")]
+        {
+            if let Ok(mut monitors) = provider::FehProvider.query() {
+                monitors
+                    .outputs
+                    .retain(|_, p| path::validate_wallpaper_path(p));
+                if !monitors.outputs.is_empty() {
+                    return Ok(monitors);
+                }
+            }
+            if let Ok(mut monitors) = provider::NitrogenProvider.query() {
+                monitors
+                    .outputs
+                    .retain(|_, p| path::validate_wallpaper_path(p));
+                if !monitors.outputs.is_empty() {
+                    return Ok(monitors);
+                }
+            }
         }
-    }
-    if let Ok(mut monitors) = provider::NitrogenProvider.query() {
-        monitors
-            .outputs
-            .retain(|_, p| path::validate_wallpaper_path(p));
-        if !monitors.outputs.is_empty() {
-            return Ok(monitors);
-        }
-    }
 
-    Err(TermonetError::WallpaperNotFound(
-        "Automatic wallpaper detection failed: no active wallpapers found from awww/swww, hyprpaper, swaybg, wpaperd, GNOME, KDE, feh, or nitrogen".into(),
-    ))
+        Err(TermonetError::WallpaperNotFound(
+            "Automatic wallpaper detection failed: no active wallpapers found from compiled backends"
+                .into(),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -351,6 +460,77 @@ mod tests {
 
         for h in handles {
             h.join().expect("Concurrent sanitization thread panicked!");
+        }
+    }
+
+    #[test]
+    fn test_disabled_backend_returns_clear_error() {
+        #[cfg(not(feature = "wayland"))]
+        {
+            for backend in [
+                WallpaperBackend::Swww,
+                WallpaperBackend::Awww,
+                WallpaperBackend::Hyprpaper,
+                WallpaperBackend::Wpaperd,
+                WallpaperBackend::Swaybg,
+            ] {
+                let err = get_wallpaper_monitors(&backend, None).unwrap_err();
+                match err {
+                    TermonetError::WallpaperNotFound(msg) => {
+                        assert!(
+                            msg.contains("wayland"),
+                            "Expected 'wayland' in disabled backend error, got: {msg}"
+                        );
+                    }
+                    other => panic!("Expected WallpaperNotFound, got: {other:?}"),
+                }
+            }
+        }
+
+        #[cfg(not(feature = "de"))]
+        {
+            for backend in [WallpaperBackend::Gnome, WallpaperBackend::Kde] {
+                let err = get_wallpaper_monitors(&backend, None).unwrap_err();
+                match err {
+                    TermonetError::WallpaperNotFound(msg) => {
+                        assert!(
+                            msg.contains("de"),
+                            "Expected 'de' in disabled backend error, got: {msg}"
+                        );
+                    }
+                    other => panic!("Expected WallpaperNotFound, got: {other:?}"),
+                }
+            }
+        }
+
+        #[cfg(not(feature = "x11"))]
+        {
+            for backend in [WallpaperBackend::Feh, WallpaperBackend::Nitrogen] {
+                let err = get_wallpaper_monitors(&backend, None).unwrap_err();
+                match err {
+                    TermonetError::WallpaperNotFound(msg) => {
+                        assert!(
+                            msg.contains("x11"),
+                            "Expected 'x11' in disabled backend error, got: {msg}"
+                        );
+                    }
+                    other => panic!("Expected WallpaperNotFound, got: {other:?}"),
+                }
+            }
+        }
+
+        #[cfg(all(not(feature = "wayland"), not(feature = "de"), not(feature = "x11")))]
+        {
+            let err = query_auto_monitors().unwrap_err();
+            match err {
+                TermonetError::WallpaperNotFound(msg) => {
+                    assert!(
+                        !msg.is_empty(),
+                        "Expected non-empty error when no backends are compiled"
+                    );
+                }
+                other => panic!("Expected WallpaperNotFound, got: {other:?}"),
+            }
         }
     }
 }
