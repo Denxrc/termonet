@@ -9,7 +9,7 @@
 **Быстрый и динамический генератор системных тем и палитр Material You для Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.6.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
+[![Release](https://img.shields.io/badge/release-v1.7.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
 [![Rust](https://img.shields.io/badge/rust-edition_2024-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -25,36 +25,93 @@
 
 **Termonet** извлекает доминантные цвета из активных обоев рабочего стола (или заданного HEX-цвета), рассчитывает гармонизированные светлую и тёмную схемы **Material You (Material 3)** вместе с 16-цветной ANSI-палитрой терминала и аккуратно внедряет их в конфиги приложений без повреждения пользовательских настроек. Утилита работает без root-прав и интерпретаторов вроде Python или Node.js, объединяя интерактивный TUI на `ratatui` и автономный CLI со скоростью отклика < 5 мс.
 
-> **Статус (`v1.6.0`)**: Интерактивный 4-шаговый TUI и мастер настройки, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), шаблонизатор MiniJinja и headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Статус (`v1.7.0`)**: Интерактивный 4-шаговый TUI и мастер настройки, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
-## ▸ Быстрый старт
+## ▸ Установка
 
-Скачайте готовый статический бинарник (`x86_64` или `aarch64`, без привязки к версии `glibc`), проверьте контрольную сумму и запустите Termonet:
+### Готовый статический бинарник
+
+Скачайте готовый статический архив для Linux (`x86_64` или `aarch64`, без привязки к версии `glibc`, собран со всеми 7 флагами по умолчанию), проверьте `SHA256SUMS.txt` и установите бинарник в `~/.local/bin`:
 
 ```bash
-# 1. Скачивание и проверка v1.6.0 (поддерживает x86_64 и aarch64 через uname -m)
-VERSION="v1.6.0" ARCH="$(uname -m)"
+VERSION="v1.7.0" ARCH="$(uname -m)"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/termonet-${VERSION}-linux-${ARCH}.tar.gz"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
 mkdir -p termonet-pkg && tar -xzf "termonet-${VERSION}-linux-${ARCH}.tar.gz" -C termonet-pkg
 install -Dm755 termonet-pkg/termonet ~/.local/bin/termonet
-
-# 2. Запуск интерактивного TUI (при первом запуске откроется мастер настройки)
-termonet
-
-# 3. Автономное применение и мгновенное переключение тёмной/светлой темы
-termonet --apply
-termonet --toggle-theme
 ```
+
+### Сборка из исходников и feature-флаги
+
+Требуется Linux (Wayland или X11) и Rust (`edition = "2024"`, `1.85+`). Стандартная релизная сборка включает все возможности:
+
+```bash
+git clone https://github.com/Denxrc/termonet.git && cd termonet
+cargo build --release --locked
+install -Dm755 target/release/termonet ~/.local/bin/termonet
+```
+
+Все опциональные подсистемы можно включать и отключать при компиляции через Cargo `[features]` (без нарушения совместимости `config.toml` Schema v3):
+
+| Флаг | По умолчанию | Транзитивные / опциональные зависимости | Включаемая функциональность |
+| :--- | :---: | :--- | :--- |
+| `tui` | Да | `ratatui`, `crossterm` (+ структуры каталога `registry::types`) | Интерактивный 4-шаговый TUI, мастер настройки (`-i`/`--wizard`), управление в TUI |
+| `registry` | Да | `ureq`, `sha2` | Внешний HTTPS-реестр шаблонов (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`, `--reset-rules`, `--sync-repos`) и автообновление раз в 7 дней |
+| `images` | Да | `image`, `material-colors/quantize` | Декодирование растра (`PNG`, `JPG`, `GIF`, `WebP`), квантование Celebi, `-w/--wallpaper`, `[WALLPAPER_PATH]` и бэкенд `manual` |
+| `wallpaper` | Да | `images` | Фреймворк мониторинга активных обоев (`WallpaperProvider`, `MonitorWallpapers`, режим `auto`, `--debug-wallpaper`) |
+| `wayland` | Да | `wallpaper` | Бэкенды обоев Wayland (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`) |
+| `x11` | Да | `wallpaper` | Бэкенды обоев X11 (`feh`, `nitrogen`) |
+| `de` | Да | `wallpaper` | Опрос обоев и тёмной темы DE (GNOME `gsettings`/портал, KDE Plasma `appletsrc`) |
+
+Практические рецепты сборки с `--no-default-features`:
+
+```bash
+# Минимальный headless CLI (-c/--color, --apply, --toggle-theme, --theme, MiniJinja; без TUI/HTTP/декодирования картинок)
+cargo build --release --locked --no-default-features
+
+# Headless CLI + ручная генерация из картинок (-w <PATH>, без TUI, реестра и опроса демонов)
+cargo build --release --locked --no-default-features --features images
+
+# Рабочая станция только с Wayland (TUI + реестр + демоны Wayland, без X11 и GNOME/KDE)
+cargo build --release --locked --no-default-features --features "tui,registry,wayland"
+
+# Локальная сборка TUI + Wayland (без сетевого HTTP-клиента реестра)
+cargo build --release --locked --no-default-features --features "tui,wayland"
+```
+
+### Первый запуск
+
+```bash
+termonet --version       # termonet 1.7.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
+termonet                 # Запуск интерактивного TUI (при первом запуске откроется мастер настройки)
+termonet --apply         # Автономно применить тему из активных обоев и выйти
+termonet --toggle-theme  # Мгновенно переключить тёмную/светлую тему (< 5 мс из кэша)
+```
+
+<details>
+<summary>Проверки качества для контрибьюторов</summary>
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --no-default-features -- -D warnings
+cargo clippy --all-targets --no-default-features --features tui -- -D warnings
+cargo test --locked
+cargo test --locked --no-default-features
+cargo test --locked --no-default-features --features "tui,images"
+cargo test --locked --no-default-features --features wayland
+```
+
+</details>
 
 ---
 
 ## ▸ Принципы и возможности
 
-| Принцип | Реализация в `v1.6.0` |
+| Принцип | Реализация в `v1.7.0` |
 | :--- | :--- |
 | **Ядро Material You** | `material-colors` (`Variant::Content`) сохраняет естественные оттенки в 19 семантических ролях MD3 и светлой/тёмной ANSI 16 палитрах через HCT. |
 | **Быстрая обработка** | Сжатие в памяти до 128×128 (`image`), извлечение первого кадра GIF/WebP, квантование Celebi и zero-alloc сериализация HEX/RGB. |
@@ -63,6 +120,7 @@ termonet --toggle-theme
 | **Поиск обоев везде** | Параллельный опрос (`std::thread::scope`) для Wayland (`awww`, `swww`, `hyprpaper` сокет/конфиг, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma и X11 (`feh`, `nitrogen`). |
 | **Безопасные шаблоны** | Встроенный MiniJinja с изолированными маркерами (`>>> termonet colors >>>`), заменой старых импортов Pywal и вечным бэкапом `.original` при включении. |
 | **Симлинки и кэш состояния** | `safe_write()` сохраняет симлинки и права доступа, пропускает лишние перезаписи, а `state.toml` исключает холостые срабатывания (`< 5 мс` на `--toggle-theme`). |
+| **Модульные feature-флаги** | 7 compile-time флагов Cargo (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`), отображаемых в `--version` (`+`/`-`) при сохранении инварианта схемы `config.toml` v3 во всех сборках. |
 
 ---
 
@@ -87,24 +145,24 @@ termonet --toggle-theme
 ```
 
 > [!TIP]
-> Подробный разбор всех подсистем, Mermaid-диаграммы пайплайнов, таймауты IPC, 6 инвариантов безопасности и руководства по расширению: **[ARCHITECTURE.ru.md](ARCHITECTURE.ru.md)** ([English](ARCHITECTURE.md)).
+> Подробный разбор всех подсистем, границы feature-флагов Cargo, Mermaid-диаграммы пайплайнов, таймауты IPC, 8 инвариантов безопасности и руководства по расширению: **[ARCHITECTURE.ru.md](ARCHITECTURE.ru.md)** ([English](ARCHITECTURE.md)).
 
 <details>
 <summary>Структура репозитория и модулей (8 модульных подсистем)</summary>
 
 ```text
 termonet/
-├── Cargo.toml                  # Манифест (Edition 2024, Thin LTO, strip = true, panic = "abort")
+├── Cargo.toml                  # Манифест (Edition 2024, 7 feature-флагов Cargo, Thin LTO, strip = true, panic = "abort")
 └── src/
-    ├── main.rs                 # Точка входа, строгий парсер CLI-аргументов и диспетчер
-    ├── lib.rs & error.rs       # Корень крейта и типизированная ошибка TermonetError (thiserror)
+    ├── main.rs                 # Точка входа, строгий парсер CLI-аргументов, флаги --version и диспетчер
+    ├── lib.rs & error.rs       # Корень крейта, feature-gated экспорты модулей и TermonetError (thiserror)
     ├── cli/                    # Автономный исполнитель (--apply, --toggle-theme, --theme, -c/--color)
     ├── config/                 # Пути XDG, config.toml (Schema v3), детектор темы, state.toml
-    ├── core/                   # Обработка картинок, HEX-парсер RgbColor, 19 ролей MD3 + ANSI 16
-    ├── registry/               # Клиент реестра (ureq/rustls/sha2), каталог, защита установки и откат
-    ├── wallpaper/              # Трейт WallpaperProvider, бэкенды Wayland/DE/X11, выбор монитора
+    ├── core/                   # Обработка картинок (флаг "images"), HEX-парсер RgbColor, 19 ролей MD3 + ANSI 16
+    ├── registry/               # Клиент реестра (флаг "registry"; типы каталога доступны также для "tui")
+    ├── wallpaper/              # Трейт WallpaperProvider, бэкенды Wayland/DE/X11 (флаги "wallpaper", "wayland", "x11", "de")
     ├── template/               # Движок MiniJinja, атомарный safe_write(), бэкапы, инъекция маркеров
-    ├── tui/                    # Цикл событий Ratatui, TerminalGuard RAII, 5px PixelFont, 6 экранов
+    ├── tui/                    # Цикл событий Ratatui, TerminalGuard RAII, 5px PixelFont, 6 экранов (флаг "tui")
     └── i18n/                   # Словари локализации (русский и английский языки)
 ```
 
@@ -351,35 +409,11 @@ enabled = true
 
 ---
 
-## ▸ Сборка из исходников и проверки
-
-Требуется Linux (Wayland или X11) и Rust (`edition = "2024"`, `1.85+`):
-
-```bash
-git clone https://github.com/Denxrc/termonet.git && cd termonet
-cargo build --release
-install -Dm755 target/release/termonet ~/.local/bin/termonet
-```
-
-<details>
-<summary>Проверки качества для контрибьюторов</summary>
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --locked
-```
-
-</details>
-
----
-
 ## ▸ Дорожная карта (Roadmap)
 
-История вышедших релизов (`v0.1.0` – `v1.6.0`) и подробные списки изменений доступны в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+История вышедших релизов (`v0.1.0` – `v1.7.0`) и подробные списки изменений доступны в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
-- [ ] **v1.6.x — Расширение экосистемы и стабилизация**
-  - [x] Внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `repos/*.toml`, CLI/TUI и еженедельное автообновление)
+- [ ] **v1.7.x — Расширение экосистемы и стабилизация**
   - [ ] Новые шаблоны в `termonet-apps` для GTK 3/4 (`gtk.css`), терминалов (`foot`, `alacritty`, `ghostty`), уведомлений (`mako`, `dunst`) и лаунчера `fuzzel`
   - [ ] Живое тестирование и стабилизация бэкендов GNOME, KDE Plasma и X11 (`feh`, `nitrogen`)
 - [ ] **v2.0 — Продвинутая колористика, пресеты и визуальный контроль**

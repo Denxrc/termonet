@@ -9,7 +9,7 @@
 **Fast, dynamic Material You system theme and palette generator for Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.6.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
+[![Release](https://img.shields.io/badge/release-v1.7.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
 [![Rust](https://img.shields.io/badge/rust-edition_2024-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -25,36 +25,93 @@
 
 **Termonet** extracts dominant colors from your active desktop wallpaper (or a direct HEX seed), derives harmonized **Material You (Material 3)** light/dark schemes alongside 16-color ANSI terminal palettes, and injects them safely into your application dotfiles without altering custom settings. It runs with zero root privileges and zero Python/Node runtime dependencies, exposing both an interactive `ratatui` dashboard and a sub-5ms headless CLI.
 
-> **Status (`v1.6.0`)**: Interactive 4-step TUI + onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), MiniJinja templating, and headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Status (`v1.7.0`)**: Interactive 4-step TUI + onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
-## ▸ Quick Start
+## ▸ Installation
 
-Download a prebuilt static binary (`x86_64` or `aarch64`, zero `glibc` version lock-in), verify its checksum, and launch Termonet:
+### Prebuilt Static Binary
+
+Download the prebuilt static Linux archive (`x86_64` or `aarch64`, zero `glibc` version lock-in, built with all 7 default features enabled), verify `SHA256SUMS.txt`, and install to `~/.local/bin`:
 
 ```bash
-# 1. Download and verify v1.6.0 (auto-detects x86_64 / aarch64)
-VERSION="v1.6.0" ARCH="$(uname -m)"
+VERSION="v1.7.0" ARCH="$(uname -m)"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/termonet-${VERSION}-linux-${ARCH}.tar.gz"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
 mkdir -p termonet-pkg && tar -xzf "termonet-${VERSION}-linux-${ARCH}.tar.gz" -C termonet-pkg
 install -Dm755 termonet-pkg/termonet ~/.local/bin/termonet
-
-# 2. Launch interactive TUI (opens onboarding wizard on first run)
-termonet
-
-# 3. Headless automation & instant dark/light toggle
-termonet --apply
-termonet --toggle-theme
 ```
+
+### Build from Source & Feature Flags
+
+Requires Linux (Wayland or X11) and Rust (`edition = "2024"`, `1.85+`). A standard release build includes all features:
+
+```bash
+git clone https://github.com/Denxrc/termonet.git && cd termonet
+cargo build --release --locked
+install -Dm755 target/release/termonet ~/.local/bin/termonet
+```
+
+All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v3 compatibility):
+
+| Feature | Default | Transitive / Optional Dependencies | Enabled Capabilities |
+| :--- | :---: | :--- | :--- |
+| `tui` | Yes | `ratatui`, `crossterm` (+ `registry::types` catalog structs) | Interactive 4-step TUI, onboarding wizard (`-i`/`--wizard`), TUI controls |
+| `registry` | Yes | `ureq`, `sha2` | External HTTPS template registry (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`, `--reset-rules`, `--sync-repos`) & weekly auto-update |
+| `images` | Yes | `image`, `material-colors/quantize` | Raster decoding (`PNG`, `JPG`, `GIF`, `WebP`), Celebi quantization, `-w/--wallpaper`, `[WALLPAPER_PATH]`, and `manual` backend |
+| `wallpaper` | Yes | `images` | Active wallpaper monitoring framework (`WallpaperProvider`, `MonitorWallpapers`, `auto` detection, `--debug-wallpaper`) |
+| `wayland` | Yes | `wallpaper` | Wayland wallpaper backends (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`) |
+| `x11` | Yes | `wallpaper` | X11 wallpaper backends (`feh`, `nitrogen`) |
+| `de` | Yes | `wallpaper` | Desktop environment wallpaper & dark-mode probing (GNOME `gsettings`/portal, KDE Plasma `appletsrc`) |
+
+Common custom feature recipes with `--no-default-features`:
+
+```bash
+# Minimal headless CLI (-c/--color, --apply, --toggle-theme, --theme, MiniJinja; no TUI/HTTP/image decoding)
+cargo build --release --locked --no-default-features
+
+# Headless CLI + manual wallpaper extraction (-w <PATH>, no TUI/registry/daemon probing)
+cargo build --release --locked --no-default-features --features images
+
+# Wayland-only workstation (TUI + registry + Wayland daemons, excluding X11 and GNOME/KDE)
+cargo build --release --locked --no-default-features --features "tui,registry,wayland"
+
+# TUI + Wayland local-only setup (excludes HTTP registry client)
+cargo build --release --locked --no-default-features --features "tui,wayland"
+```
+
+### First Launch
+
+```bash
+termonet --version       # termonet 1.7.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
+termonet                 # Launch interactive TUI (opens onboarding wizard on first run)
+termonet --apply         # Headless: apply theme from active wallpaper and exit
+termonet --toggle-theme  # Instantly toggle dark/light theme (< 5 ms from cache)
+```
+
+<details>
+<summary>Contributor QA checks</summary>
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --no-default-features -- -D warnings
+cargo clippy --all-targets --no-default-features --features tui -- -D warnings
+cargo test --locked
+cargo test --locked --no-default-features
+cargo test --locked --no-default-features --features "tui,images"
+cargo test --locked --no-default-features --features wayland
+```
+
+</details>
 
 ---
 
 ## ▸ Design & Capabilities
 
-| Pillar | Implementation (`v1.6.0`) |
+| Pillar | Implementation (`v1.7.0`) |
 | :--- | :--- |
 | **Material You Core** | `material-colors` (`Variant::Content`) preserving atmospheric tones across 19 MD3 semantic roles + light/dark ANSI 16 palettes via HCT. |
 | **Fast Image Pipeline** | In-memory 128×128 downscaling (`image`), frame-0 GIF/WebP extraction, Celebi quantization, and stack-allocated HEX/RGB serialization. |
@@ -63,6 +120,7 @@ termonet --toggle-theme
 | **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing across Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`). |
 | **Non-Destructive Templates** | Embedded MiniJinja engine with isolated marker blocks (`>>> termonet colors >>>`), legacy Pywal replacement, and `.original` master backups when enabled. |
 | **Symlink-Safe & Idempotent** | `safe_write()` resolves symlinks, preserves POSIX permissions, skips no-op writes, and `state.toml` fingerprints prevent idle reloads (`< 5 ms` on `--toggle-theme`). |
+| **Modular Feature Flags** | 7 compile-time Cargo flags (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v3 invariant across all builds. |
 
 ---
 
@@ -87,24 +145,24 @@ Wallpaper Daemon / -w PATH / -c #HEX
 ```
 
 > [!TIP]
-> For subsystem breakdowns, Mermaid lifecycle diagrams, IPC timeouts, the 6 safety invariants, and contributor playbooks, read **[ARCHITECTURE.md](ARCHITECTURE.md)** ([Русский](ARCHITECTURE.ru.md)).
+> For subsystem breakdowns, Cargo feature-flag boundaries, Mermaid lifecycle diagrams, IPC timeouts, the 8 safety invariants, and contributor playbooks, read **[ARCHITECTURE.md](ARCHITECTURE.md)** ([Русский](ARCHITECTURE.ru.md)).
 
 <details>
 <summary>Repository & subsystem layout (8 modular subsystems)</summary>
 
 ```text
 termonet/
-├── Cargo.toml                  # Package manifest (Edition 2024, LTO, strip = true, panic = "abort")
+├── Cargo.toml                  # Package manifest (Edition 2024, 7 Cargo features, LTO, strip = true, panic = "abort")
 └── src/
-    ├── main.rs                 # Entry point, strict CLI argument parser, and dispatch
-    ├── lib.rs & error.rs       # Crate root and typed TermonetError (thiserror)
+    ├── main.rs                 # Entry point, strict CLI argument parser, --version feature flags, and dispatch
+    ├── lib.rs & error.rs       # Crate root, feature-gated module exports, and typed TermonetError (thiserror)
     ├── cli/                    # Headless runner (--apply, --toggle-theme, --theme, -c/--color)
     ├── config/                 # XDG paths, Schema v3 config.toml, system dark detector, state.toml
-    ├── core/                   # Image preprocessing, RgbColor HEX parser, 19-role MD3 + ANSI 16
-    ├── registry/               # Remote registry client (ureq/rustls/sha2), catalog merge, install guards
-    ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends, monitor resolution
+    ├── core/                   # Image preprocessing (feature "images"), RgbColor HEX parser, 19-role MD3 + ANSI 16
+    ├── registry/               # Remote registry client (feature "registry"; types shared with "tui")
+    ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends (features "wallpaper", "wayland", "x11", "de")
     ├── template/               # MiniJinja engine, symlink-safe safe_write(), backups, marker injection
-    ├── tui/                    # Ratatui event loop, TerminalGuard RAII, 5px PixelFont, 6 views
+    ├── tui/                    # Ratatui event loop, TerminalGuard RAII, 5px PixelFont, 6 views (feature "tui")
     └── i18n/                   # English and Russian localization catalogs
 ```
 
@@ -351,35 +409,11 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 
 ---
 
-## ▸ Build from Source & Verification
-
-Requires Linux (Wayland or X11) and Rust (`edition = "2024"`, `1.85+`):
-
-```bash
-git clone https://github.com/Denxrc/termonet.git && cd termonet
-cargo build --release
-install -Dm755 target/release/termonet ~/.local/bin/termonet
-```
-
-<details>
-<summary>Contributor QA checks</summary>
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --locked
-```
-
-</details>
-
----
-
 ## ▸ Roadmap
 
-Released versions (`v0.1.0` – `v1.6.0`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+Released versions (`v0.1.0` – `v1.7.0`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
-- [ ] **v1.6.x — Ecosystem Expansion & Stabilization**
-  - [x] External decoupled template registry architecture (`Denxrc/termonet-apps` + custom `repos/*.toml` + CLI/TUI/weekly sync)
+- [ ] **v1.7.x — Ecosystem Expansion & Stabilization**
   - [ ] Community templates in `termonet-apps` for GTK 3/4 (`gtk.css`), terminals (`foot`, `alacritty`, `ghostty`), notifications (`mako`, `dunst`), and `fuzzel`
   - [ ] Real-world testing and stabilization on GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`)
 - [ ] **v2.0 — Advanced Color Science, Presets & Visual UX**

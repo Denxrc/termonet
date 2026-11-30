@@ -45,3 +45,47 @@ jobs:
 
       - name: Run tests
         run: cargo test --locked
+
+  feature-matrix:
+    name: Feature Matrix (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: no-default-features
+            flags: --no-default-features
+          - label: images
+            flags: --no-default-features --features images
+          - label: wayland
+            flags: --no-default-features --features wayland
+          - label: x11
+            flags: --no-default-features --features x11
+          - label: de
+            flags: --no-default-features --features de
+          - label: tui,images
+            flags: --no-default-features --features "tui,images"
+          - label: tui,registry
+            flags: --no-default-features --features "tui,registry"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-features-${{ matrix.label }}
+
+      - name: Check compilation (${{ matrix.label }})
+        run: cargo check --all-targets ${{ matrix.flags }}
+
+      - name: Run Clippy (${{ matrix.label }})
+        run: cargo clippy --all-targets ${{ matrix.flags }} -- -D warnings
+
+      - name: Run tests (${{ matrix.label }})
+        run: cargo test --locked ${{ matrix.flags }}

@@ -9,6 +9,7 @@
 ## Table of Contents
 1. [System Overview & Core Philosophy](#1-system-overview--core-philosophy)
 2. [Repository Structure & Subsystem Breakdown](#2-repository-structure--subsystem-breakdown)
+   - [2.1 Cargo Feature Flags & Conditional Compilation Boundaries](#21-cargo-feature-flags--conditional-compilation-boundaries)
 3. [Core Lifecycles & Data Flow Pipelines](#3-core-lifecycles--data-flow-pipelines)
    - [3.1 Headless CLI Pipeline (`--apply`, `--toggle-theme`, `--theme`, `--color`)](#31-headless-cli-pipeline---apply---toggle-theme---theme---color)
    - [3.2 Interactive TUI Lifecycle & State Machine](#32-interactive-tui-lifecycle--state-machine)
@@ -63,38 +64,38 @@ The codebase is organized into 8 modular domain packages:
 
 ```
 src/
-├── main.rs                   # Binary entry point, CLI flag parsing, registry dispatch, and weekly guard
-├── lib.rs                    # Crate root, module re-exports, and global Result/TermonetError
-├── error.rs                  # Strongly-typed error enum (TermonetError) using thiserror
-├── cli/                      # Headless execution and apply automation
-│   └── mod.rs                # Headless apply runner (run_cli_mode) and CliArgs
-├── config/                   # XDG filesystem paths and application configuration
+├── main.rs                   # Binary entry point, CLI flag parsing, --version feature flags, registry dispatch
+├── lib.rs                    # Crate root, feature-gated module re-exports, and global Result/TermonetError
+├── error.rs                  # Strongly-typed error enum (TermonetError; Image variant gated on `images`)
+├── cli/                      # Headless execution and apply automation (always compiled)
+│   └── mod.rs                # Headless apply runner (run_cli_mode) and CliArgs (gates image/wallpaper paths)
+├── config/                   # XDG filesystem paths and application configuration (always compiled)
 │   ├── mod.rs                # Public config re-exports
 │   ├── paths.rs              # AppPaths: XDG dirs (repos/, registry_cache/, installed.toml) and ~ expansion
 │   ├── settings.rs           # AppConfig schema (v3), enums, auto_update_rules, dark-mode detector
 │   └── state.rs              # AppStateCache persistence (~/.local/state/termonet/state.toml)
-├── core/                     # Pure domain: image decoding, quantization, and palette math
-│   ├── mod.rs                # Core module re-exports
-│   ├── image.rs              # Image loading, animated GIF/WebP first-frame extraction, downscaling
-│   ├── color.rs              # RgbColor (zero-alloc hex serialization), MaterialScheme, TerminalPalette
-│   └── palette.rs            # GeneratedPalette, QuantizerCelebi, CAM16 scoring, ThemeBuilder
-├── registry/                 # Decoupled external apps registry (`Denxrc/termonet-apps` + custom repos)
-│   ├── mod.rs                # RegistryService, RegistryOps, transactional install/rollback, v1.5 adoption
-│   ├── client.rs             # RegistryTransport trait + bounded HTTPS client (ureq + rustls)
-│   └── types.rs              # RepoConfig, RegistryManifest, InstalledManifest, path/semver/sha256 guards
-├── wallpaper/                # Wallpaper discovery, IPC protocols, and path sanitization
+├── core/                     # Pure domain: color types, quantization, and palette math (always compiled)
+│   ├── mod.rs                # Core module re-exports (gates `image` on `images`)
+│   ├── image.rs              # [feature = "images"] Image loading, animated GIF/WebP frame-0, downscaling
+│   ├── color.rs              # RgbColor (zero-alloc hex; `to_ratatui` gated on `tui`), MaterialScheme, TerminalPalette
+│   └── palette.rs            # GeneratedPalette (`from_seed_color` always; `from_image_*` gated on `images`)
+├── registry/                 # [any(feature = "registry", feature = "tui")] External apps registry
+│   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, transactional install/rollback
+│   ├── client.rs             # [feature = "registry"] RegistryTransport trait + bounded HTTPS client (ureq + rustls)
+│   └── types.rs              # CatalogEntry/CatalogStatus (registry|tui); manifests, guards & sha2 (registry)
+├── wallpaper/                # [feature = "wallpaper"] Wallpaper discovery, IPC protocols, and path sanitization
 │   ├── mod.rs                # get_current_wallpaper routing and query_auto_monitors priority sequence
 │   ├── monitor.rs            # MonitorWallpapers and multi-monitor resolution policies
 │   ├── path.rs               # Percent-decoding, URL stripping, and disk file validation
-│   ├── provider.rs           # WallpaperProvider trait, registry, and diagnostic runner
-│   ├── wayland.rs            # Wayland daemons: awww, swww, hyprpaper (socket), swaybg, wpaperd
-│   └── de.rs                 # Desktop environments: GNOME (gsettings) and KDE Plasma (appletsrc)
-├── template/                 # MiniJinja template rendering, backups, and rule injection
+│   ├── provider.rs           # WallpaperProvider trait, feature-gated providers (wayland/x11/de), diagnostics
+│   ├── wayland.rs            # [feature = "wayland"] Wayland daemons: awww, swww, hyprpaper (socket), swaybg, wpaperd
+│   └── de.rs                 # [feature = "de"] Desktop environments: GNOME (gsettings) and KDE Plasma (appletsrc)
+├── template/                 # MiniJinja template rendering, backups, and rule injection (always compiled)
 │   ├── mod.rs                # Template module re-exports
 │   ├── backup.rs             # Master backup (.original), safety backup (.bak), and safe_write
 │   ├── engine.rs             # TemplateEngine (MiniJinja wrapper with syntax validation and filters)
 │   └── rules.rs              # ProgramRule schema, disk-only loading, comment styles, marker injection
-├── tui/                      # Interactive terminal interface built with Ratatui & Crossterm
+├── tui/                      # [feature = "tui"] Interactive terminal interface built with Ratatui & Crossterm
 │   ├── mod.rs                # run_tui event loop driver, 50ms polling, and footer rendering
 │   ├── terminal.rs           # TerminalGuard RAII wrapper (raw mode and alternate screen)
 │   ├── font.rs               # PixelFont bitmap font rendered using Unicode half-blocks (█, ▀, ▄)
@@ -154,6 +155,42 @@ src/
 | `src/tui/views/wizard.rs` | First-run onboarding wizard (Language, Theme, Server, Catalog Programs, Finish) | `render_wizard()` |
 | `src/i18n/mod.rs` | Translation catalog dispatcher | `get_translations(Language)` |
 | `src/i18n/locales.rs` | Localization catalogs for English (`EN_TRANSLATIONS`) and Russian (`RU_TRANSLATIONS`) | `struct Translations` |
+
+### 2.1 Cargo Feature Flags & Conditional Compilation Boundaries
+
+Starting with `v1.7.0`, Termonet exposes 7 compile-time Cargo feature flags in `Cargo.toml`, all enabled by default:
+
+```toml
+[features]
+default = ["tui", "registry", "images", "wallpaper", "wayland", "x11", "de"]
+tui = ["dep:ratatui", "dep:crossterm"]
+registry = ["dep:ureq", "dep:sha2"]
+images = ["dep:image", "material-colors/quantize"]
+wallpaper = ["images"]
+wayland = ["wallpaper"]
+x11 = ["wallpaper"]
+de = ["wallpaper"]
+```
+
+```mermaid
+flowchart LR
+    W["wayland"] --> WP["wallpaper"]
+    X["x11"] --> WP
+    D["de"] --> WP
+    WP --> IM["images (`dep:image`, `material-colors/quantize`)"]
+    T["tui (`dep:ratatui`, `dep:crossterm`)"]
+    R["registry (`dep:ureq`, `dep:sha2`)"]
+```
+
+#### Conditional Compilation Module Boundaries:
+
+| Subsystem | Compile-Time Gate | Behavior When Disabled |
+| :--- | :--- | :--- |
+| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, and `GeneratedPalette::from_image_*` are gated on `images`; `RgbColor::to_ratatui()` is gated on `tui`. | `RgbColor::from_hex()`, `GeneratedPalette::from_seed_color()`, `MaterialScheme`, and `TerminalPalette` remain always available. |
+| **`wallpaper`** (`src/wallpaper/`) | Whole module in `src/lib.rs` is gated on `wallpaper`; `wayland.rs` on `wayland`; `de.rs` on `de`; `FehProvider`/`NitrogenProvider` on `x11`. | `get_wallpaper_monitors()` returns `disabled_backend_error()` naming the missing feature when a gated backend is requested; `query_auto_monitors()` fails cleanly if none of `wayland`/`x11`/`de` are compiled. |
+| **`registry`** (`src/registry/`) | Module in `src/lib.rs` is gated on `any(feature = "registry", feature = "tui")`; `client`, `RegistryService`, `sha256_hex`, and CLI subcommands require `registry`. | When only `tui` is enabled without `registry`, `registry::types::{CatalogEntry, CatalogStatus}` compile so `AppState` renders local/installed programs without pulling `ureq` or `sha2`. |
+| **`tui`** (`src/tui/`) | Whole module in `src/lib.rs` is gated on `tui`; inside `tui`, registry actions/catalog sync are gated on `registry`, image decoding on `images`, and daemon probing on `wallpaper`. | Running `termonet` without `-a`/`--toggle-theme`/`--theme` returns `tui_disabled_error()` (`TermonetError::Config`). Inside `tui`, missing optional features surface localized status errors instead of failing to compile. |
+| **`cli`** (`src/cli/` & `src/main.rs`) | Always compiled (`cli`, `config`, `template`, `i18n`, `error`). `resolve_configured_wallpaper()` and `-w/--wallpaper` require `images`; `--debug-wallpaper` requires `wallpaper`; `--list-rules`/`--install`/`--remove-rule`/`--update-rules`/`--reset-rules`/`--sync-repos` require `registry`; `-i/--wizard` requires `tui`. | `format_version_string()` renders `termonet 1.7.0 (+tui +registry ...)` using `+`/`-` prefixes per flag; `format_help_string()` hides disabled option sections; invoking a disabled option returns an explicit `TermonetError::Config` naming the required Cargo feature. |
 
 ---
 
@@ -637,6 +674,11 @@ pub struct AppConfig {
 - Minimal custom user configs without the `# Termonet Configuration` header are left untouched (`needs_migration()` returns `false`).
 - On first upgrade from `v1.5.x` (when `installed.toml` does not yet exist), `adopt_legacy_v1_5_assets()` inspects existing `kitty`/`waybar`/`rofi`/`hyprland` files against known `v1.5.2` SHA-256 digests and adopts unmodified defaults pinned to `official`.
 
+#### Schema Stability Invariant Across Feature Flags:
+- `AppConfig` and every configuration enum (`Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend`) are **unconditionally compiled** regardless of active Cargo features.
+- A `~/.config/termonet/config.toml` referencing any backend (e.g. `wallpaper_backend = "swww"`, `"kde"`, or `"feh"`) must always parse and serialize cleanly even under `--no-default-features`.
+- Compile-time feature filtering happens solely in `DisplayServer::supported_backends(&self)` (using `cfg!(feature = ...)`) for UI/wizard choices and in `is_system_dark()` (probing `gsettings` / `dbus-send` only under `#[cfg(all(feature = "de", target_os = "linux"))]`, defaulting to `true` when `de` is disabled).
+
 ---
 
 ### 5.3 Cache & State Invalidation (`state.toml`)
@@ -661,7 +703,7 @@ last_config_fingerprint = "0123456789abcdef"
 
 ## 6. Core Invariants & Safety Contracts
 
-Every modification to the Termonet codebase must preserve these 7 core invariants:
+Every modification to the Termonet codebase must preserve these 8 core invariants:
 
 ### 1. The Zero-Panic Invariant
 - **Rule**: Production code must **never** call `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, or `unimplemented!()`.
@@ -700,6 +742,10 @@ Every modification to the Termonet codebase must preserve these 7 core invariant
   - **In-Memory Pre-Flight Verification**: `prepare_install()` verifies `min_termonet_version` (`is_version_compatible()`), downloads assets into memory, checks exact `sha256_hex()` digests, parses `ProgramRule::from_toml()`, and compiles MiniJinja syntax (`TemplateEngine::validate_syntax()`) before touching disk.
   - **Concurrency & Transactional Rollback**: Mutations to `installed.toml` and `state.toml` are serialized with OS file locks (`acquire_lock_file()` on `.lock` sidecars). Any partial write or manifest failure restores or removes both rule and template files atomically (`restore_or_remove_file()`).
   - **Universal Install Guard**: CLI (`--install`), TUI `Step::Programs`, and `WizardStep::Finish` (`ConfirmAction::WizardInstall`) all present explicit `output_path`, `target_config`, `reload_cmd`, and local modification conflict warnings and wait for explicit user confirmation prior to `commit_install()`.
+
+### 8. Configuration Schema & Feature-Matrix Stability
+- **Rule**: Toggling any subset of Cargo `[features]` must never break `config.toml` / `state.toml` compatibility or cause silent misbehavior.
+- **Contract**: `AppConfig` and all config enums remain unconditionally compiled under `--no-default-features`. Invoking a disabled CLI flag (`-i`, `-w`, `--install`, `--debug-wallpaper`, etc.) or disabled `WallpaperBackend` returns an explicit contextual `TermonetError::Config` / `TermonetError::WallpaperNotFound` naming the required Cargo feature, while `--version` reports exact `+`/`-` states for all 7 flags.
 
 ---
 
@@ -908,12 +954,19 @@ fn test_header_renders_correctly() {
 ### 3. Isolated Filesystem Tests
 Tests that test file writes, backups, or marker injections must create an isolated temporary directory using unique paths (e.g. `std::env::temp_dir().join(format!("termonet_test_{}", std::process::id()))`) and clean up after execution to prevent interfering with user files or parallel test runners.
 
-### 4. Zero Warning Linting
-The codebase is audited with strict clippy checks:
+### 4. Zero Warning Linting & Feature-Matrix Verification
+The codebase is audited with strict clippy checks and tested across the Cargo feature matrix:
 ```bash
-cargo clippy -- -D warnings
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --no-default-features -- -D warnings
+cargo clippy --all-targets --no-default-features --features tui -- -D warnings
+cargo test --locked
+cargo test --locked --no-default-features
+cargo test --locked --no-default-features --features "tui,images"
+cargo test --locked --no-default-features --features wayland
 ```
-Code must compile with zero compiler warnings and zero clippy warnings.
+Code must compile cleanly with zero compiler warnings and zero clippy warnings across all supported feature combinations.
 
 ### 5. Fast Development Profiles
 Because image decoding and color quantization can be slow in unoptimized debug builds, `Cargo.toml` configures package optimizations even for dev profile:
