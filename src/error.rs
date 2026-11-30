@@ -10,6 +10,7 @@ pub enum TermonetError {
     Io(#[from] std::io::Error),
 
     /// Image processing or decoding error.
+    #[cfg(feature = "images")]
     #[error("Image processing error: {0}")]
     Image(#[from] image::ImageError),
 

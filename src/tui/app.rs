@@ -1239,24 +1239,22 @@ impl AppState {
                 }
                 WizardStep::Environment => match wizard.env_substep {
                     EnvSubStep::ServerAndBackend => {
-                        let backends = wizard.config.display_server.supported_backends();
-                        if wizard.selected_idx == 0 {
-                            wizard.config.display_server = DisplayServer::Wayland;
-                            if !DisplayServer::Wayland
-                                .supported_backends()
-                                .contains(&wizard.config.wallpaper_backend)
-                            {
-                                wizard.config.wallpaper_backend = WallpaperBackend::Auto;
-                            }
-                        } else if wizard.selected_idx == 1 {
-                            wizard.config.display_server = DisplayServer::X11;
-                            if !DisplayServer::X11
-                                .supported_backends()
-                                .contains(&wizard.config.wallpaper_backend)
-                            {
-                                wizard.config.wallpaper_backend = WallpaperBackend::Auto;
+                        if wizard.selected_idx <= 1 {
+                            let target_server = if wizard.selected_idx == 0 {
+                                DisplayServer::Wayland
+                            } else {
+                                DisplayServer::X11
+                            };
+                            wizard.config.display_server = target_server;
+                            let supported = target_server.supported_backends();
+                            if !supported.contains(&wizard.config.wallpaper_backend) {
+                                wizard.config.wallpaper_backend = supported
+                                    .first()
+                                    .copied()
+                                    .unwrap_or(WallpaperBackend::Manual);
                             }
                         } else {
+                            let backends = wizard.config.display_server.supported_backends();
                             let backend_idx = wizard.selected_idx.saturating_sub(2);
                             if let Some(&backend) = backends.get(backend_idx) {
                                 wizard.config.wallpaper_backend = backend;

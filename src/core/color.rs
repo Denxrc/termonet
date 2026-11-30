@@ -170,6 +170,7 @@ impl From<RgbColor> for material_colors::color::Rgb {
     }
 }
 
+#[cfg(feature = "tui")]
 impl From<RgbColor> for ratatui::style::Color {
     fn from(c: RgbColor) -> Self {
         ratatui::style::Color::Rgb(c.r, c.g, c.b)

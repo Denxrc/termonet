@@ -93,6 +93,7 @@ pub fn run_cli_mode_with_context(
         (config.tui_theme.is_dark(), false)
     };
 
+    #[cfg(feature = "images")]
     let mut wallpaper_path_buf: Option<PathBuf> = None;
     let fallback_wall_buf: Option<PathBuf> = cache.last_wallpaper_path.as_ref().map(PathBuf::from);
     let cached_wallpaper_still_exists = fallback_wall_buf.as_deref().is_none_or(|p| p.exists());
@@ -126,24 +127,34 @@ pub fn run_cli_mode_with_context(
             (palette, source)
         } else {
             // No valid cached seed/wallpaper -> fallback to active wallpaper
-            let wp = crate::wallpaper::get_current_wallpaper(
-                &config.wallpaper_backend,
-                config.manual_wallpaper_path.as_deref(),
-                config.primary_monitor.as_deref(),
-            )?;
-            let wp_path = wallpaper_path_buf.insert(wp).as_path();
-            let source = crate::config::CacheSource::Wallpaper(wp_path);
-            if !args.force
-                && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref())
+            #[cfg(feature = "wallpaper")]
             {
-                println!(
-                    "Theme is already up to date with active wallpaper: {}",
-                    wp_path.display()
-                );
-                return Ok(true);
+                let wp = crate::wallpaper::get_current_wallpaper(
+                    &config.wallpaper_backend,
+                    config.manual_wallpaper_path.as_deref(),
+                    config.primary_monitor.as_deref(),
+                )?;
+                let wp_path = wallpaper_path_buf.insert(wp).as_path();
+                let source = crate::config::CacheSource::Wallpaper(wp_path);
+                if !args.force
+                    && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref())
+                {
+                    println!(
+                        "Theme is already up to date with active wallpaper: {}",
+                        wp_path.display()
+                    );
+                    return Ok(true);
+                }
+                let palette = crate::core::GeneratedPalette::from_image_path(wp_path)?;
+                (palette, source)
             }
-            let palette = crate::core::GeneratedPalette::from_image_path(wp_path)?;
-            (palette, source)
+            #[cfg(not(feature = "wallpaper"))]
+            {
+                return Err(crate::error::TermonetError::Config(
+                    "Wallpaper auto-detection requires the 'wallpaper' feature to be enabled"
+                        .to_string(),
+                ));
+            }
         }
     } else {
         // Standard wallpaper-based apply
@@ -157,26 +168,48 @@ pub fn run_cli_mode_with_context(
             }
             p
         } else {
-            crate::wallpaper::get_current_wallpaper(
-                &config.wallpaper_backend,
-                config.manual_wallpaper_path.as_deref(),
-                config.primary_monitor.as_deref(),
-            )?
+            #[cfg(feature = "wallpaper")]
+            {
+                crate::wallpaper::get_current_wallpaper(
+                    &config.wallpaper_backend,
+                    config.manual_wallpaper_path.as_deref(),
+                    config.primary_monitor.as_deref(),
+                )?
+            }
+            #[cfg(not(feature = "wallpaper"))]
+            {
+                return Err(crate::error::TermonetError::Config(
+                    "Wallpaper auto-detection requires the 'wallpaper' feature to be enabled"
+                        .to_string(),
+                ));
+            }
         };
 
-        let wp_path = wallpaper_path_buf.insert(wp).as_path();
-        let source = crate::config::CacheSource::Wallpaper(wp_path);
-        if !args.force && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref()) {
-            println!(
-                "Theme is already up to date with active wallpaper: {}",
-                wp_path.display()
-            );
-            return Ok(true);
-        }
+        #[cfg(feature = "images")]
+        {
+            let wp_path = wallpaper_path_buf.insert(wp).as_path();
+            let source = crate::config::CacheSource::Wallpaper(wp_path);
+            if !args.force
+                && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref())
+            {
+                println!(
+                    "Theme is already up to date with active wallpaper: {}",
+                    wp_path.display()
+                );
+                return Ok(true);
+            }
 
-        println!("Generating Material You palette for: {}", wp_path.display());
-        let palette = crate::core::GeneratedPalette::from_image_path(wp_path)?;
-        (palette, source)
+            println!("Generating Material You palette for: {}", wp_path.display());
+            let palette = crate::core::GeneratedPalette::from_image_path(wp_path)?;
+            (palette, source)
+        }
+        #[cfg(not(feature = "images"))]
+        {
+            let _ = wp;
+            return Err(crate::error::TermonetError::Config(
+                "Image palette extraction requires the 'images' feature to be enabled".to_string(),
+            ));
+        }
     };
 
     let engine = crate::template::TemplateEngine::new();

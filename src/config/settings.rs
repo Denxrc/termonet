@@ -39,42 +39,45 @@ impl TuiTheme {
 /// Detects if dark mode is preferred in the desktop environment (GNOME/Wayland portal).
 #[must_use]
 pub fn is_system_dark() -> bool {
-    // 1. Check GNOME / Freedesktop gsettings interface
-    if let Ok(out) = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-        .output()
-        && out.status.success()
+    #[cfg(all(feature = "de", target_os = "linux"))]
     {
-        let s = String::from_utf8_lossy(&out.stdout);
-        if s.contains("prefer-light") {
-            return false;
+        // 1. Check GNOME / Freedesktop gsettings interface
+        if let Ok(out) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+            && out.status.success()
+        {
+            let s = String::from_utf8_lossy(&out.stdout);
+            if s.contains("prefer-light") {
+                return false;
+            }
+            if s.contains("prefer-dark") {
+                return true;
+            }
         }
-        if s.contains("prefer-dark") {
-            return true;
-        }
-    }
 
-    // 2. Check XDG Desktop Portal via dbus-send
-    if let Ok(out) = std::process::Command::new("dbus-send")
-        .args([
-            "--session",
-            "--print-reply=literal",
-            "--dest=org.freedesktop.portal.Desktop",
-            "/org/freedesktop/portal/desktop",
-            "org.freedesktop.portal.Settings.Read",
-            "string:org.freedesktop.appearance",
-            "string:color-scheme",
-        ])
-        .output()
-        && out.status.success()
-    {
-        let s = String::from_utf8_lossy(&out.stdout);
-        // 1: prefer-dark, 2: prefer-light
-        if s.contains("uint32 2") {
-            return false;
-        }
-        if s.contains("uint32 1") {
-            return true;
+        // 2. Check XDG Desktop Portal via dbus-send
+        if let Ok(out) = std::process::Command::new("dbus-send")
+            .args([
+                "--session",
+                "--print-reply=literal",
+                "--dest=org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Settings.Read",
+                "string:org.freedesktop.appearance",
+                "string:color-scheme",
+            ])
+            .output()
+            && out.status.success()
+        {
+            let s = String::from_utf8_lossy(&out.stdout);
+            // 1: prefer-dark, 2: prefer-light
+            if s.contains("uint32 2") {
+                return false;
+            }
+            if s.contains("uint32 1") {
+                return true;
+            }
         }
     }
 
@@ -103,30 +106,40 @@ pub enum DisplayServer {
 }
 
 impl DisplayServer {
-    /// Returns the slice of wallpaper backends supported by this display server.
+    /// Returns the list of wallpaper backends supported by this display server
+    /// and enabled by the active compile-time feature flags.
     #[must_use]
-    pub const fn supported_backends(&self) -> &'static [WallpaperBackend] {
+    pub fn supported_backends(&self) -> Vec<WallpaperBackend> {
+        #[allow(unused_mut)]
+        let mut backends = Vec::new();
+
+        #[cfg(feature = "wallpaper")]
+        backends.push(WallpaperBackend::Auto);
+
         match self {
-            Self::Wayland => &[
-                WallpaperBackend::Auto,
-                WallpaperBackend::Swww,
-                WallpaperBackend::Hyprpaper,
-                WallpaperBackend::Awww,
-                WallpaperBackend::Wpaperd,
-                WallpaperBackend::Swaybg,
-                WallpaperBackend::Gnome,
-                WallpaperBackend::Kde,
-                WallpaperBackend::Manual,
-            ],
-            Self::X11 => &[
-                WallpaperBackend::Auto,
-                WallpaperBackend::Feh,
-                WallpaperBackend::Nitrogen,
-                WallpaperBackend::Gnome,
-                WallpaperBackend::Kde,
-                WallpaperBackend::Manual,
-            ],
+            Self::Wayland => {
+                #[cfg(feature = "wayland")]
+                backends.extend_from_slice(&[
+                    WallpaperBackend::Swww,
+                    WallpaperBackend::Hyprpaper,
+                    WallpaperBackend::Awww,
+                    WallpaperBackend::Wpaperd,
+                    WallpaperBackend::Swaybg,
+                ]);
+            }
+            Self::X11 => {
+                #[cfg(feature = "x11")]
+                backends.extend_from_slice(&[WallpaperBackend::Feh, WallpaperBackend::Nitrogen]);
+            }
         }
+
+        #[cfg(feature = "de")]
+        backends.extend_from_slice(&[WallpaperBackend::Gnome, WallpaperBackend::Kde]);
+
+        #[cfg(feature = "images")]
+        backends.push(WallpaperBackend::Manual);
+
+        backends
     }
 }
 
@@ -646,5 +659,51 @@ create_backups = true
         let saved_text = std::fs::read_to_string(&temp_path).unwrap();
         assert!(!AppConfig::needs_migration(&saved_text));
         let _ = std::fs::remove_file(&temp_path);
+    }
+
+    #[test]
+    fn test_config_parses_all_backends_under_any_features() {
+        for (backend_str, expected) in [
+            ("swww", WallpaperBackend::Swww),
+            ("kde", WallpaperBackend::Kde),
+            ("feh", WallpaperBackend::Feh),
+            ("auto", WallpaperBackend::Auto),
+            ("manual", WallpaperBackend::Manual),
+        ] {
+            let raw = format!("display_server = \"x11\"\nwallpaper_backend = \"{backend_str}\"\n");
+            let parsed: Result<AppConfig> = toml::from_str(&raw).map_err(TermonetError::from);
+            assert!(
+                parsed.is_ok(),
+                "Expected config with wallpaper_backend = {backend_str} to parse"
+            );
+            let cfg = parsed.unwrap();
+            assert_eq!(cfg.display_server, DisplayServer::X11);
+            assert_eq!(cfg.wallpaper_backend, expected);
+        }
+    }
+
+    #[test]
+    fn test_supported_backends_matches_compiled_features() {
+        let backends = DisplayServer::Wayland.supported_backends();
+        assert_eq!(
+            backends.contains(&WallpaperBackend::Swww),
+            cfg!(feature = "wayland")
+        );
+        assert_eq!(
+            backends.contains(&WallpaperBackend::Gnome),
+            cfg!(feature = "de")
+        );
+        assert_eq!(
+            backends.contains(&WallpaperBackend::Kde),
+            cfg!(feature = "de")
+        );
+        assert_eq!(
+            backends.contains(&WallpaperBackend::Auto),
+            cfg!(feature = "wallpaper")
+        );
+        assert_eq!(
+            backends.contains(&WallpaperBackend::Manual),
+            cfg!(feature = "images")
+        );
     }
 }

@@ -1,9 +1,11 @@
 //! Core graphics and color generation modules.
 
 pub mod color;
+#[cfg(feature = "images")]
 pub mod image;
 pub mod palette;
 
 pub use color::{MaterialScheme, RgbColor, TerminalPalette};
+#[cfg(feature = "images")]
 pub use image::{load_and_preprocess_image, to_material_pixels};
 pub use palette::GeneratedPalette;

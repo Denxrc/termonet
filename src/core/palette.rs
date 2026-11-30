@@ -1,19 +1,22 @@
 //! Palette extraction and Material You scheme generation.
 
 use material_colors::{
-    blend::harmonize,
-    color::Rgb as MaterialRgb,
-    dynamic_color::Variant,
-    hct::Hct,
-    quantize::{Quantizer, QuantizerCelebi},
-    score::Score,
+    blend::harmonize, color::Rgb as MaterialRgb, dynamic_color::Variant, hct::Hct,
     theme::ThemeBuilder,
 };
+#[cfg(feature = "images")]
+use material_colors::{
+    quantize::{Quantizer, QuantizerCelebi},
+    score::Score,
+};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "images")]
 use std::path::Path;
 
 use crate::core::color::{MaterialScheme, RgbColor, TerminalPalette};
+#[cfg(feature = "images")]
 use crate::core::image::{load_and_preprocess_image, to_material_pixels};
+#[cfg(feature = "images")]
 use crate::error::Result;
 
 /// High-level structure containing both the Material You theme and the 16-color ANSI terminal palette.
@@ -55,6 +58,7 @@ impl GeneratedPalette {
     ///
     /// # Errors
     /// Returns `TermonetError` if file reading or decoding fails.
+    #[cfg(feature = "images")]
     pub fn from_image_path<P: AsRef<Path>>(image_path: P) -> Result<Self> {
         let image = load_and_preprocess_image(image_path)?;
         let pixels = to_material_pixels(&image);
@@ -62,6 +66,7 @@ impl GeneratedPalette {
     }
 
     /// Generates a palette directly from a slice of Material RGB pixels.
+    #[cfg(feature = "images")]
     #[must_use]
     pub fn from_pixels(pixels: &[MaterialRgb]) -> Self {
         let seed_rgb = Self::extract_best_seed(pixels);
@@ -75,6 +80,7 @@ impl GeneratedPalette {
     /// to occasionally rank above the true vibrant theme accent (e.g. sunsets, neon).
     /// This method prioritizes top-ranked candidates with vibrant chroma (>= 25.0),
     /// gracefully falling back to the top candidate for low-contrast/monochrome images.
+    #[cfg(feature = "images")]
     #[must_use]
     pub fn extract_best_seed(pixels: &[MaterialRgb]) -> MaterialRgb {
         if pixels.is_empty() {
@@ -267,8 +273,10 @@ impl GeneratedPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "images")]
     use image::{Rgb, RgbImage};
 
+    #[cfg(feature = "images")]
     #[test]
     fn test_gif_decode() {
         let mut gif_data = Vec::new();
@@ -287,6 +295,7 @@ mod tests {
         let _ = std::fs::remove_file(&temp_path);
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn test_vibrant_seed_extraction() {
         // High population of muted background, small cluster of vibrant accent
@@ -340,6 +349,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn test_palette_generation_from_synthetic_image() {
         let mut img = RgbImage::new(128, 128);
@@ -355,6 +365,7 @@ mod tests {
         assert_eq!(palette.terminal.foreground.to_hex().len(), 7);
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn test_stress_directory_and_binary_garbage_as_wallpaper() {
         let temp_dir = std::env::temp_dir();
