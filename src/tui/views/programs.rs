@@ -1,11 +1,20 @@
 //! Step 2: Interactive supported applications list, registry discovery, and confirmation modals.
 
+#[cfg(feature = "registry")]
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
+};
+#[cfg(not(feature = "registry"))]
+use ratatui::{
+    Frame,
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Paragraph},
 };
 
 use crate::i18n::get_translations;
@@ -48,7 +57,11 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
         };
         header_spans.push(Span::raw("  •  "));
         header_spans.push(Span::styled(msg.as_str(), Style::default().fg(color)));
-    } else if let Some(ref notice) = state.registry_notice {
+    }
+    #[cfg(feature = "registry")]
+    if state.status_message.is_none()
+        && let Some(ref notice) = state.registry_notice
+    {
         header_spans.push(Span::raw("  •  "));
         header_spans.push(Span::styled(
             notice.as_str(),
@@ -81,6 +94,7 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
             };
 
             let checkbox = match &program.catalog_status {
+                #[cfg(feature = "registry")]
                 Some(CatalogStatus::Available {
                     compatible: true, ..
                 }) => Span::styled(
@@ -89,6 +103,7 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
                         .fg(secondary_color)
                         .add_modifier(Modifier::BOLD),
                 ),
+                #[cfg(feature = "registry")]
                 Some(CatalogStatus::Available {
                     compatible: false, ..
                 }) => Span::styled("[✕] ", Style::default().fg(Color::LightRed)),
@@ -128,6 +143,7 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
             ];
 
             match &program.catalog_status {
+                #[cfg(feature = "registry")]
                 Some(CatalogStatus::Installed {
                     update_available,
                     locally_modified,
@@ -182,12 +198,14 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
         chunks[1],
     );
 
+    #[cfg(feature = "registry")]
     if state.confirm_modal.is_some() {
         render_confirm_modal(frame, area, state);
     }
 }
 
 /// Renders centered registry warning/confirmation modal over the active view.
+#[cfg(feature = "registry")]
 pub fn render_confirm_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     let Some(ref modal) = state.confirm_modal else {
         return;

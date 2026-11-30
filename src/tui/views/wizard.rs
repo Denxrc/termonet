@@ -186,6 +186,7 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
     if state.wallpaper_input.is_some() {
         crate::tui::views::palette::render_wallpaper_input_modal(frame, area, state);
     }
+    #[cfg(feature = "registry")]
     if state.confirm_modal.is_some() {
         crate::tui::views::programs::render_confirm_modal(frame, area, state);
     }
@@ -624,29 +625,40 @@ fn render_step_environment(
 
     let supported_backends = wizard.config.display_server.supported_backends();
 
-    for (offset, &backend) in supported_backends.iter().enumerate() {
-        let label = backend_label(backend);
-        let idx = 2 + offset;
-        let extra = if backend == WallpaperBackend::Manual {
-            if let Some(ref p) = wizard.config.manual_wallpaper_path {
-                vec![Span::raw(" ("), Span::raw(p.as_str()), Span::raw(")")]
+    if supported_backends.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(vec![
+            Span::raw("   "),
+            Span::styled(
+                t.wizard_no_backends_notice,
+                Style::default().fg(Color::Yellow),
+            ),
+        ]));
+    } else {
+        for (offset, &backend) in supported_backends.iter().enumerate() {
+            let label = backend_label(backend);
+            let idx = 2 + offset;
+            let extra = if backend == WallpaperBackend::Manual {
+                if let Some(ref p) = wizard.config.manual_wallpaper_path {
+                    vec![Span::raw(" ("), Span::raw(p.as_str()), Span::raw(")")]
+                } else {
+                    vec![Span::raw(" — [w]")]
+                }
             } else {
-                vec![Span::raw(" — [w]")]
-            }
-        } else {
-            Vec::new()
-        };
+                Vec::new()
+            };
 
-        lines.push(radio_option_line(
-            label,
-            extra,
-            wizard.selected_idx == idx,
-            wizard.config.wallpaper_backend == backend,
-            primary_color,
-            text_color,
-            text_muted,
-            text_dim,
-        ));
+            lines.push(radio_option_line(
+                label,
+                extra,
+                wizard.selected_idx == idx,
+                wizard.config.wallpaper_backend == backend,
+                primary_color,
+                text_color,
+                text_muted,
+                text_dim,
+            ));
+        }
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
@@ -785,6 +797,7 @@ fn render_step_programs(
         ]),
     ];
 
+    #[cfg(feature = "registry")]
     if let Some(ref notice) = state.registry_notice {
         lines.push(Line::from(vec![
             Span::raw("   "),
@@ -819,6 +832,7 @@ fn render_step_programs(
             Span::styled("      ", Style::default())
         };
 
+        #[cfg(feature = "registry")]
         let is_incompatible = matches!(
             entry.status,
             crate::registry::CatalogStatus::Available {
@@ -826,6 +840,8 @@ fn render_step_programs(
                 ..
             }
         );
+        #[cfg(not(feature = "registry"))]
+        let is_incompatible = false;
 
         let check_span = if is_incompatible {
             Span::styled("[✕] ", Style::default().fg(Color::LightRed))
@@ -855,6 +871,7 @@ fn render_step_programs(
             .min(SPACES.len());
         let mut detail_spans: Vec<Span<'_>> = Vec::new();
         match &entry.status {
+            #[cfg(feature = "registry")]
             crate::registry::CatalogStatus::Installed { repo, .. } => {
                 detail_spans.push(Span::styled(
                     format!("[{repo}] "),
@@ -864,6 +881,7 @@ fn render_step_programs(
                     detail_spans.push(Span::styled(p.as_str(), Style::default().fg(text_muted)));
                 }
             }
+            #[cfg(feature = "registry")]
             crate::registry::CatalogStatus::Available {
                 repo,
                 compatible: true,
@@ -892,6 +910,7 @@ fn render_step_programs(
                     ));
                 }
             }
+            #[cfg(feature = "registry")]
             crate::registry::CatalogStatus::Available {
                 repo,
                 compatible: false,
@@ -910,6 +929,8 @@ fn render_step_programs(
                     detail_spans.push(Span::styled(p.as_str(), Style::default().fg(text_muted)));
                 }
             }
+            #[cfg(not(feature = "registry"))]
+            _ => {}
         }
 
         let mut row_spans = vec![
@@ -1082,24 +1103,27 @@ fn render_step_finish(
 
     lines.push(Line::raw(""));
 
-    let pending_downloads = state.pending_wizard_downloads();
-    if !pending_downloads.is_empty() {
-        lines.push(Line::from(vec![
-            Span::raw("      • "),
-            Span::styled(t.wizard_pending_downloads, Style::default().fg(text_muted)),
-            Span::raw(" "),
-            Span::styled(
-                pending_downloads.join(", "),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]));
-        lines.push(Line::from(vec![
-            Span::raw("        "),
-            Span::styled(t.wizard_pending_warning, Style::default().fg(text_dim)),
-        ]));
-        lines.push(Line::raw(""));
+    #[cfg(feature = "registry")]
+    {
+        let pending_downloads = state.pending_wizard_downloads();
+        if !pending_downloads.is_empty() {
+            lines.push(Line::from(vec![
+                Span::raw("      • "),
+                Span::styled(t.wizard_pending_downloads, Style::default().fg(text_muted)),
+                Span::raw(" "),
+                Span::styled(
+                    pending_downloads.join(", "),
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]));
+            lines.push(Line::from(vec![
+                Span::raw("        "),
+                Span::styled(t.wizard_pending_warning, Style::default().fg(text_dim)),
+            ]));
+            lines.push(Line::raw(""));
+        }
     }
 
     if let Some(ref msg) = state.status_message {

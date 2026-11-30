@@ -166,26 +166,29 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
                 format!("{}  ", t.hint_space),
                 Style::default().fg(text_muted),
             ));
-            footer_spans.push(Span::styled(
-                " [u] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_update_rules),
-                Style::default().fg(text_muted),
-            ));
-            footer_spans.push(Span::styled(
-                " [d] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_remove_rule),
-                Style::default().fg(text_muted),
-            ));
+            #[cfg(feature = "registry")]
+            {
+                footer_spans.push(Span::styled(
+                    " [u] ",
+                    Style::default()
+                        .fg(primary_color)
+                        .add_modifier(Modifier::BOLD),
+                ));
+                footer_spans.push(Span::styled(
+                    format!("{}  ", t.hint_update_rules),
+                    Style::default().fg(text_muted),
+                ));
+                footer_spans.push(Span::styled(
+                    " [d] ",
+                    Style::default()
+                        .fg(primary_color)
+                        .add_modifier(Modifier::BOLD),
+                ));
+                footer_spans.push(Span::styled(
+                    format!("{}  ", t.hint_remove_rule),
+                    Style::default().fg(text_muted),
+                ));
+            }
         }
         Step::Hooks => {
             footer_spans.push(Span::styled(
@@ -657,12 +660,16 @@ mod tests {
         wizard.step = WizardStep::Environment;
         wizard.env_substep = EnvSubStep::ServerAndBackend;
 
-        // Wayland: 2 servers + 9 backends = 11 options
+        let expected_wayland = 2 + DisplayServer::Wayland.supported_backends().len();
+        assert_eq!(wizard.max_options(), expected_wayland);
+        #[cfg(all(feature = "wayland", feature = "x11", feature = "de"))]
         assert_eq!(wizard.max_options(), 11);
 
         // Switch to X11
         wizard.config.display_server = DisplayServer::X11;
-        // X11: 2 servers + 6 backends = 8 options
+        let expected_x11 = 2 + DisplayServer::X11.supported_backends().len();
+        assert_eq!(wizard.max_options(), expected_x11);
+        #[cfg(all(feature = "wayland", feature = "x11", feature = "de"))]
         assert_eq!(wizard.max_options(), 8);
     }
 
@@ -685,7 +692,12 @@ mod tests {
 
         let wizard = state.wizard_state.as_ref().unwrap();
         assert_eq!(wizard.config.display_server, DisplayServer::X11);
-        assert_eq!(wizard.config.wallpaper_backend, WallpaperBackend::Auto);
+        let expected_backend = DisplayServer::X11
+            .supported_backends()
+            .first()
+            .copied()
+            .unwrap_or(WallpaperBackend::Manual);
+        assert_eq!(wizard.config.wallpaper_backend, expected_backend);
         assert!(wizard.selected_idx < wizard.max_options());
     }
 
@@ -736,6 +748,7 @@ mod tests {
             .expect("draw wizard monitors substep succeeded");
     }
 
+    #[cfg(feature = "images")]
     #[test]
     fn test_palette_tab_cycles_monitors() {
         let temp_dir = std::env::temp_dir();
@@ -962,14 +975,26 @@ mod tests {
                         "Palette footer should contain [r]"
                     );
                 }
-                Step::Programs | Step::Hooks => {
+                Step::Programs => {
                     assert!(
                         footer_row.contains("[↑/↓]"),
-                        "Programs/Hooks footer should contain [↑/↓]"
+                        "Programs footer should contain [↑/↓]"
                     );
                     assert!(
                         footer_row.contains("[Space]"),
-                        "Programs/Hooks footer should contain [Space]"
+                        "Programs footer should contain [Space]"
+                    );
+                    assert_eq!(footer_row.contains("[u]"), cfg!(feature = "registry"));
+                    assert_eq!(footer_row.contains("[d]"), cfg!(feature = "registry"));
+                }
+                Step::Hooks => {
+                    assert!(
+                        footer_row.contains("[↑/↓]"),
+                        "Hooks footer should contain [↑/↓]"
+                    );
+                    assert!(
+                        footer_row.contains("[Space]"),
+                        "Hooks footer should contain [Space]"
                     );
                 }
                 Step::Apply => {
@@ -1275,6 +1300,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "registry")]
     fn make_mock_registry_service(
         suffix: &str,
         responses: std::collections::HashMap<String, std::result::Result<String, String>>,
@@ -1319,6 +1345,7 @@ mod tests {
         (std::sync::Arc::new(svc), base)
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_wizard_programs_shows_catalog_and_offline_notice_when_empty() {
         let (svc, base) = make_mock_registry_service(
@@ -1360,6 +1387,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_wizard_finish_stays_open_and_preserves_config_on_download_failure() {
         let temp_dir =
@@ -1412,6 +1440,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_wizard_uncheck_installed_only_updates_enabled_programs() {
         let temp_dir =
@@ -1480,6 +1509,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_step_programs_renders_installed_available_update_and_local_badges() {
         let mut state = AppState::new(AppConfig {
@@ -1545,6 +1575,7 @@ mod tests {
         assert!(text.contains("[local]"));
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_step_programs_install_modal_shows_reload_cmd_warning_and_aborts_on_esc() {
         let rule_txt = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\ntarget_config = \"~/.config/foot/foot.ini\"\nreload_cmd = \"killall -SIGUSR1 foot\"\n";
@@ -1611,6 +1642,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_wizard_finish_opens_install_warning_modal_and_commits_on_confirm() {
         let temp_dir =
@@ -1731,31 +1763,34 @@ mod tests {
     fn test_stress_tui_narrow_terminal_and_modals_no_panic() {
         let mut state = AppState::new(AppConfig::default());
         state.current_step = Step::Programs;
-        state.confirm_modal = Some(crate::tui::app::ConfirmModalState {
-            title: "Confirm Install".into(),
-            warning_lines: vec![
-                "Line 1: VERY LONG WARNING LINE THAT EXCEEDS TERMINAL WIDTH SIGNIFICANTLY 1234567890"
-                    .into(),
-                "WARNING reload_cmd: killall -SIGUSR1 foot".into(),
-            ],
-            action: crate::tui::app::ConfirmAction::RemoveProgram { id: "foot".into() },
-            scroll: 0,
-        });
+        #[cfg(feature = "registry")]
+        {
+            state.confirm_modal = Some(crate::tui::app::ConfirmModalState {
+                title: "Confirm Install".into(),
+                warning_lines: vec![
+                    "Line 1: VERY LONG WARNING LINE THAT EXCEEDS TERMINAL WIDTH SIGNIFICANTLY 1234567890"
+                        .into(),
+                    "WARNING reload_cmd: killall -SIGUSR1 foot".into(),
+                ],
+                action: crate::tui::app::ConfirmAction::RemoveProgram { id: "foot".into() },
+                scroll: 0,
+            });
 
-        let mut term_ok = Terminal::new(TestBackend::new(100, 30)).unwrap();
-        term_ok
-            .draw(|f| views::render_programs(f, f.area(), &state))
-            .unwrap();
+            let mut term_ok = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            term_ok
+                .draw(|f| views::render_programs(f, f.area(), &state))
+                .unwrap();
 
-        for (w, h) in [(0, 0), (1, 1), (10, 5), (30, 10)] {
-            let mut term_narrow = Terminal::new(TestBackend::new(w, h)).unwrap();
-            let narrow_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _ = term_narrow.draw(|f| views::render_programs(f, f.area(), &state));
-            }));
-            assert!(
-                narrow_res.is_ok(),
-                "render_confirm_modal on {w}x{h} terminal must not panic"
-            );
+            for (w, h) in [(0, 0), (1, 1), (10, 5), (30, 10)] {
+                let mut term_narrow = Terminal::new(TestBackend::new(w, h)).unwrap();
+                let narrow_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _ = term_narrow.draw(|f| views::render_programs(f, f.area(), &state));
+                }));
+                assert!(
+                    narrow_res.is_ok(),
+                    "render_confirm_modal on {w}x{h} terminal must not panic"
+                );
+            }
         }
 
         let mut empty_state = AppState::new(AppConfig::default());
@@ -1789,6 +1824,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_stress_tui_wizard_finish_partial_write_failure_and_deleted_rule_visibility() {
         let temp_dir =
@@ -1876,6 +1912,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
+    #[cfg(feature = "registry")]
     #[test]
     fn test_stress_tui_force_update_modal_with_errors_status_flag() {
         let base =
@@ -1980,5 +2017,34 @@ mod tests {
         assert!(state.status_is_error);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(not(feature = "images"))]
+    #[test]
+    fn test_wizard_environment_shows_no_backends_notice_without_images() {
+        let backend = TestBackend::new(110, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        let mut state = AppState::new_wizard(AppConfig {
+            language: crate::config::Language::En,
+            ..Default::default()
+        });
+        if let Some(ref mut w) = state.wizard_state {
+            w.step = WizardStep::Environment;
+            w.env_substep = EnvSubStep::ServerAndBackend;
+        }
+
+        terminal
+            .draw(|f| views::render_wizard(f, f.area(), &state))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..30)
+            .flat_map(|y| (0..110).map(move |x| buf[(x, y)].symbol()))
+            .collect();
+        let t = crate::i18n::get_translations(crate::config::Language::En);
+        assert!(
+            text.contains(t.wizard_no_backends_notice),
+            "Expected empty backend notice in wizard without images, got:\n{text}"
+        );
     }
 }

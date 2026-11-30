@@ -4,12 +4,13 @@ use crate::config::{AppConfig, DisplayServer, FontMode, Language, TuiTheme, Wall
 use crate::core::GeneratedPalette;
 use crate::error::Result;
 use crate::i18n::get_translations;
-use crate::registry::{
-    AutoUpdateOutcome, CatalogEntry, CatalogStatus, PreparedInstall, RegistryOps,
-};
+#[cfg(feature = "registry")]
+use crate::registry::{AutoUpdateOutcome, PreparedInstall, RegistryOps};
+use crate::registry::{CatalogEntry, CatalogStatus};
 use crate::template::{ProgramRule, TemplateEngine};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::PathBuf;
+#[cfg(feature = "registry")]
 use std::sync::Arc;
 
 /// Active navigation step in the top panel.
@@ -220,6 +221,7 @@ impl WallpaperInputState {
 }
 
 /// Pending registry confirmation action requiring explicit user acknowledgment.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone)]
 pub enum ConfirmAction {
     InstallProgram {
@@ -239,6 +241,7 @@ pub enum ConfirmAction {
 }
 
 /// Interactive confirmation modal with security/conflict warnings.
+#[cfg(feature = "registry")]
 #[derive(Debug, Clone)]
 pub struct ConfirmModalState {
     pub title: String,
@@ -288,6 +291,7 @@ pub struct AppState {
     pub wallpaper_input: Option<WallpaperInputState>,
 
     // Registry confirmation / warning modal state
+    #[cfg(feature = "registry")]
     pub confirm_modal: Option<ConfirmModalState>,
 
     // Multi-monitor active displays and cycling
@@ -295,11 +299,15 @@ pub struct AppState {
     pub current_monitor_idx: usize,
 
     // Registry service and non-fatal status notice
+    #[cfg(feature = "registry")]
     pub registry: Option<Arc<dyn RegistryOps>>,
+    #[cfg(feature = "registry")]
     pub registry_notice: Option<String>,
 
     // Optional isolated config path override (used in tests)
     pub custom_config_path: Option<PathBuf>,
+    // Optional isolated rules directory override (used in tests)
+    pub custom_rules_dir: Option<PathBuf>,
     // Optional isolated templates directory override (used in tests)
     pub custom_templates_dir: Option<PathBuf>,
 }
@@ -374,12 +382,16 @@ impl AppState {
             is_wizard: false,
             wizard_state: None,
             wallpaper_input: None,
+            #[cfg(feature = "registry")]
             confirm_modal: None,
             active_monitors: Vec::new(),
             current_monitor_idx: 0,
+            #[cfg(feature = "registry")]
             registry: None,
+            #[cfg(feature = "registry")]
             registry_notice: None,
             custom_config_path: None,
+            custom_rules_dir: None,
             custom_templates_dir: None,
         }
     }
@@ -407,22 +419,28 @@ impl AppState {
             is_wizard: true,
             wizard_state: Some(wizard_state),
             wallpaper_input: None,
+            #[cfg(feature = "registry")]
             confirm_modal: None,
             active_monitors: Vec::new(),
             current_monitor_idx: 0,
+            #[cfg(feature = "registry")]
             registry: None,
+            #[cfg(feature = "registry")]
             registry_notice: None,
             custom_config_path: None,
+            custom_rules_dir: None,
             custom_templates_dir: None,
         }
     }
 
     /// Attaches a registry service (system or mock) to this `AppState`.
+    #[cfg(feature = "registry")]
     pub fn set_registry(&mut self, registry: Arc<dyn RegistryOps>) {
         self.registry = Some(registry);
     }
 
     /// Runs weekly auto-update at TUI startup without blocking or failing offline.
+    #[cfg(feature = "registry")]
     pub fn run_startup_auto_update(&mut self, now_epoch_secs: u64) {
         let Some(ref reg) = self.registry else {
             return;
@@ -446,43 +464,107 @@ impl AppState {
         }
     }
 
-    /// Refreshes `programs` and `wizard_state.catalog` from attached registry + local rules.
-    pub fn refresh_catalog(&mut self) {
-        let Some(ref reg) = self.registry else {
-            self.programs = Self::create_default_programs(&self.config.enabled_programs);
-            return;
+    fn refresh_local_catalog(&mut self) {
+        let rules = if let Some(ref rules_dir) = self.custom_rules_dir {
+            ProgramRule::load_all_with_warnings_from(Some(rules_dir))
+                .map(|(rules, _)| rules)
+                .unwrap_or_default()
+        } else {
+            ProgramRule::load_all().unwrap_or_default()
         };
 
-        let rules_dir = reg.rules_dir().to_path_buf();
-        let (local_rules, _) =
-            ProgramRule::load_all_with_warnings_from(Some(&rules_dir)).unwrap_or_default();
-        let mut rules_by_id: std::collections::HashMap<String, ProgramRule> = local_rules
+        let catalog = rules_to_local_catalog(&rules);
+        self.programs = rules
             .into_iter()
-            .map(|r| (r.effective_id(), r))
+            .map(|rule| {
+                Self::build_program_item_from_rule(
+                    rule,
+                    &self.config.enabled_programs,
+                    Some(CatalogStatus::LocalCustom),
+                )
+            })
             .collect();
 
-        match reg.catalog() {
-            Ok((catalog, _warnings)) => {
-                let mut items = Vec::with_capacity(catalog.len());
-                for entry in &catalog {
-                    match &entry.status {
-                        CatalogStatus::Installed { repo, .. } => {
-                            if let Some(rule) = rules_by_id.remove(&entry.id) {
-                                items.push(Self::build_program_item_from_rule(
-                                    rule,
-                                    &self.config.enabled_programs,
-                                    Some(entry.status.clone()),
-                                ));
-                            } else {
-                                let enabled = self.config.enabled_programs.iter().any(|p| {
-                                    p.eq_ignore_ascii_case(&entry.id)
-                                        || p.eq_ignore_ascii_case(&entry.name)
-                                });
+        if self.selected_program_idx >= self.programs.len() {
+            self.selected_program_idx = self.programs.len().saturating_sub(1);
+        }
+        if let Some(ref mut wizard) = self.wizard_state {
+            wizard.catalog = catalog;
+            if wizard.step == WizardStep::Programs && wizard.selected_idx >= wizard.catalog.len() {
+                wizard.selected_idx = wizard.catalog.len().saturating_sub(1);
+            }
+        }
+        self.ensure_hook_index_valid();
+    }
+
+    /// Refreshes `programs` and `wizard_state.catalog` from attached registry + local rules.
+    pub fn refresh_catalog(&mut self) {
+        #[cfg(feature = "registry")]
+        {
+            let Some(ref reg) = self.registry else {
+                self.refresh_local_catalog();
+                return;
+            };
+
+            let rules_dir = reg.rules_dir().to_path_buf();
+            let (local_rules, _) =
+                ProgramRule::load_all_with_warnings_from(Some(&rules_dir)).unwrap_or_default();
+            let mut rules_by_id: std::collections::HashMap<String, ProgramRule> = local_rules
+                .into_iter()
+                .map(|r| (r.effective_id(), r))
+                .collect();
+
+            match reg.catalog() {
+                Ok((catalog, _warnings)) => {
+                    let mut items = Vec::with_capacity(catalog.len());
+                    for entry in &catalog {
+                        match &entry.status {
+                            CatalogStatus::Installed { repo, .. } => {
+                                if let Some(rule) = rules_by_id.remove(&entry.id) {
+                                    items.push(Self::build_program_item_from_rule(
+                                        rule,
+                                        &self.config.enabled_programs,
+                                        Some(entry.status.clone()),
+                                    ));
+                                } else {
+                                    let enabled = self.config.enabled_programs.iter().any(|p| {
+                                        p.eq_ignore_ascii_case(&entry.id)
+                                            || p.eq_ignore_ascii_case(&entry.name)
+                                    });
+                                    items.push(ProgramItem {
+                                        id: entry.id.clone(),
+                                        name: entry.name.clone(),
+                                        output_path: format!("[{repo}] (missing local rule)"),
+                                        enabled,
+                                        reload_cmd: None,
+                                        reload_desc: None,
+                                        hook_enabled: false,
+                                        rule: None,
+                                        catalog_status: Some(entry.status.clone()),
+                                    });
+                                }
+                            }
+                            CatalogStatus::LocalCustom => {
+                                if let Some(rule) = rules_by_id.remove(&entry.id) {
+                                    items.push(Self::build_program_item_from_rule(
+                                        rule,
+                                        &self.config.enabled_programs,
+                                        Some(entry.status.clone()),
+                                    ));
+                                }
+                            }
+                            CatalogStatus::Available { repo, compatible } => {
+                                let display_path = if *compatible {
+                                    format!("[{repo}]")
+                                } else {
+                                    let t = get_translations(self.config.language);
+                                    format!("[{repo}] {}", t.programs_badge_incompatible)
+                                };
                                 items.push(ProgramItem {
                                     id: entry.id.clone(),
                                     name: entry.name.clone(),
-                                    output_path: format!("[{repo}] (missing local rule)"),
-                                    enabled,
+                                    output_path: display_path,
+                                    enabled: false,
                                     reload_cmd: None,
                                     reload_desc: None,
                                     hook_enabled: false,
@@ -491,65 +573,44 @@ impl AppState {
                                 });
                             }
                         }
-                        CatalogStatus::LocalCustom => {
-                            if let Some(rule) = rules_by_id.remove(&entry.id) {
-                                items.push(Self::build_program_item_from_rule(
-                                    rule,
-                                    &self.config.enabled_programs,
-                                    Some(entry.status.clone()),
-                                ));
-                            }
-                        }
-                        CatalogStatus::Available { repo, compatible } => {
-                            let display_path = if *compatible {
-                                format!("[{repo}]")
-                            } else {
-                                let t = get_translations(self.config.language);
-                                format!("[{repo}] {}", t.programs_badge_incompatible)
-                            };
-                            items.push(ProgramItem {
-                                id: entry.id.clone(),
-                                name: entry.name.clone(),
-                                output_path: display_path,
-                                enabled: false,
-                                reload_cmd: None,
-                                reload_desc: None,
-                                hook_enabled: false,
-                                rule: None,
-                                catalog_status: Some(entry.status.clone()),
-                            });
+                    }
+                    self.programs = items;
+                    if self.selected_program_idx >= self.programs.len() {
+                        self.selected_program_idx = self.programs.len().saturating_sub(1);
+                    }
+                    if let Some(ref mut wizard) = self.wizard_state {
+                        wizard.catalog = catalog;
+                        if wizard.step == WizardStep::Programs
+                            && wizard.selected_idx >= wizard.catalog.len()
+                        {
+                            wizard.selected_idx = wizard.catalog.len().saturating_sub(1);
                         }
                     }
+                    self.ensure_hook_index_valid();
                 }
-                self.programs = items;
-                if self.selected_program_idx >= self.programs.len() {
-                    self.selected_program_idx = self.programs.len().saturating_sub(1);
+                Err(err) => {
+                    let t = get_translations(self.config.language);
+                    self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
                 }
-                if let Some(ref mut wizard) = self.wizard_state {
-                    wizard.catalog = catalog;
-                    if wizard.step == WizardStep::Programs
-                        && wizard.selected_idx >= wizard.catalog.len()
-                    {
-                        wizard.selected_idx = wizard.catalog.len().saturating_sub(1);
-                    }
-                }
-                self.ensure_hook_index_valid();
             }
-            Err(err) => {
-                let t = get_translations(self.config.language);
-                self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
-            }
+        }
+        #[cfg(not(feature = "registry"))]
+        {
+            self.refresh_local_catalog();
         }
     }
 
     /// Fetches only `registry.toml` indexes (if cache is empty) upon entering `WizardStep::Programs`.
     pub fn enter_wizard_programs_step(&mut self) {
-        let t = get_translations(self.config.language);
-        self.registry_notice = None;
-        if let Some(ref reg) = self.registry
-            && let Err(err) = reg.sync_indexes_if_empty()
+        #[cfg(feature = "registry")]
         {
-            self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
+            let t = get_translations(self.config.language);
+            self.registry_notice = None;
+            if let Some(ref reg) = self.registry
+                && let Err(err) = reg.sync_indexes_if_empty()
+            {
+                self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
+            }
         }
         self.refresh_catalog();
     }
@@ -573,6 +634,7 @@ impl AppState {
     }
 
     /// Returns IDs selected in the wizard that are not yet downloaded from any repository.
+    #[cfg(feature = "registry")]
     #[must_use]
     pub fn pending_wizard_downloads(&self) -> Vec<String> {
         let Some(ref wizard) = self.wizard_state else {
@@ -592,6 +654,7 @@ impl AppState {
             .collect()
     }
 
+    #[cfg(feature = "registry")]
     fn build_install_warning_lines(prepared: &[PreparedInstall]) -> Vec<String> {
         let mut warning_lines = Vec::new();
         for p in prepared {
@@ -640,43 +703,48 @@ impl AppState {
             return Ok(());
         };
         let saved_config = wizard.config.clone();
-        let t = get_translations(saved_config.language);
-        let pending_ids = self.pending_wizard_downloads();
 
-        if !pending_ids.is_empty() {
-            let Some(ref reg) = self.registry else {
-                let err =
-                    crate::error::TermonetError::Registry(t.registry_unavailable_err.to_string());
-                self.set_status(format!("{} {}", t.status_error_prefix, err), true);
-                return Err(err);
-            };
-            let prepared = match reg.prepare_install(&pending_ids, false) {
-                Ok(p) => p,
-                Err(e) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, e), true);
-                    return Err(e);
-                }
-            };
-            let warning_lines = Self::build_install_warning_lines(&prepared);
-            let title = if prepared.len() > 1 {
-                format!(
-                    "{} ({}) ",
-                    t.registry_confirm_install_title.trim_end(),
-                    prepared.len()
-                )
-            } else {
-                t.registry_confirm_install_title.to_string()
-            };
-            self.confirm_modal = Some(ConfirmModalState {
-                title,
-                warning_lines,
-                action: ConfirmAction::WizardInstall {
-                    saved_config: Box::new(saved_config),
-                    prepared,
-                },
-                scroll: 0,
-            });
-            return Ok(());
+        #[cfg(feature = "registry")]
+        {
+            let t = get_translations(saved_config.language);
+            let pending_ids = self.pending_wizard_downloads();
+
+            if !pending_ids.is_empty() {
+                let Some(ref reg) = self.registry else {
+                    let err = crate::error::TermonetError::Registry(
+                        t.registry_unavailable_err.to_string(),
+                    );
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    return Err(err);
+                };
+                let prepared = match reg.prepare_install(&pending_ids, false) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.set_status(format!("{} {}", t.status_error_prefix, e), true);
+                        return Err(e);
+                    }
+                };
+                let warning_lines = Self::build_install_warning_lines(&prepared);
+                let title = if prepared.len() > 1 {
+                    format!(
+                        "{} ({}) ",
+                        t.registry_confirm_install_title.trim_end(),
+                        prepared.len()
+                    )
+                } else {
+                    t.registry_confirm_install_title.to_string()
+                };
+                self.confirm_modal = Some(ConfirmModalState {
+                    title,
+                    warning_lines,
+                    action: ConfirmAction::WizardInstall {
+                        saved_config: Box::new(saved_config),
+                        prepared,
+                    },
+                    scroll: 0,
+                });
+                return Ok(());
+            }
         }
 
         self.complete_wizard_save(saved_config)
@@ -730,8 +798,11 @@ impl AppState {
         let explicit_hex =
             trimmed.starts_with('#') || trimmed.starts_with("0x") || trimmed.starts_with("0X");
 
+        #[cfg(feature = "wallpaper")]
         let resolved_candidate = crate::wallpaper::clean_wallpaper_path(trimmed)
             .unwrap_or_else(|| crate::config::paths::AppPaths::expand_tilde(trimmed));
+        #[cfg(not(feature = "wallpaper"))]
+        let resolved_candidate = crate::config::paths::AppPaths::expand_tilde(trimmed);
 
         // 1. Check if input is a HEX color (unless an explicit existing file matches a bare hex name)
         if (explicit_hex || !resolved_candidate.is_file())
@@ -750,44 +821,57 @@ impl AppState {
         }
 
         // 2. Otherwise treat as wallpaper file path
-        if !resolved_candidate.exists() {
+        #[cfg(not(feature = "images"))]
+        {
+            let _ = resolved_candidate;
             if let Some(ref mut input_state) = self.wallpaper_input {
-                input_state.error_msg = Some(format!(
-                    "{}: {}",
-                    t.wallpaper_error_not_found,
-                    resolved_candidate.display()
-                ));
+                input_state.error_msg = Some(t.status_images_disabled.to_string());
             }
-            return false;
+            false
         }
 
-        match GeneratedPalette::from_image_path(&resolved_candidate) {
-            Ok(palette) => {
-                let path_str = resolved_candidate.display().to_string();
-                self.palette = Some(palette);
-                self.wallpaper_path = Some(path_str.clone());
-                self.custom_seed_color = None;
-
-                if self.is_wizard {
-                    if let Some(ref mut wizard) = self.wizard_state {
-                        wizard.config.manual_wallpaper_path = Some(path_str);
-                        wizard.config.wallpaper_backend = WallpaperBackend::Manual;
-                    }
-                } else {
-                    self.config.manual_wallpaper_path = Some(path_str);
-                    self.config.wallpaper_backend = WallpaperBackend::Manual;
-                    let _ = self.config.save();
-                }
-
-                self.set_status(t.wallpaper_applied_success.to_string(), false);
-                self.wallpaper_input = None;
-                true
-            }
-            Err(e) => {
+        #[cfg(feature = "images")]
+        {
+            if !resolved_candidate.exists() {
                 if let Some(ref mut input_state) = self.wallpaper_input {
-                    input_state.error_msg = Some(format!("{}: {}", t.wallpaper_error_decode, e));
+                    input_state.error_msg = Some(format!(
+                        "{}: {}",
+                        t.wallpaper_error_not_found,
+                        resolved_candidate.display()
+                    ));
                 }
-                false
+                return false;
+            }
+
+            match GeneratedPalette::from_image_path(&resolved_candidate) {
+                Ok(palette) => {
+                    let path_str = resolved_candidate.display().to_string();
+                    self.palette = Some(palette);
+                    self.wallpaper_path = Some(path_str.clone());
+                    self.custom_seed_color = None;
+
+                    if self.is_wizard {
+                        if let Some(ref mut wizard) = self.wizard_state {
+                            wizard.config.manual_wallpaper_path = Some(path_str);
+                            wizard.config.wallpaper_backend = WallpaperBackend::Manual;
+                        }
+                    } else {
+                        self.config.manual_wallpaper_path = Some(path_str);
+                        self.config.wallpaper_backend = WallpaperBackend::Manual;
+                        let _ = self.config.save();
+                    }
+
+                    self.set_status(t.wallpaper_applied_success.to_string(), false);
+                    self.wallpaper_input = None;
+                    true
+                }
+                Err(e) => {
+                    if let Some(ref mut input_state) = self.wallpaper_input {
+                        input_state.error_msg =
+                            Some(format!("{}: {}", t.wallpaper_error_decode, e));
+                    }
+                    false
+                }
             }
         }
     }
@@ -795,52 +879,98 @@ impl AppState {
     /// Automatically detects and reloads the active wallpaper based on current configuration.
     pub fn reload_wallpaper(&mut self) -> Result<()> {
         let t = get_translations(self.config.language);
-        let manual_str = self.config.manual_wallpaper_path.as_deref();
-        let path = if self.config.wallpaper_backend != WallpaperBackend::Manual {
-            let monitors = crate::wallpaper::get_wallpaper_monitors(
-                &self.config.wallpaper_backend,
-                manual_str,
-            )?;
-            if monitors.has_divergent_wallpapers() {
-                let sorted = monitors.sorted_outputs();
-                self.active_monitors = sorted;
-                self.current_monitor_idx = if let Some(ref primary) = self.config.primary_monitor {
-                    self.active_monitors
-                        .iter()
-                        .position(|(name, _)| name == primary)
-                        .unwrap_or(0)
+
+        #[cfg(feature = "wallpaper")]
+        let path = {
+            let manual_str = self.config.manual_wallpaper_path.as_deref();
+            if self.config.wallpaper_backend != WallpaperBackend::Manual {
+                let monitors = crate::wallpaper::get_wallpaper_monitors(
+                    &self.config.wallpaper_backend,
+                    manual_str,
+                )?;
+                if monitors.has_divergent_wallpapers() {
+                    let sorted = monitors.sorted_outputs();
+                    self.active_monitors = sorted;
+                    self.current_monitor_idx =
+                        if let Some(ref primary) = self.config.primary_monitor {
+                            self.active_monitors
+                                .iter()
+                                .position(|(name, _)| name == primary)
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                    self.active_monitors[self.current_monitor_idx].1.clone()
                 } else {
-                    0
-                };
-                self.active_monitors[self.current_monitor_idx].1.clone()
+                    self.active_monitors.clear();
+                    self.current_monitor_idx = 0;
+                    monitors
+                        .resolve_primary(self.config.primary_monitor.as_deref())
+                        .ok_or_else(|| {
+                            crate::error::TermonetError::WallpaperNotFound(
+                                "No active wallpaper detected".into(),
+                            )
+                        })?
+                }
             } else {
                 self.active_monitors.clear();
                 self.current_monitor_idx = 0;
-                monitors
-                    .resolve_primary(self.config.primary_monitor.as_deref())
-                    .ok_or_else(|| {
-                        crate::error::TermonetError::WallpaperNotFound(
-                            "No active wallpaper detected".into(),
-                        )
-                    })?
+                crate::wallpaper::get_current_wallpaper(
+                    &self.config.wallpaper_backend,
+                    manual_str,
+                    self.config.primary_monitor.as_deref(),
+                )?
             }
-        } else {
-            self.active_monitors.clear();
-            self.current_monitor_idx = 0;
-            crate::wallpaper::get_current_wallpaper(
-                &self.config.wallpaper_backend,
-                manual_str,
-                self.config.primary_monitor.as_deref(),
-            )?
         };
 
-        let palette = GeneratedPalette::from_image_path(&path)?;
-        let path_str = path.display().to_string();
-        self.palette = Some(palette);
-        self.wallpaper_path = Some(path_str);
-        self.custom_seed_color = None;
-        self.set_status(t.status_wallpaper_reloaded.to_string(), false);
-        Ok(())
+        #[cfg(all(not(feature = "wallpaper"), feature = "images"))]
+        let path = {
+            if self.config.wallpaper_backend != WallpaperBackend::Manual {
+                return Err(crate::error::TermonetError::WallpaperNotFound(
+                    t.status_wallpaper_disabled.to_string(),
+                ));
+            }
+            self.active_monitors.clear();
+            self.current_monitor_idx = 0;
+            let raw = self
+                .config
+                .manual_wallpaper_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    crate::error::TermonetError::WallpaperNotFound(
+                        "No manual wallpaper path configured".into(),
+                    )
+                })?;
+            let candidate = crate::config::paths::AppPaths::expand_tilde(raw);
+            if !candidate.exists() {
+                return Err(crate::error::TermonetError::WallpaperNotFound(format!(
+                    "{}: {}",
+                    t.wallpaper_error_not_found,
+                    candidate.display()
+                )));
+            }
+            candidate
+        };
+
+        #[cfg(feature = "images")]
+        {
+            let palette = GeneratedPalette::from_image_path(&path)?;
+            let path_str = path.display().to_string();
+            self.palette = Some(palette);
+            self.wallpaper_path = Some(path_str);
+            self.custom_seed_color = None;
+            self.set_status(t.status_wallpaper_reloaded.to_string(), false);
+            Ok(())
+        }
+
+        #[cfg(not(feature = "images"))]
+        {
+            Err(crate::error::TermonetError::WallpaperNotFound(
+                t.status_wallpaper_disabled.to_string(),
+            ))
+        }
     }
 
     /// Cycles through active multi-monitor outputs on Step 1 (Palette), previewing the wallpaper in memory.
@@ -854,6 +984,7 @@ impl AppState {
         let (name, path) = self.active_monitors[self.current_monitor_idx].clone();
         self.config.primary_monitor = Some(name.clone());
 
+        #[cfg(feature = "images")]
         match GeneratedPalette::from_image_path(&path) {
             Ok(palette) => {
                 self.wallpaper_path = Some(path.display().to_string());
@@ -868,14 +999,31 @@ impl AppState {
                 );
             }
         }
+
+        #[cfg(not(feature = "images"))]
+        {
+            let _ = path;
+            self.set_status(t.status_images_disabled.to_string(), true);
+        }
     }
 
     /// Switches to automatic wallpaper detection mode, persists the setting to config,
     /// and generates a new palette from the actively detected wallpaper.
     pub fn switch_to_auto_and_reload(&mut self) -> Result<()> {
-        self.config.wallpaper_backend = WallpaperBackend::Auto;
-        let _ = self.config.save();
-        self.reload_wallpaper()
+        #[cfg(feature = "wallpaper")]
+        {
+            self.config.wallpaper_backend = WallpaperBackend::Auto;
+            let _ = self.config.save();
+            self.reload_wallpaper()
+        }
+
+        #[cfg(not(feature = "wallpaper"))]
+        {
+            let t = get_translations(self.config.language);
+            Err(crate::error::TermonetError::WallpaperNotFound(
+                t.status_wallpaper_disabled.to_string(),
+            ))
+        }
     }
 
     /// Advances to the next step.
@@ -931,36 +1079,43 @@ impl AppState {
 
     /// Toggles the currently selected program item in Step 2, or opens install warning for `[↓]` items.
     pub fn toggle_current_program(&mut self) {
-        let t = get_translations(self.config.language);
         let Some(item) = self.programs.get(self.selected_program_idx).cloned() else {
             return;
         };
 
         if let Some(CatalogStatus::Available { compatible, .. }) = item.catalog_status {
+            let t = get_translations(self.config.language);
             if !compatible {
                 self.set_status(t.registry_incompatible_err.to_string(), true);
                 return;
             }
-            let Some(ref reg) = self.registry else {
+            #[cfg(feature = "registry")]
+            {
+                let Some(ref reg) = self.registry else {
+                    self.set_status(t.registry_unavailable_err.to_string(), true);
+                    return;
+                };
+                match reg.prepare_install(std::slice::from_ref(&item.id), false) {
+                    Ok(prepared) => {
+                        let warning_lines = Self::build_install_warning_lines(&prepared);
+                        self.confirm_modal = Some(ConfirmModalState {
+                            title: t.registry_confirm_install_title.to_string(),
+                            warning_lines,
+                            action: ConfirmAction::InstallProgram {
+                                id: item.id,
+                                prepared,
+                            },
+                            scroll: 0,
+                        });
+                    }
+                    Err(err) => {
+                        self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    }
+                }
+            }
+            #[cfg(not(feature = "registry"))]
+            {
                 self.set_status(t.registry_unavailable_err.to_string(), true);
-                return;
-            };
-            match reg.prepare_install(std::slice::from_ref(&item.id), false) {
-                Ok(prepared) => {
-                    let warning_lines = Self::build_install_warning_lines(&prepared);
-                    self.confirm_modal = Some(ConfirmModalState {
-                        title: t.registry_confirm_install_title.to_string(),
-                        warning_lines,
-                        action: ConfirmAction::InstallProgram {
-                            id: item.id,
-                            prepared,
-                        },
-                        scroll: 0,
-                    });
-                }
-                Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
-                }
             }
             return;
         }
@@ -972,6 +1127,7 @@ impl AppState {
     }
 
     /// Triggers manual repository index sync and updates installed programs.
+    #[cfg(feature = "registry")]
     pub fn trigger_registry_update(&mut self) {
         let t = get_translations(self.config.language);
         let Some(ref reg) = self.registry else {
@@ -1019,6 +1175,7 @@ impl AppState {
     }
 
     /// Prompts to delete downloaded files for a registry-tracked program in Step 2.
+    #[cfg(feature = "registry")]
     pub fn trigger_remove_program(&mut self) {
         let t = get_translations(self.config.language);
         let Some(item) = self.programs.get(self.selected_program_idx).cloned() else {
@@ -1042,6 +1199,7 @@ impl AppState {
     }
 
     /// Handles keyboard confirmation inside `ConfirmModalState`.
+    #[cfg(feature = "registry")]
     pub fn handle_confirm_modal_key(&mut self, key: KeyEvent) {
         let Some(modal) = self.confirm_modal.clone() else {
             return;
@@ -1423,12 +1581,14 @@ impl AppState {
             if wizard.step == WizardStep::Environment {
                 match wizard.env_substep {
                     EnvSubStep::ServerAndBackend => {
-                        let manual_str = wizard.config.manual_wallpaper_path.as_deref();
-                        match crate::wallpaper::get_wallpaper_monitors(
-                            &wizard.config.wallpaper_backend,
-                            manual_str,
-                        ) {
-                            Ok(monitors) if monitors.has_divergent_wallpapers() => {
+                        #[cfg(feature = "wallpaper")]
+                        {
+                            let manual_str = wizard.config.manual_wallpaper_path.as_deref();
+                            if let Ok(monitors) = crate::wallpaper::get_wallpaper_monitors(
+                                &wizard.config.wallpaper_backend,
+                                manual_str,
+                            ) && monitors.has_divergent_wallpapers()
+                            {
                                 let sorted = monitors.sorted_outputs();
                                 let cur_idx =
                                     if let Some(ref primary) = wizard.config.primary_monitor {
@@ -1445,15 +1605,15 @@ impl AppState {
                                 wizard.discovered_monitors = Some(sorted);
                                 wizard.env_substep = EnvSubStep::Monitors;
                                 wizard.selected_idx = cur_idx;
-                            }
-                            _ => {
-                                wizard.discovered_monitors = None;
-                                wizard.env_substep = EnvSubStep::ServerAndBackend;
-                                wizard.step = WizardStep::Programs;
-                                wizard.selected_idx = 0;
-                                entered_programs = true;
+                                return;
                             }
                         }
+
+                        wizard.discovered_monitors = None;
+                        wizard.env_substep = EnvSubStep::ServerAndBackend;
+                        wizard.step = WizardStep::Programs;
+                        wizard.selected_idx = 0;
+                        entered_programs = true;
                     }
                     EnvSubStep::Monitors => {
                         wizard.step = WizardStep::Programs;
@@ -1801,6 +1961,7 @@ impl AppState {
 
     /// Handles keyboard events.
     pub fn handle_key(&mut self, key: KeyEvent) {
+        #[cfg(feature = "registry")]
         if self.confirm_modal.is_some() {
             self.handle_confirm_modal_key(key);
             return;
@@ -1819,9 +1980,11 @@ impl AppState {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.quit(),
             KeyCode::Char('s') | KeyCode::F(2) => self.open_settings(),
+            #[cfg(feature = "registry")]
             KeyCode::Char('u') if self.current_step == Step::Programs => {
                 self.trigger_registry_update();
             }
+            #[cfg(feature = "registry")]
             KeyCode::Char('d') | KeyCode::Delete if self.current_step == Step::Programs => {
                 self.trigger_remove_program();
             }
@@ -1882,5 +2045,123 @@ impl AppState {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit(),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tui_submit_hex_in_wallpaper_modal_works_without_images() {
+        let mut state = AppState::new(AppConfig::default());
+        state.open_wallpaper_input();
+        for ch in "#385e72".chars() {
+            state.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+        }
+        state.handle_key(KeyEvent::from(KeyCode::Enter));
+
+        assert!(state.wallpaper_input.is_none());
+        let expected = crate::core::RgbColor::new(0x38, 0x5e, 0x72);
+        assert_eq!(state.custom_seed_color, Some(expected));
+        assert_eq!(state.palette.as_ref().map(|p| p.seed_color), Some(expected));
+
+        #[cfg(not(feature = "images"))]
+        {
+            state.open_wallpaper_input();
+            if let Some(ref mut inp) = state.wallpaper_input {
+                inp.input.clear();
+                inp.cursor_pos = 0;
+            }
+            for ch in "/tmp/termonet-nonexistent.png".chars() {
+                state.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+            }
+            state.handle_key(KeyEvent::from(KeyCode::Enter));
+
+            let err = state
+                .wallpaper_input
+                .as_ref()
+                .and_then(|w| w.error_msg.as_deref())
+                .expect("expected error message when images feature is disabled");
+            assert!(
+                err.contains("images"),
+                "expected error mentioning 'images', got: {err}"
+            );
+        }
+    }
+
+    #[cfg(not(feature = "registry"))]
+    #[test]
+    fn test_tui_refresh_catalog_uses_local_rules_without_registry() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_tui_local_rules_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        std::fs::write(
+            temp_dir.join("foot.toml"),
+            "version = 2\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\n",
+        )
+        .unwrap();
+
+        let mut state = AppState::new_wizard(AppConfig::default());
+        state.custom_rules_dir = Some(temp_dir.clone());
+        state.refresh_catalog();
+
+        assert_eq!(state.programs.len(), 1);
+        assert_eq!(state.programs[0].id, "foot");
+        assert_eq!(
+            state.programs[0].catalog_status,
+            Some(CatalogStatus::LocalCustom)
+        );
+        let wizard = state.wizard_state.as_ref().unwrap();
+        assert_eq!(wizard.catalog.len(), 1);
+        assert_eq!(wizard.catalog[0].id, "foot");
+        assert_eq!(wizard.catalog[0].status, CatalogStatus::LocalCustom);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(not(feature = "wallpaper"))]
+    #[test]
+    fn test_tui_reload_wallpaper_reports_missing_feature() {
+        let mut state = AppState::new(AppConfig::default());
+        let err = state.reload_wallpaper().unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("wallpaper"),
+            "expected error mentioning 'wallpaper', got: {msg}"
+        );
+    }
+
+    #[cfg(all(not(feature = "wallpaper"), feature = "images"))]
+    #[test]
+    fn test_tui_reload_wallpaper_manual_works_without_wallpaper_feature() {
+        let temp_file = std::env::temp_dir().join(format!(
+            "termonet_tui_manual_img_{}.png",
+            std::process::id()
+        ));
+        let png_bytes = [
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
+            0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(&temp_file, png_bytes).unwrap();
+
+        let cfg = AppConfig {
+            wallpaper_backend: WallpaperBackend::Manual,
+            manual_wallpaper_path: Some(temp_file.display().to_string()),
+            ..Default::default()
+        };
+        let mut state = AppState::new(cfg);
+        state.reload_wallpaper().unwrap();
+        assert!(state.palette.is_some());
+        assert_eq!(
+            state.wallpaper_path.as_deref(),
+            Some(temp_file.to_string_lossy().as_ref())
+        );
+
+        let _ = std::fs::remove_file(&temp_file);
     }
 }

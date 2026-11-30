@@ -7,7 +7,7 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 #[cfg(feature = "tui")]
 use std::path::PathBuf;
-#[cfg(any(feature = "registry", feature = "tui"))]
+#[cfg(feature = "registry")]
 use std::time::{SystemTime, UNIX_EPOCH};
 use termonet::cli::{CliArgs, run_cli_mode_with_context};
 use termonet::config::AppConfig;
@@ -216,7 +216,7 @@ fn should_run_weekly_auto_update(cli_args: &CliArgs) -> bool {
     cli_args.apply && !cli_args.toggle_theme && cli_args.theme.is_none()
 }
 
-#[cfg(any(feature = "registry", feature = "tui"))]
+#[cfg(feature = "registry")]
 fn current_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -718,6 +718,59 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
     })
 }
 
+#[cfg(feature = "tui")]
+fn init_tui_palette_state(
+    state: &mut AppState,
+    cli_color: Option<&str>,
+    cli_wallpaper: Option<&str>,
+) -> Result<()> {
+    let resolved_wallpaper = if cli_color.is_none() {
+        resolve_tui_wallpaper(state, cli_wallpaper)
+    } else {
+        None
+    };
+
+    if let Some(hex_str) = cli_color {
+        let color = termonet::core::RgbColor::from_hex(hex_str)?;
+        let palette = GeneratedPalette::from_seed_color(color.into());
+        state.palette = Some(palette);
+        state.custom_seed_color = Some(color);
+        state.wallpaper_path = None;
+    } else if let Some(path) = resolved_wallpaper {
+        #[cfg(feature = "images")]
+        match GeneratedPalette::from_image_path(&path) {
+            Ok(palette) => {
+                state.palette = Some(palette);
+                state.wallpaper_path = Some(path.display().to_string());
+                state.custom_seed_color = None;
+            }
+            Err(e) => {
+                state.status_message = Some(format!(
+                    "Failed to load wallpaper {}: {}",
+                    path.display(),
+                    e
+                ));
+            }
+        }
+        #[cfg(not(feature = "images"))]
+        {
+            let _ = path;
+            let t = termonet::i18n::get_translations(state.config.language);
+            state.status_message = Some(t.status_images_disabled.to_string());
+            state.status_is_error = true;
+        }
+    }
+
+    if state.palette.is_none() {
+        let default_seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
+        let palette = GeneratedPalette::from_seed_color(default_seed);
+        state.palette = Some(palette);
+        state.wallpaper_path = None;
+    }
+
+    Ok(())
+}
+
 #[cfg(not(feature = "tui"))]
 fn tui_disabled_error() -> TermonetError {
     TermonetError::Config(
@@ -896,46 +949,11 @@ fn dispatch_action(action: CliAction) -> Result<()> {
             state.refresh_catalog();
         }
 
-        let resolved_wallpaper = if cli_args.color.is_none() {
-            resolve_tui_wallpaper(&mut state, wallpaper_path.as_deref())
-        } else {
-            None
-        };
-
-        if let Some(ref hex_str) = cli_args.color {
-            let color = termonet::core::RgbColor::from_hex(hex_str)?;
-            let palette = GeneratedPalette::from_seed_color(color.into());
-            state.palette = Some(palette);
-            state.custom_seed_color = Some(color);
-            state.wallpaper_path = None;
-        } else if let Some(path) = resolved_wallpaper {
-            #[cfg(feature = "images")]
-            match GeneratedPalette::from_image_path(&path) {
-                Ok(palette) => {
-                    state.palette = Some(palette);
-                    state.wallpaper_path = Some(path.display().to_string());
-                    state.custom_seed_color = None;
-                }
-                Err(e) => {
-                    state.status_message = Some(format!(
-                        "Failed to load wallpaper {}: {}",
-                        path.display(),
-                        e
-                    ));
-                }
-            }
-            #[cfg(not(feature = "images"))]
-            {
-                let _ = path;
-            }
-        }
-
-        if state.palette.is_none() {
-            let default_seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
-            let palette = GeneratedPalette::from_seed_color(default_seed);
-            state.palette = Some(palette);
-            state.wallpaper_path = None;
-        }
+        init_tui_palette_state(
+            &mut state,
+            cli_args.color.as_deref(),
+            wallpaper_path.as_deref(),
+        )?;
 
         // Ensure terminal restores clean screen and normal cursor on unhandled panics
         let original_hook = std::panic::take_hook();
@@ -1485,5 +1503,30 @@ mod tests {
         );
         assert_eq!(help.contains("--wizard"), cfg!(feature = "tui"));
         assert_eq!(help.contains("TUI Controls:"), cfg!(feature = "tui"));
+    }
+
+    #[cfg(all(feature = "tui", not(feature = "images")))]
+    #[test]
+    fn test_tui_launch_with_manual_wallpaper_sets_images_disabled_status() {
+        let temp_file = std::env::temp_dir().join(format!(
+            "termonet_main_no_images_{}.png",
+            std::process::id()
+        ));
+        std::fs::write(&temp_file, b"fake").unwrap();
+
+        let cfg = AppConfig {
+            manual_wallpaper_path: Some(temp_file.display().to_string()),
+            ..Default::default()
+        };
+        let mut state = AppState::new(cfg);
+        init_tui_palette_state(&mut state, None, None).unwrap();
+
+        assert!(state.palette.is_some());
+        assert!(state.wallpaper_path.is_none());
+        assert!(state.status_is_error);
+        let msg = state.status_message.as_deref().unwrap();
+        assert!(msg.contains("images"), "unexpected status: {msg}");
+
+        let _ = std::fs::remove_file(&temp_file);
     }
 }
