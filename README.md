@@ -59,7 +59,7 @@ All optional subsystems can be toggled at compile time via Cargo `[features]` (w
 | Feature | Default | Transitive / Optional Dependencies | Enabled Capabilities |
 | :--- | :---: | :--- | :--- |
 | `tui` | Yes | `ratatui`, `crossterm` (+ `registry::types` catalog structs) | Interactive 4-step TUI, onboarding wizard (`-i`/`--wizard`), TUI controls |
-| `registry` | Yes | `ureq`, `sha2` | External HTTPS template registry (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`, `--reset-rules`, `--sync-repos`) & weekly auto-update |
+| `registry` | Yes | `ureq`, `sha2` | External HTTPS template registry (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`, `--reset-rules`, `--sync-repos`, `-y`/`--yes`) & weekly auto-update |
 | `images` | Yes | `image`, `material-colors/quantize` | Raster decoding (`PNG`, `JPG`, `GIF`, `WebP`), Celebi quantization, `-w/--wallpaper`, `[WALLPAPER_PATH]`, and `manual` backend |
 | `wallpaper` | Yes | `images` | Active wallpaper monitoring framework (`WallpaperProvider`, `MonitorWallpapers`, `auto` detection, `--debug-wallpaper`) |
 | `wayland` | Yes | `wallpaper` | Wayland wallpaper backends (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`) |

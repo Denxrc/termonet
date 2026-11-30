@@ -59,7 +59,7 @@ install -Dm755 target/release/termonet ~/.local/bin/termonet
 | Флаг | По умолчанию | Транзитивные / опциональные зависимости | Включаемая функциональность |
 | :--- | :---: | :--- | :--- |
 | `tui` | Да | `ratatui`, `crossterm` (+ структуры каталога `registry::types`) | Интерактивный 4-шаговый TUI, мастер настройки (`-i`/`--wizard`), управление в TUI |
-| `registry` | Да | `ureq`, `sha2` | Внешний HTTPS-реестр шаблонов (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`, `--reset-rules`, `--sync-repos`) и автообновление раз в 7 дней |
+| `registry` | Да | `ureq`, `sha2` | Внешний HTTPS-реестр шаблонов (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`, `--reset-rules`, `--sync-repos`, `-y`/`--yes`) и автообновление раз в 7 дней |
 | `images` | Да | `image`, `material-colors/quantize` | Декодирование растра (`PNG`, `JPG`, `GIF`, `WebP`), квантование Celebi, `-w/--wallpaper`, `[WALLPAPER_PATH]` и бэкенд `manual` |
 | `wallpaper` | Да | `images` | Фреймворк мониторинга активных обоев (`WallpaperProvider`, `MonitorWallpapers`, режим `auto`, `--debug-wallpaper`) |
 | `wayland` | Да | `wallpaper` | Бэкенды обоев Wayland (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`) |

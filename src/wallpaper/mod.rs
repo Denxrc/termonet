@@ -255,7 +255,6 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                         ))
                     });
 
-                #[allow(unused_mut)]
                 let mut order = Vec::new();
                 if is_gnome {
                     #[cfg(feature = "de")]
@@ -478,7 +477,7 @@ mod tests {
                 match err {
                     TermonetError::WallpaperNotFound(msg) => {
                         assert!(
-                            msg.contains("wayland"),
+                            msg.contains("'wayland'"),
                             "Expected 'wayland' in disabled backend error, got: {msg}"
                         );
                     }
@@ -494,7 +493,7 @@ mod tests {
                 match err {
                     TermonetError::WallpaperNotFound(msg) => {
                         assert!(
-                            msg.contains("de"),
+                            msg.contains("'de'"),
                             "Expected 'de' in disabled backend error, got: {msg}"
                         );
                     }
@@ -510,7 +509,7 @@ mod tests {
                 match err {
                     TermonetError::WallpaperNotFound(msg) => {
                         assert!(
-                            msg.contains("x11"),
+                            msg.contains("'x11'"),
                             "Expected 'x11' in disabled backend error, got: {msg}"
                         );
                     }

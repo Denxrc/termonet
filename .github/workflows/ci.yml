@@ -54,6 +54,8 @@ jobs:
         include:
           - label: no-default-features
             flags: --no-default-features
+          - label: tui-only
+            flags: --no-default-features --features tui
           - label: images
             flags: --no-default-features --features images
           - label: wayland

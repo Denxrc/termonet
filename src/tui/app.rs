@@ -353,10 +353,29 @@ impl AppState {
 
     /// Creates program items dynamically from discovered rules on disk.
     fn create_default_programs(enabled_list: &[String]) -> Vec<ProgramItem> {
-        let rules = ProgramRule::load_all().unwrap_or_default();
+        Self::create_default_programs_from(enabled_list, None)
+    }
+
+    fn create_default_programs_from(
+        enabled_list: &[String],
+        rules_dir: Option<&std::path::Path>,
+    ) -> Vec<ProgramItem> {
+        let rules = match rules_dir {
+            Some(dir) => ProgramRule::load_all_with_warnings_from(Some(dir))
+                .map(|(rules, _)| rules)
+                .unwrap_or_default(),
+            None => ProgramRule::load_all().unwrap_or_default(),
+        };
+        #[cfg(not(feature = "registry"))]
+        let default_status = Some(CatalogStatus::LocalCustom);
+        #[cfg(feature = "registry")]
+        let default_status = None;
+
         rules
             .into_iter()
-            .map(|rule| Self::build_program_item_from_rule(rule, enabled_list, None))
+            .map(|rule| {
+                Self::build_program_item_from_rule(rule, enabled_list, default_status.clone())
+            })
             .collect()
     }
 
@@ -688,10 +707,17 @@ impl AppState {
         self.wizard_state = None;
         self.refresh_catalog();
 
-        // Automatically attempt wallpaper detection and palette generation with new settings
-        if let Err(e) = self.reload_wallpaper() {
-            self.set_status(format!("{} {})", t.status_config_saved_wall_err, e), false);
-        } else {
+        #[cfg(feature = "images")]
+        {
+            // Automatically attempt wallpaper detection and palette generation with new settings
+            if let Err(e) = self.reload_wallpaper() {
+                self.set_status(format!("{} {})", t.status_config_saved_wall_err, e), false);
+            } else {
+                self.set_status(t.wizard_saved_success.to_string(), false);
+            }
+        }
+        #[cfg(not(feature = "images"))]
+        {
             self.set_status(t.wizard_saved_success.to_string(), false);
         }
         Ok(())
@@ -2088,6 +2114,64 @@ mod tests {
                 "expected error mentioning 'images', got: {err}"
             );
         }
+    }
+
+    #[test]
+    fn test_tui_initial_programs_catalog_status_matches_registry_feature() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "termonet_tui_default_programs_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        std::fs::write(
+            temp_dir.join("foot.toml"),
+            "version = 2\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\n",
+        )
+        .unwrap();
+
+        let programs =
+            AppState::create_default_programs_from(&["foot".to_string()], Some(&temp_dir));
+        assert_eq!(programs.len(), 1);
+        assert_eq!(programs[0].id, "foot");
+        #[cfg(not(feature = "registry"))]
+        assert_eq!(programs[0].catalog_status, Some(CatalogStatus::LocalCustom));
+        #[cfg(feature = "registry")]
+        assert_eq!(programs[0].catalog_status, None);
+
+        let state = AppState::new(AppConfig::default());
+        for program in &state.programs {
+            #[cfg(not(feature = "registry"))]
+            assert_eq!(program.catalog_status, Some(CatalogStatus::LocalCustom));
+            #[cfg(feature = "registry")]
+            assert_eq!(program.catalog_status, None);
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(not(feature = "images"))]
+    #[test]
+    fn test_tui_complete_wizard_save_without_images_sets_success_status() {
+        let temp_cfg = std::env::temp_dir().join(format!(
+            "termonet_wizard_save_no_images_{}.toml",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&temp_cfg);
+
+        let mut state = AppState::new_wizard(AppConfig::default());
+        state.custom_config_path = Some(temp_cfg.clone());
+        state.complete_wizard_save(AppConfig::default()).unwrap();
+
+        let t = get_translations(state.config.language);
+        assert!(!state.is_wizard);
+        assert!(!state.status_is_error);
+        assert_eq!(
+            state.status_message.as_deref(),
+            Some(t.wizard_saved_success)
+        );
+
+        let _ = std::fs::remove_file(&temp_cfg);
     }
 
     #[cfg(not(feature = "registry"))]

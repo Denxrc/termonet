@@ -173,32 +173,46 @@ fn format_help_string() -> String {
         lines.push("  Left / Right (h / l)     Switch between steps / windows (1..4)".to_string());
         lines.push("  1, 2, 3, 4               Jump directly to specific step".to_string());
         lines.push("  Up / Down (k / j)        Navigate programs and hooks list".to_string());
-        lines.push(
-            "  Space                    Toggle program/hook or install available [↓] program"
-                .to_string(),
-        );
-        lines.push(
-            "  u                        Sync repositories and update installed rules (in Step 2)"
-                .to_string(),
-        );
-        lines.push(
-            "  d / Delete               Remove downloaded registry program files (in Step 2)"
-                .to_string(),
-        );
+        if cfg!(feature = "registry") {
+            lines.push(
+                "  Space                    Toggle program/hook or install available [↓] program"
+                    .to_string(),
+            );
+            lines.push(
+                "  u                        Sync repositories and update installed rules (in Step 2)"
+                    .to_string(),
+            );
+            lines.push(
+                "  d / Delete               Remove downloaded registry program files (in Step 2)"
+                    .to_string(),
+            );
+        } else {
+            lines.push("  Space                    Toggle program or reload hook".to_string());
+        }
         lines.push(
             "  Enter                    Apply theme (in Step 4) / Toggle or save (in Wizard)"
                 .to_string(),
         );
-        lines.push(
-            "  Tab / m                  Cycle active monitor wallpapers (in Step 1, multi-monitor)"
-                .to_string(),
-        );
-        lines
-            .push("  w / o                    Enter manual wallpaper path (in Step 1)".to_string());
-        lines.push(
-            "  r                        Auto-detect wallpaper from active daemon (in Step 1)"
-                .to_string(),
-        );
+        if cfg!(feature = "wallpaper") {
+            lines.push(
+                "  Tab / m                  Cycle active monitor wallpapers (in Step 1, multi-monitor)"
+                    .to_string(),
+            );
+        }
+        if cfg!(feature = "images") {
+            lines.push(
+                "  w / o                    Enter manual wallpaper path or HEX color (in Step 1)"
+                    .to_string(),
+            );
+        } else {
+            lines.push("  w / o                    Enter seed HEX color (in Step 1)".to_string());
+        }
+        if cfg!(feature = "wallpaper") {
+            lines.push(
+                "  r                        Auto-detect wallpaper from active daemon (in Step 1)"
+                    .to_string(),
+            );
+        }
         lines.push("  s / F2                   Open settings wizard".to_string());
         lines.push("  q / Esc                  Quit".to_string());
     }
@@ -773,10 +787,14 @@ fn init_tui_palette_state(
 
 #[cfg(not(feature = "tui"))]
 fn tui_disabled_error() -> TermonetError {
-    TermonetError::Config(
-        "Interactive TUI mode requires the 'tui' feature to be enabled (pass -a/--apply with -c/--color or -w/--wallpaper for headless mode)"
-            .to_string(),
-    )
+    let hint = if cfg!(feature = "images") {
+        "pass -a/--apply with -c/--color <HEX> or -w/--wallpaper <PATH> for headless mode, or --help"
+    } else {
+        "pass -a/--apply with -c/--color <HEX> for headless mode, or --help"
+    };
+    TermonetError::Config(format!(
+        "Interactive TUI mode requires the 'tui' feature to be enabled ({hint})"
+    ))
 }
 
 fn dispatch_action(action: CliAction) -> Result<()> {
@@ -1482,8 +1500,16 @@ mod tests {
             let owned: Vec<String> = argv.into_iter().map(str::to_string).collect();
             let err = run_with_args(&owned).unwrap_err();
             assert!(
-                matches!(err, TermonetError::Config(ref msg) if msg.contains("tui")),
-                "Expected TermonetError::Config mentioning 'tui' for {owned:?}, got: {err:?}"
+                matches!(
+                    err,
+                    TermonetError::Config(ref msg)
+                        if msg.contains("tui")
+                            && msg.contains("-a/--apply")
+                            && msg.contains("-c/--color <HEX>")
+                            && msg.contains("--help")
+                            && msg.contains("-w/--wallpaper <PATH>") == cfg!(feature = "images")
+                ),
+                "Expected TermonetError::Config with feature-accurate hints for {owned:?}, got: {err:?}"
             );
         }
     }
@@ -1503,6 +1529,38 @@ mod tests {
         );
         assert_eq!(help.contains("--wizard"), cfg!(feature = "tui"));
         assert_eq!(help.contains("TUI Controls:"), cfg!(feature = "tui"));
+        #[cfg(feature = "tui")]
+        {
+            assert_eq!(
+                help.contains("install available [↓] program"),
+                cfg!(feature = "registry")
+            );
+            assert_eq!(
+                help.contains("Toggle program or reload hook"),
+                !cfg!(feature = "registry")
+            );
+            assert_eq!(
+                help.contains("Sync repositories and update installed rules"),
+                cfg!(feature = "registry")
+            );
+            assert_eq!(
+                help.contains("Remove downloaded registry program files"),
+                cfg!(feature = "registry")
+            );
+            assert_eq!(help.contains("Tab / m"), cfg!(feature = "wallpaper"));
+            assert_eq!(
+                help.contains("Auto-detect wallpaper from active daemon"),
+                cfg!(feature = "wallpaper")
+            );
+            assert_eq!(
+                help.contains("Enter manual wallpaper path or HEX color (in Step 1)"),
+                cfg!(feature = "images")
+            );
+            assert_eq!(
+                help.contains("Enter seed HEX color (in Step 1)"),
+                !cfg!(feature = "images")
+            );
+        }
     }
 
     #[cfg(all(feature = "tui", not(feature = "images")))]

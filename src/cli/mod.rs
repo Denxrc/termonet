@@ -232,8 +232,14 @@ pub fn run_cli_mode_with_context(
     }
 
     if applied_count == 0 && !config.enabled_programs.is_empty() {
+        #[cfg(feature = "registry")]
         eprintln!(
             "Warning: none of the enabled programs ({}) have installed rules in rules/. Run 'termonet --list-rules' and 'termonet --install <id>' to install them.",
+            config.enabled_programs.join(", ")
+        );
+        #[cfg(not(feature = "registry"))]
+        eprintln!(
+            "Warning: none of the enabled programs ({}) have installed rules in ~/.config/termonet/rules/. Place .toml/.tmpl files in ~/.config/termonet/rules/ and ~/.config/termonet/templates/ (or rebuild with the 'registry' feature).",
             config.enabled_programs.join(", ")
         );
     }

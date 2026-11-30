@@ -705,5 +705,43 @@ create_backups = true
             backends.contains(&WallpaperBackend::Manual),
             cfg!(feature = "images")
         );
+
+        let x11_backends = DisplayServer::X11.supported_backends();
+        assert_eq!(
+            x11_backends.contains(&WallpaperBackend::Feh),
+            cfg!(feature = "x11")
+        );
+        assert_eq!(
+            x11_backends.contains(&WallpaperBackend::Nitrogen),
+            cfg!(feature = "x11")
+        );
+        assert_eq!(
+            x11_backends.contains(&WallpaperBackend::Gnome),
+            cfg!(feature = "de")
+        );
+        assert_eq!(
+            x11_backends.contains(&WallpaperBackend::Kde),
+            cfg!(feature = "de")
+        );
+        assert_eq!(
+            x11_backends.contains(&WallpaperBackend::Auto),
+            cfg!(feature = "wallpaper")
+        );
+        assert_eq!(
+            x11_backends.contains(&WallpaperBackend::Manual),
+            cfg!(feature = "images")
+        );
+        for wayland_only in [
+            WallpaperBackend::Swww,
+            WallpaperBackend::Hyprpaper,
+            WallpaperBackend::Awww,
+            WallpaperBackend::Wpaperd,
+            WallpaperBackend::Swaybg,
+        ] {
+            assert!(
+                !x11_backends.contains(&wayland_only),
+                "X11 backends should not include Wayland backend {wayland_only:?}"
+            );
+        }
     }
 }
