@@ -161,8 +161,9 @@ termonet/
     ├── core/                   # Image preprocessing (feature "images"), RgbColor HEX parser, 19-role MD3 + ANSI 16
     ├── registry/               # Remote registry client (feature "registry"; types shared with "tui")
     ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends (features "wallpaper", "wayland", "x11", "de")
-    ├── template/               # MiniJinja engine, symlink-safe safe_write(), backups, marker injection
-    ├── tui/                    # Ratatui event loop, TerminalGuard RAII, 5px PixelFont, 6 views (feature "tui")
+    ├── template/               # MiniJinja (SemiStrict), symlink-safe safe_write(), path/hook safety policies, marker injection
+    ├── process.rs              # Bounded subprocess runner (5s timeout, process-group SIGKILL, 16-slot detached pool)
+    ├── tui/                    # Event-driven Ratatui loop, TerminalGuard panic-hook RAII, non-blocking mpsc registry worker
     └── i18n/                   # English and Russian localization catalogs
 ```
 
@@ -237,11 +238,11 @@ General Options:
 | `1`, `2`, `3`, `4` | Jump directly to step 1..4 |
 | `Up` / `Down` (`k` / `j`) | Navigate lists and wizard options |
 | `Space` | Toggle program/hook or install available `[↓]` program |
-| `u` | Sync repositories and update installed rules (Step 2) |
+| `u` | Sync repositories and update installed rules (Step 2; confirms modified/changed hooks) |
 | `d` / `Delete` | Remove tracked registry program files (Step 2) |
-| `Enter` | Apply theme (Step 4) / Confirm or save (Wizard / Modal) |
+| `Enter` | Apply theme (Step 4) / Confirm or save (Wizard / Modal; Yellow hooks focus Cancel first) |
 | `Tab` / `m` | Cycle active monitor wallpapers (Step 1, multi-monitor) |
-| `w` / `o` | Open modal to enter wallpaper path or HEX color (`#385e72`, `0x...`) |
+| `w` / `o` | Open modal to enter wallpaper path or HEX color (`#385e72`, `0x...`; works even with no initial wallpaper) |
 | `r` | Re-run wallpaper auto-detection from active daemon (Step 1) |
 | `s` / `F2` | Open setup / settings wizard |
 | `Esc` | Close modal / roll back settings wizard / quit on main screen |

@@ -222,7 +222,10 @@ mod tests {
     fn test_rgb_color_serialization_roundtrip() {
         let color = RgbColor::new(0x21, 0x96, 0xf3);
         let serialized = toml::to_string(&color).expect("serialize color");
-        assert!(!serialized.contains("hex ="), "RgbColor TOML must stay minimal: {serialized}");
+        assert!(
+            !serialized.contains("hex ="),
+            "RgbColor TOML must stay minimal: {serialized}"
+        );
         assert!(serialized.contains("r = 33"));
         assert!(serialized.contains("g = 150"));
         assert!(serialized.contains("b = 243"));

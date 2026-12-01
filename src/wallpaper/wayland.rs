@@ -189,8 +189,7 @@ pub fn parse_awww_or_swww_output(raw: &str) -> HashMap<String, PathBuf> {
 
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty()
-            || (trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("error"))
+        if trimmed.is_empty() || (trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("error"))
         {
             continue;
         }

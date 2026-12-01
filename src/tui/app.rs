@@ -1,6 +1,8 @@
 //! TUI state machine and main interaction loop.
 
-use crate::config::{AppConfig, AppPaths, DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend};
+use crate::config::{
+    AppConfig, AppPaths, DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend,
+};
 use crate::core::GeneratedPalette;
 use crate::error::Result;
 use crate::i18n::get_translations;
@@ -803,7 +805,9 @@ impl AppState {
                     self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
                 }
                 self.refresh_catalog();
-                if self.registry_notice.is_none() && self.status_message.as_deref() == Some(t.registry_loading) {
+                if self.registry_notice.is_none()
+                    && self.status_message.as_deref() == Some(t.registry_loading)
+                {
                     self.status_message = None;
                 }
             }
@@ -869,7 +873,8 @@ impl AppState {
             RegistryTaskResult::CheckUpdates(res) => match res {
                 Ok(report) => {
                     self.refresh_catalog();
-                    if !report.skipped_modified.is_empty() || !report.skipped_hook_changed.is_empty()
+                    if !report.skipped_modified.is_empty()
+                        || !report.skipped_hook_changed.is_empty()
                     {
                         let mut ids = Vec::new();
                         for id in report
@@ -943,14 +948,11 @@ impl AppState {
                     let save_res = self.save_config_target(&self.config);
                     self.refresh_catalog();
                     match save_res {
-                        Ok(()) => self.set_status(
-                            format!("{} {}", t.registry_installed_success, id),
-                            false,
-                        ),
-                        Err(e) => self.set_status(
-                            format!("{} {}", t.status_config_save_error, e),
-                            true,
-                        ),
+                        Ok(()) => self
+                            .set_status(format!("{} {}", t.registry_installed_success, id), false),
+                        Err(e) => {
+                            self.set_status(format!("{} {}", t.status_config_save_error, e), true)
+                        }
                     }
                 }
                 Err(err) => {
@@ -1031,7 +1033,10 @@ impl AppState {
             self.registry_notice = None;
             if self.registry.is_some() {
                 self.run_or_spawn_registry(|reg| {
-                    let res = reg.sync_indexes_if_empty().map(|_| ()).map_err(|e| e.to_string());
+                    let res = reg
+                        .sync_indexes_if_empty()
+                        .map(|_| ())
+                        .map_err(|e| e.to_string());
                     RegistryTaskResult::WizardSync(res)
                 });
                 return;
@@ -2259,7 +2264,8 @@ impl AppState {
             rules_dir.as_deref(),
             templates_dir.as_deref(),
         ));
-        let mut cache = crate::config::AppStateCache::load_from_path(&state_path).unwrap_or_default();
+        let mut cache =
+            crate::config::AppStateCache::load_from_path(&state_path).unwrap_or_default();
         if let Some(color) = self.custom_seed_color {
             cache.update_source_with_fingerprint(
                 &crate::config::CacheSource::Color(color),
@@ -2545,8 +2551,11 @@ mod tests {
         )
         .unwrap();
 
-        let programs =
-            AppState::create_default_programs_from(&["foot".to_string()], Some(&temp_dir), crate::config::Language::En);
+        let programs = AppState::create_default_programs_from(
+            &["foot".to_string()],
+            Some(&temp_dir),
+            crate::config::Language::En,
+        );
         assert_eq!(programs.len(), 1);
         assert_eq!(programs[0].id, "foot");
         #[cfg(not(feature = "registry"))]

@@ -496,19 +496,28 @@ mod tests {
         fs::create_dir_all(&rules_dir)?;
         fs::create_dir_all(&sub_dir)?;
 
-        let fp_empty =
-            AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&temp_dir.join("templates")));
+        let fp_empty = AppStateCache::compute_config_fingerprint(
+            &[],
+            Some(&rules_dir),
+            Some(&temp_dir.join("templates")),
+        );
 
         let sub_file = sub_dir.join("partial.tmpl");
         fs::write(&sub_file, b"ok")?;
-        let fp_nested =
-            AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&temp_dir.join("templates")));
+        let fp_nested = AppStateCache::compute_config_fingerprint(
+            &[],
+            Some(&rules_dir),
+            Some(&temp_dir.join("templates")),
+        );
         assert_ne!(fp_empty, fp_nested);
 
         let non_utf8_name = OsStr::from_bytes(b"bad_\xff_rule.toml");
         fs::write(rules_dir.join(non_utf8_name), b"version = 1")?;
-        let fp_non_utf8 =
-            AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&temp_dir.join("templates")));
+        let fp_non_utf8 = AppStateCache::compute_config_fingerprint(
+            &[],
+            Some(&rules_dir),
+            Some(&temp_dir.join("templates")),
+        );
         assert_ne!(fp_nested, fp_non_utf8);
 
         let _ = fs::remove_dir_all(&temp_dir);

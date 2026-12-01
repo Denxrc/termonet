@@ -67,10 +67,8 @@ mod tests {
 
     #[test]
     fn test_image_limits_reject_oversized_dimensions() {
-        let temp_path = std::env::temp_dir().join(format!(
-            "termonet_test_bomb_{}.png",
-            std::process::id()
-        ));
+        let temp_path =
+            std::env::temp_dir().join(format!("termonet_test_bomb_{}.png", std::process::id()));
         let mut png = Vec::from(&b"\x89PNG\r\n\x1a\n"[..]);
         let mut ihdr = Vec::from(&b"IHDR"[..]);
         ihdr.extend_from_slice(&30_000u32.to_be_bytes());

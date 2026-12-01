@@ -1301,14 +1301,15 @@ impl<T: RegistryTransport> RegistryService<T> {
                 continue;
             }
 
-            let current_rule_cmd = sanitize_single_filename(&entry.rule_file)
-                .ok()
-                .and_then(|name| {
-                    fs::read_to_string(self.paths.rules_dir.join(name))
-                        .ok()
-                        .and_then(|raw| ProgramRule::from_toml(&raw).ok())
-                        .and_then(|r| r.effective_reload_cmd().map(str::to_string))
-                });
+            let current_rule_cmd =
+                sanitize_single_filename(&entry.rule_file)
+                    .ok()
+                    .and_then(|name| {
+                        fs::read_to_string(self.paths.rules_dir.join(name))
+                            .ok()
+                            .and_then(|raw| ProgramRule::from_toml(&raw).ok())
+                            .and_then(|r| r.effective_reload_cmd().map(str::to_string))
+                    });
 
             let spec = format!("{}/{}", entry.repo, entry.id);
             match self.prepare_install(&[spec], true) {
@@ -2406,8 +2407,8 @@ template_sha256 = "00"
     fn test_acquire_lock_times_out_instead_of_hanging() {
         let paths = temp_registry_paths("lock_timeout");
         let lock_path = paths.installed_file.with_extension("toml.lock");
-        let held = acquire_lock_file_with_timeout(&lock_path, std::time::Duration::from_secs(1))
-            .unwrap();
+        let held =
+            acquire_lock_file_with_timeout(&lock_path, std::time::Duration::from_secs(1)).unwrap();
 
         let err = acquire_lock_file_with_timeout(&lock_path, std::time::Duration::from_millis(120))
             .unwrap_err();
@@ -2503,9 +2504,15 @@ template_sha256 = "00"
         let mut map = HashMap::new();
         map.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(manifest));
         map.insert(format!("{OFFICIAL_REPO_URL}/rules/kitty.toml"), Ok(r_ok));
-        map.insert(format!("{OFFICIAL_REPO_URL}/templates/kitty.tmpl"), Ok(t_ok));
+        map.insert(
+            format!("{OFFICIAL_REPO_URL}/templates/kitty.tmpl"),
+            Ok(t_ok),
+        );
         map.insert(format!("{OFFICIAL_REPO_URL}/rules/evil.toml"), Ok(r_red));
-        map.insert(format!("{OFFICIAL_REPO_URL}/templates/evil.tmpl"), Ok(t_red));
+        map.insert(
+            format!("{OFFICIAL_REPO_URL}/templates/evil.tmpl"),
+            Ok(t_red),
+        );
 
         let svc = RegistryService::with_paths_and_transport(
             paths.clone(),
@@ -2528,7 +2535,8 @@ template_sha256 = "00"
         fs::create_dir_all(&paths.rules_dir).unwrap();
         fs::create_dir_all(&paths.templates_dir).unwrap();
 
-        let make_prepared = |id: &str| PreparedInstall {
+        let make_prepared = |id: &str| {
+            PreparedInstall {
             preview: InstallPreview {
                 id: id.into(),
                 repo: "official".into(),
@@ -2559,6 +2567,7 @@ template_sha256 = "00"
                 comment_style: None,
             },
             upstream_rule_sha256: String::new(),
+        }
         };
 
         // Block second package template write with a directory

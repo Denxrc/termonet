@@ -97,7 +97,11 @@ pub fn atomic_write_bytes<P: AsRef<Path>>(
     #[cfg(unix)]
     let target_mode: Option<u32> = {
         use std::os::unix::fs::PermissionsExt;
-        mode_override.or_else(|| fs::metadata(dest).ok().map(|m| m.permissions().mode() & 0o7777))
+        mode_override.or_else(|| {
+            fs::metadata(dest)
+                .ok()
+                .map(|m| m.permissions().mode() & 0o7777)
+        })
     };
     #[cfg(not(unix))]
     let _ = mode_override;
@@ -112,7 +116,8 @@ pub fn atomic_write_bytes<P: AsRef<Path>>(
             .duration_since(UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(0);
-        let tmp_path = dest.with_file_name(format!(".{file_name_lossy}.tmp.{pid}.{seq}.{nanos:08x}"));
+        let tmp_path =
+            dest.with_file_name(format!(".{file_name_lossy}.tmp.{pid}.{seq}.{nanos:08x}"));
 
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
@@ -357,10 +362,8 @@ mod tests {
     fn test_atomic_write_bytes_creates_file_and_sets_permissions() {
         use std::os::unix::fs::PermissionsExt;
 
-        let temp_dir = std::env::temp_dir().join(format!(
-            "termonet_test_atomic_bytes_{}",
-            std::process::id()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_atomic_bytes_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
         let file = temp_dir.join("secret.conf");
 

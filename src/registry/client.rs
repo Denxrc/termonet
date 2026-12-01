@@ -95,9 +95,9 @@ fn is_allowed_local_http(url: &str) -> bool {
     }
     if let Some(bracketed) = authority.strip_prefix("[::1]") {
         bracketed.is_empty()
-            || bracketed.strip_prefix(':').is_some_and(|port| {
-                !port.is_empty() && port.parse::<u16>().is_ok_and(|p| p > 0)
-            })
+            || bracketed
+                .strip_prefix(':')
+                .is_some_and(|port| !port.is_empty() && port.parse::<u16>().is_ok_and(|p| p > 0))
     } else if let Some((host, port)) = authority.split_once(':') {
         (host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1")
             && !port.is_empty()
@@ -124,9 +124,9 @@ fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String> {
         })?;
         return Ok(format!("{}:{loc}", &current_url[..scheme_end]));
     }
-    let scheme_end = current_url.find("://").ok_or_else(|| {
-        TermonetError::Registry("Invalid base URL for relative redirect".into())
-    })?;
+    let scheme_end = current_url
+        .find("://")
+        .ok_or_else(|| TermonetError::Registry("Invalid base URL for relative redirect".into()))?;
     let after_scheme = &current_url[scheme_end + 3..];
     let authority_end = after_scheme
         .find(&['/', '?', '#'][..])
@@ -457,7 +457,9 @@ mod tests {
 
         let transport = HttpTransport::new();
         let upper_url = format!("HTTP://127.0.0.1:{}/registry.toml", addr.port());
-        let ok_body = transport.fetch_text(&upper_url, MAX_MANIFEST_BYTES).unwrap();
+        let ok_body = transport
+            .fetch_text(&upper_url, MAX_MANIFEST_BYTES)
+            .unwrap();
         assert_eq!(ok_body, "schema_version = 1\n");
 
         let redir_url = format!("http://{addr}/redirect");

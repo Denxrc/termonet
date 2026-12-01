@@ -232,21 +232,20 @@ flowchart TD
 ```
 
 #### Pipeline Steps:
-1. **Pre-flight & Config Resolution**: Parses flags strictly (rejecting unknown options), loads `~/.config/termonet/config.toml` once, and applies `--backup` / `--no-backup` overrides.
+1. **Pre-flight & Config Resolution**: Parses flags strictly (rejecting unknown options and conflicting `--backup` + `--no-backup`, supporting `--` and leading `-` after `-w`), loads `~/.config/termonet/config.toml` once, and applies `--backup` / `--no-backup` overrides.
 2. **Theme Mode & Palette Source**:
    - `--theme <dark|light>` or `--toggle-theme` determines target `is_dark` in memory without mutating `config.toml` yet.
    - `-c/--color <HEX>` validates the seed color and skips all wallpaper backend queries.
    - `--toggle-theme` / `--theme` without `-w` reuses `last_seed_color` from `state.toml` (when `last_wallpaper_path` still exists or was a standalone color) to switch themes in milliseconds without re-decoding images.
-   - Otherwise, `-w` (tilde-expanded and verified) or the configured `WallpaperBackend` resolves the active wallpaper.
-3. **Idempotency Guard**: Compares the resolved source (`CacheSource::Wallpaper` or `CacheSource::Color`), target `is_dark`, and `config_fingerprint` against `~/.local/state/termonet/state.toml`. If unchanged and `--force` is absent, execution finishes immediately without image decoding or disk writes.
-4. **Color Derivation**: Either derives directly from the HEX seed (`from_seed_color`), or loads the image into memory, extracts frame 0 (for animated GIF/WebP), resizes to 128x128, extracts the seed via Celebi quantization, and builds full Material You (CAM16) light/dark and ANSI terminal palettes.
+   - Otherwise, `-w` (tilde-expanded without blind double-slash stripping) or the configured `WallpaperBackend` resolves the active wallpaper.
+3. **Idempotency Guard**: Compares the resolved source (`CacheSource::Wallpaper` or `CacheSource::Color`), target `is_dark`, and `config_fingerprint` against `~/.local/state/termonet/state.toml`. If unchanged and `--force` is absent, persists `config.toml` when `--theme` / `--toggle-theme` changed `tui_theme`, then exits immediately without image decoding or rule re-renders.
+4. **Color Derivation**: Either derives directly from the HEX seed (`from_seed_color`), or decodes the image within explicit safety limits (`16384x16384` / `256 MiB`), extracts frame 0 (for animated GIF/WebP), builds a `128x128` thumbnail, extracts the seed via Celebi quantization, and constructs full Material You (CAM16) light/dark and ANSI terminal palettes.
 5. **Rule Rendering & Atomic Injection**:
-   - For every program in `config.enabled_programs`, loads rule definition (`.toml`) and template (`.tmpl`).
-   - Renders color palette with MiniJinja.
+   - Attempts every matching rule in `config.enabled_programs` (collecting failures into a `Vec` rather than aborting on the first error), validates paths via `resolve_template_path_in()` and `check_target_path_safety()`, and renders MiniJinja in `SemiStrict` mode.
    - Writes rendered output file atomically via `safe_write()`.
-   - If `target_config` is configured: creates `.original` master backup when `create_backups = true`, locates existing marker block or injects a new block, and writes updated target config.
-6. **Hook Invocation**: Executes non-empty `reload_cmd` hooks (e.g. `killall -SIGUSR2 waybar` or `hyprctl reload`) with detached null stdio.
-7. **Transactional Persistence**: If `--theme` / `--toggle-theme` succeeded, saves updated `config.toml`, then writes updated state and `last_config_fingerprint` to `state.toml`.
+   - If `target_config` is configured: creates `.original` master backup when `create_backups = true`, locates existing marker block or injects a new block cleanly via `inject_import()` (failing on unclosed markers and preserving CRLF line endings), and writes updated target config.
+6. **Hook Invocation**: Classifies non-empty `reload_cmd` via `classify_reload_cmd()` (hard-blocking `HookTrustLevel::Red` commands globally) and runs permitted hooks inside an isolated process group with bounded 5s timeout and `Stdio::null()`.
+7. **Transactional Persistence**: Only if zero rule errors occurred, persists updated `config.toml` (for `--theme` / `--toggle-theme`) and writes updated state and `last_config_fingerprint` under `state.toml.lock`. If any rule failed, returns `Err` without mutating `config.toml` or `state.toml`.
 
 ---
 
@@ -266,16 +265,16 @@ flowchart TD
     E --> G["Main Event Loop (run_tui)"]
     F --> G
     
-    subgraph EventLoop ["50ms Polling Event Loop"]
-        G --> H["Render Frame via TerminalGuard::draw"]
+    subgraph EventLoop ["Event-Driven Render & Poll Loop"]
+        G --> H["Poll background mpsc registry worker & draw only when needs_redraw"]
         H --> I{"is_wizard active?"}
         I -- Yes --> J["render_wizard (Language, Appearance, Server, Programs)"]
         I -- No --> K["render_header + render_active_step + render_footer"]
         
-        J --> L["crossterm::event::poll(50ms)"]
+        J --> L["crossterm::event::poll(250ms idle / 80ms worker)"]
         K --> L
         
-        L --> M{"Key Event Received?"}
+        L --> M{"Key (Press/Repeat) or Resize?"}
         M -- No --> G
         M -- Yes --> N["AppState::handle_key(KeyEvent)"]
         
@@ -309,7 +308,7 @@ flowchart TD
   - `WizardStep::Environment`: Select Wayland vs X11 and wallpaper backend daemon (`EnvSubStep::ServerAndBackend`). When multiple connected outputs have divergent active wallpapers, contextually inserts `EnvSubStep::Monitors` (Step 3.1) to pick the primary display.
   - `WizardStep::Programs`: Select default programs to theme.
   - `WizardStep::Finish`: Review settings and write initial `config.toml`.
-- **`TerminalGuard` (RAII Safety)**: Implements `Drop` to ensure terminal state (raw mode disable, cursor show, alternate screen leave) is **always** restored, even in the event of an early return or unhandled panic.
+- **`TerminalGuard` (RAII & Panic Safety)**: `TerminalGuard::new()` installs a process-wide panic hook scoped by `TERMINAL_ACTIVE` (`AtomicBool`) and `Drop` invokes the same `restore_terminal_best_effort()` teardown (raw mode disable, cursor show, alternate screen leave) on early returns or panics.
 
 ---
 
@@ -722,26 +721,26 @@ Every modification to the Termonet codebase must preserve these 8 core invariant
   ```
 - **Contract**: Content outside of these markers must never be touched, reordered, or deleted.
 
-### 4. Safe Atomic File Operations
-- **Rule**: File writes must be atomic and conservative.
-- **Contract**: `safe_write()` resolves symlinks via `fs::symlink_metadata()` + `fs::canonicalize()` (refusing dangling symlinks and directories) so symlinks themselves are never overwritten. It preserves existing POSIX file permissions, skips disk writes entirely when existing content is byte-identical (avoiding unnecessary `mtime` watcher reloads), creates parent directories via `fs::create_dir_all()`, and writes atomically via a collision-safe temporary file (`.{name}.tmp.{pid}.{seq}`) + `fs::rename()`.
+### 4. Safe Atomic File Operations & Target Path Policy
+- **Rule**: File writes must be atomic, collision-safe, and constrained to safe user configuration locations.
+- **Contract**: `atomic_write_bytes()` creates temporary files exclusively (`O_CREAT | O_EXCL`), applies original POSIX permissions prior to writing, calls `sync_all()` + atomic `rename()`, and uses an RAII cleanup guard on failure. `safe_write()` resolves symlinks via `fs::symlink_metadata()` + `fs::canonicalize()` (refusing dangling symlinks and directories) so symlinks themselves are never overwritten, skips writes when content matches byte-for-byte, and enforces `check_target_path_safety()` on rule targets (confining writes inside `$HOME` while blocking sensitive files/dirs such as `~/.ssh`, `~/.gnupg`, shell profiles, autostart, systemd, and Termonet's own config/state).
 
 ### 5. Path Sanitization & Validation
 - **Rule**: No wallpaper path from external daemons or user input may be passed to the image processing engine without full sanitization.
-- **Contract**: All paths must pass through `clean_wallpaper_path()` / `validate_wallpaper_path()` (quote removal, percent-decoding, URL stripping, and physical disk verification) before being returned by providers. Non-existent files must be filtered out or return `TermonetError::WallpaperNotFound`.
+- **Contract**: All paths must pass through `clean_wallpaper_path()` / `validate_wallpaper_path()` (quote removal, byte-level percent-decoding preserving non-UTF-8 Unix paths via `OsString::from_vec`, URL stripping, `$HOME` / strict `~/` expansion, and physical disk verification) before being returned by providers. Non-existent files must be filtered out or return `TermonetError::WallpaperNotFound`.
 
 ### 6. Subprocess Decoupling & Non-Blocking IPC
-- **Rule**: Probing external daemons, sockets, or reload hooks must never stall the application.
-- **Contract**: UNIX domain sockets must use strict timeouts (<= 150 ms). Subprocesses (`sh -c`) must redirect `stdin`, `stdout`, and `stderr` to `Stdio::null()` unless capturing output, preventing zombie processes or buffer deadlocks.
+- **Rule**: Probing external daemons, sockets, or reload hooks must never stall or hang the application.
+- **Contract**: UNIX domain sockets enforce strict `150 ms` I/O timeouts and stop on line delimiters rather than waiting for EOF. Subprocesses (`sh -c`, `gsettings`, `dbus-send`, wallpaper CLI queries) run via `src/process.rs` with bounded stdout/stderr caps (`1 MiB`), strict timeouts (`2s`–`5s`), isolated process groups (`process_group(0)`), and `libc::kill(-pgid, SIGKILL)` reaping on timeout. TUI background hooks use a bounded 16-slot worker cap, and TUI registry network operations execute on background `std::thread` workers reporting over `mpsc::Receiver`.
 
 ### 7. Registry Transport, Pre-Flight Integrity & Universal Install Guard
-- **Rule**: No remote repository asset may touch disk or mutate tracked state without passing transport security, sanitization, cryptographic integrity, and user confirmation checks.
+- **Rule**: No remote repository asset or external rule hook may execute arbitrary payloads or corrupt local state.
 - **Contract**:
-  - **Transport & SSRF Bounds**: Remote repositories require HTTPS (`https_only(true)`). Plaintext HTTP is allowed solely for loopback hosts (`localhost`, `127.0.0.1`, `[::1]` with valid `u16` port) via `is_allowed_local_http()` (rejecting `@` userinfo bypasses and disabling HTTP redirects). Payloads are capped at `2 MiB` for `registry.toml` and `512 KiB` per `.toml`/`.tmpl` asset with 5s connect / 10s read timeouts.
-  - **Identifier & Path Sanitization**: All program IDs and file references pass `validate_program_id()`, `sanitize_relative_repo_path()`, and `sanitize_single_filename()` (rejecting empty values, `.`, `..`, `/`, `\`, and NUL bytes).
-  - **In-Memory Pre-Flight Verification**: `prepare_install()` verifies `min_termonet_version` (`is_version_compatible()`), downloads assets into memory, checks exact `sha256_hex()` digests, parses `ProgramRule::from_toml()`, and compiles MiniJinja syntax (`TemplateEngine::validate_syntax()`) before touching disk.
-  - **Concurrency & Transactional Rollback**: Mutations to `installed.toml` and `state.toml` are serialized with OS file locks (`acquire_lock_file()` on `.lock` sidecars). Any partial write or manifest failure restores or removes both rule and template files atomically (`restore_or_remove_file()`).
-  - **Universal Install Guard**: CLI (`--install`), TUI `Step::Programs`, and `WizardStep::Finish` (`ConfirmAction::WizardInstall`) all present explicit `output_path`, `target_config`, `reload_cmd`, and local modification conflict warnings and wait for explicit user confirmation prior to `commit_install()`.
+  - **Transport & SSRF Bounds**: Remote repositories require case-insensitive HTTPS (`https_only(true)`). Plaintext HTTP is allowed solely for loopback hosts (`localhost`, `127.0.0.1`, `[::1]` with port `> 0`) via `is_allowed_local_http()` (rejecting `@` userinfo bypasses). Redirects are validated manually up to 3 hops (preventing HTTPS-to-HTTP downgrades). Payloads are capped at `2 MiB` (`registry.toml`) and `512 KiB` (assets), reject empty/whitespace bodies, enforce 5s connect / 10s read / 30s overall timeouts, and redact userinfo/queries/fragments in errors (`sanitize_url_for_error`).
+  - **Identifier & Path Sanitization**: All program IDs, rule IDs, and file references pass `validate_program_id()`, `sanitize_relative_repo_path()`, and `sanitize_single_filename()` (rejecting empty names, `.`, `..`, `/`, `\`, NUL, `%`, `?`, `#`, and control characters).
+  - **In-Memory Pre-Flight & Hook Classification**: `prepare_install()` verifies `min_termonet_version` (`is_version_compatible()` with SemVer pre-release/build support), downloads assets into memory, verifies case-insensitive `sha256_hex()` digests, validates MiniJinja syntax in `SemiStrict` mode, checks `check_target_path_safety()`, and classifies `reload_cmd` via `classify_reload_cmd()` — hard-blocking `HookTrustLevel::Red` commands globally across both registry and local rules (`execute_hook_command` / `spawn_hook_detached`).
+  - **Concurrency & Transactional Rollback**: Mutations to `installed.toml` and `state.toml` serialize on `.toml.lock` `flock` sidecars (`5s` timeout); corrupt `installed.toml` fails explicitly instead of resetting to default. `commit_install()` re-checks local conflicts under lock and maintains a rollback journal across the whole batch (plus `config.save_to_path` rollback on CLI `--install` failure).
+  - **Universal Install Guard & Visual Yellow Warnings**: CLI (`--install`, `--update-rules` reporting `skipped_hook_changed`), TUI `Step::Programs`, and `WizardStep::Finish` display explicit `output_path`, `target_config`, `reload_cmd`, and conflict warnings; non-standard `HookTrustLevel::Yellow` hooks and modified/`skipped_hook_changed` updates default TUI modal focus to **Cancel**.
 
 ### 8. Configuration Schema & Feature-Matrix Stability
 - **Rule**: Toggling any subset of Cargo `[features]` must never break `config.toml` / `state.toml` compatibility or cause silent misbehavior.

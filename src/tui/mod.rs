@@ -2177,8 +2177,10 @@ mod tests {
 
     #[test]
     fn test_apply_theme_collects_errors_honors_custom_config_and_skips_state_on_partial_failure() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("termonet_test_partial_apply_{}", std::process::id()));
+        let temp_dir = std::env::temp_dir().join(format!(
+            "termonet_test_partial_apply_{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(&temp_dir).unwrap();
 
@@ -2283,7 +2285,10 @@ mod tests {
                     Ok(manifest),
                 ),
                 (
-                    format!("{}/rules/customapp.toml", crate::registry::OFFICIAL_REPO_URL),
+                    format!(
+                        "{}/rules/customapp.toml",
+                        crate::registry::OFFICIAL_REPO_URL
+                    ),
                     Ok(rule_txt.to_string()),
                 ),
                 (
@@ -2424,7 +2429,8 @@ mod tests {
     #[cfg(feature = "registry")]
     #[test]
     fn test_async_registry_worker_polls_without_blocking() {
-        let (svc, base) = make_mock_registry_service("async_poll", std::collections::HashMap::new());
+        let (svc, base) =
+            make_mock_registry_service("async_poll", std::collections::HashMap::new());
         let mut state = AppState::new_wizard(AppConfig {
             language: crate::config::Language::En,
             ..Default::default()

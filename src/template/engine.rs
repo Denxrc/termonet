@@ -584,7 +584,11 @@ active_primary: {{ active.primary.hex }}
         assert!(ok.starts_with('#'));
 
         // SemiStrict rejects undefined variable output
-        assert!(engine.render_string("{{ typo_var }}", &palette, true).is_err());
+        assert!(
+            engine
+                .render_string("{{ typo_var }}", &palette, true)
+                .is_err()
+        );
         // SemiStrict allows truthiness check on missing optional keys
         assert_eq!(
             engine

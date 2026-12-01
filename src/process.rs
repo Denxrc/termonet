@@ -119,10 +119,7 @@ fn wait_child_in_group_with_timeout(mut child: Child, timeout: Duration) -> bool
 
 /// Runs `cmd` with piped stdio drained on concurrent reader threads and enforces `timeout`.
 /// Kills the spawned process group and reaps the child if the deadline expires.
-pub fn run_command_with_timeout(
-    cmd: &mut Command,
-    timeout: Duration,
-) -> io::Result<BoundedOutput> {
+pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<BoundedOutput> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
