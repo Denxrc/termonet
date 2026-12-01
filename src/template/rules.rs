@@ -2,13 +2,176 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 
 use crate::config::AppPaths;
 use crate::core::GeneratedPalette;
 use crate::error::{Result, TermonetError};
 use crate::template::backup::{ensure_master_backup, safe_write};
 use crate::template::engine::TemplateEngine;
+
+const FORBIDDEN_HOME_SUBPATHS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".pki",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".local/share/keyrings",
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials.toml",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+    ".zshrc",
+    ".zshenv",
+    ".zprofile",
+    ".zlogin",
+    ".config/fish/config.fish",
+    ".xinitrc",
+    ".xprofile",
+    ".xsession",
+    ".config/autostart",
+    ".config/systemd/user",
+    ".local/bin",
+    "bin",
+    ".config/termonet",
+    ".local/state/termonet",
+];
+
+fn sanitize_rule_id(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch == '/' || ch == '\\' || ch.is_control() {
+            out.push('_');
+        } else {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    if out == "." || out == ".." {
+        "_".to_string()
+    } else {
+        out
+    }
+}
+
+fn resolve_canonical_destination(path: &Path) -> Result<PathBuf> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => fs::canonicalize(path).map_err(|e| {
+            TermonetError::Io(std::io::Error::new(
+                e.kind(),
+                format!("Cannot resolve destination {}: {}", path.display(), e),
+            ))
+        }),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            let mut tail: Vec<std::ffi::OsString> = Vec::new();
+            let mut cur = path;
+            loop {
+                match fs::symlink_metadata(cur) {
+                    Ok(_) => {
+                        let mut resolved = fs::canonicalize(cur)?;
+                        for comp in tail.into_iter().rev() {
+                            if comp == ".." {
+                                resolved.pop();
+                            } else if comp != "." {
+                                resolved.push(comp);
+                            }
+                        }
+                        return Ok(resolved);
+                    }
+                    Err(err) if err.kind() == ErrorKind::NotFound => {
+                        if let Some(name) = cur.file_name() {
+                            tail.push(name.to_os_string());
+                            cur = cur.parent().unwrap_or_else(|| Path::new(""));
+                            if cur.as_os_str().is_empty() {
+                                let base = if path.is_absolute() {
+                                    PathBuf::from("/")
+                                } else {
+                                    std::env::current_dir()?
+                                };
+                                let mut resolved = fs::canonicalize(base)?;
+                                for comp in tail.into_iter().rev() {
+                                    if comp == ".." {
+                                        resolved.pop();
+                                    } else if comp != "." {
+                                        resolved.push(comp);
+                                    }
+                                }
+                                return Ok(resolved);
+                            }
+                        } else {
+                            return Ok(path.to_path_buf());
+                        }
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+fn is_isolated_test_temp_path(resolved: &Path) -> bool {
+    let canon_tmp =
+        fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+    let Ok(rel) = resolved.strip_prefix(&canon_tmp) else {
+        return false;
+    };
+    matches!(
+        rel.components().next(),
+        Some(Component::Normal(first)) if first.to_string_lossy().starts_with("termonet_")
+    )
+}
+
+/// Validates that a rule's destination (`output_path` or `target_config`) resolves inside
+/// the user's home directory and does not target forbidden system, credential, shell,
+/// autostart, or Termonet internal configuration/state paths.
+pub fn check_target_path_safety(path: &Path) -> Result<()> {
+    let resolved = resolve_canonical_destination(path)?;
+    let home = AppPaths::home_dir().ok_or_else(|| {
+        TermonetError::Config("Unable to determine user home directory for path validation".into())
+    })?;
+    let canon_home = fs::canonicalize(&home).unwrap_or(home);
+
+    if let Ok(rel) = resolved.strip_prefix(&canon_home) {
+        if rel.as_os_str().is_empty() {
+            return Err(TermonetError::Config(format!(
+                "Refusing to overwrite user home directory: {}",
+                path.display()
+            )));
+        }
+        for forbidden in FORBIDDEN_HOME_SUBPATHS {
+            let forbidden_path = Path::new(forbidden);
+            if rel == forbidden_path || rel.starts_with(forbidden_path) {
+                return Err(TermonetError::Config(format!(
+                    "Refusing to write to protected path {}: matches forbidden location '~/{}'",
+                    path.display(),
+                    forbidden
+                )));
+            }
+        }
+        return Ok(());
+    }
+
+    #[cfg(test)]
+    if is_isolated_test_temp_path(&resolved) {
+        return Ok(());
+    }
+
+    Err(TermonetError::Config(format!(
+        "Refusing to write path outside user home directory: {} (resolved to {})",
+        path.display(),
+        resolved.display()
+    )))
+}
 
 /// Position where the import line should be injected into target config file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -114,13 +277,13 @@ impl ProgramRule {
         Ok(rule)
     }
 
-    /// Returns the canonical program ID (filename stem if set, otherwise lowercased `name`).
+    /// Returns the canonical program ID (filename stem if set, otherwise sanitized lowercased `name`).
     #[must_use]
     pub fn effective_id(&self) -> String {
         if self.id.is_empty() {
-            self.name.to_lowercase()
+            sanitize_rule_id(&self.name)
         } else {
-            self.id.clone()
+            sanitize_rule_id(&self.id)
         }
     }
 
@@ -165,14 +328,19 @@ impl ProgramRule {
         Ok(rules)
     }
 
-    /// Loads all available program rules and collects non-fatal warnings for malformed user rule files.
+    /// Loads all available program rules and collects non-fatal warnings for any malformed user rule files.
     pub fn load_all_with_warnings() -> Result<(Vec<Self>, Vec<String>)> {
-        let rules_dir = AppPaths::rules_dir().ok();
-        Self::load_all_with_warnings_from(rules_dir.as_deref())
+        match AppPaths::rules_dir() {
+            Ok(rules_dir) => Self::load_all_with_warnings_from(Some(rules_dir.as_path())),
+            Err(e) => Ok((
+                Vec::new(),
+                vec![format!("Failed to resolve rules directory: {e}")],
+            )),
+        }
     }
 
     /// Loads rules from an explicit user rules directory on disk,
-    /// returning non-fatal warnings for any malformed `.toml` files.
+    /// returning non-fatal warnings for any malformed `.toml` files or directory read errors.
     pub fn load_all_with_warnings_from(
         rules_dir: Option<&Path>,
     ) -> Result<(Vec<Self>, Vec<String>)> {
@@ -181,46 +349,134 @@ impl ProgramRule {
         let mut warnings = Vec::new();
 
         // Scan user's rules directory
-        if let Some(rules_dir) = rules_dir
-            && rules_dir.is_dir()
-            && let Ok(entries) = fs::read_dir(rules_dir)
-        {
-            let mut paths: Vec<_> = entries
-                .filter_map(std::result::Result::ok)
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|ext| ext == "toml"))
-                .collect();
-            paths.sort();
-
-            for path in paths {
-                let stem_id = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                match fs::read_to_string(&path) {
-                    Ok(content) => match Self::from_toml(&content) {
-                        Ok(mut user_rule) => {
-                            if !stem_id.is_empty() {
-                                user_rule.id = stem_id;
+        if let Some(rules_dir) = rules_dir {
+            match fs::read_dir(rules_dir) {
+                Ok(entries) => {
+                    let mut paths = Vec::new();
+                    for entry_res in entries {
+                        match entry_res {
+                            Ok(entry) => {
+                                let p = entry.path();
+                                if p.extension().is_some_and(|ext| ext == "toml") {
+                                    paths.push(p);
+                                }
                             }
-                            let key = user_rule.effective_id();
-                            rules_map.insert(key, user_rule);
+                            Err(e) => warnings.push(format!(
+                                "Failed to inspect entry in {}: {}",
+                                rules_dir.display(),
+                                e
+                            )),
                         }
-                        Err(e) => {
-                            warnings.push(format!("Failed to parse rule {}: {}", path.display(), e))
+                    }
+                    paths.sort();
+
+                    for path in paths {
+                        let stem_id = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .map(sanitize_rule_id)
+                            .unwrap_or_default();
+                        match fs::read_to_string(&path) {
+                            Ok(content) => match Self::from_toml(&content) {
+                                Ok(mut user_rule) => {
+                                    if !stem_id.is_empty() {
+                                        user_rule.id = stem_id;
+                                    }
+                                    let key = user_rule.effective_id();
+                                    if rules_map.contains_key(&key) {
+                                        warnings.push(format!(
+                                            "Rule ID collision for '{}' from {}: overriding earlier rule",
+                                            key,
+                                            path.display()
+                                        ));
+                                    }
+                                    rules_map.insert(key, user_rule);
+                                }
+                                Err(e) => warnings.push(format!(
+                                    "Failed to parse rule {}: {}",
+                                    path.display(),
+                                    e
+                                )),
+                            },
+                            Err(e) => warnings.push(format!(
+                                "Failed to read rule {}: {}",
+                                path.display(),
+                                e
+                            )),
                         }
-                    },
-                    Err(e) => {
-                        warnings.push(format!("Failed to read rule {}: {}", path.display(), e))
                     }
                 }
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => warnings.push(format!(
+                    "Failed to read rules directory {}: {}",
+                    rules_dir.display(),
+                    e
+                )),
             }
         }
 
         let mut rules: Vec<_> = rules_map.into_values().collect();
-        rules.sort_by(|a, b| a.name.cmp(&b.name));
+        rules.sort_by(|a, b| {
+            a.name
+                .cmp(&b.name)
+                .then_with(|| a.effective_id().cmp(&b.effective_id()))
+        });
         Ok((rules, warnings))
+    }
+
+    /// Validates and resolves `self.template` strictly inside `templates_dir`, rejecting
+    /// absolute paths, parent traversal (`..`), and symlinks escaping `templates_dir`.
+    pub fn resolve_template_path_in(&self, templates_dir: &Path) -> Result<PathBuf> {
+        let rel = Path::new(&self.template);
+        if self.template.is_empty()
+            || !rel
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(TermonetError::Template(format!(
+                "Unsafe template path '{}' in rule '{}': must be a relative path without '..' or root prefix",
+                self.template,
+                self.effective_id()
+            )));
+        }
+
+        let file_path = templates_dir.join(rel);
+        let meta = fs::symlink_metadata(&file_path).map_err(|e| {
+            if e.kind() == ErrorKind::NotFound {
+                TermonetError::Template(format!(
+                    "Template file '{}' not found on disk (try reinstalling via 'termonet --install {}')",
+                    self.template,
+                    self.effective_id()
+                ))
+            } else {
+                TermonetError::Io(e)
+            }
+        })?;
+
+        if meta.file_type().is_symlink() {
+            return Err(TermonetError::Template(format!(
+                "Refusing symlink template '{}' in rule '{}'",
+                self.template,
+                self.effective_id()
+            )));
+        }
+        if !meta.is_file() {
+            return Err(TermonetError::Template(format!(
+                "Template path '{}' is not a regular file",
+                file_path.display()
+            )));
+        }
+
+        let canon_dir = fs::canonicalize(templates_dir)?;
+        let canon_file = fs::canonicalize(&file_path)?;
+        if !canon_file.starts_with(&canon_dir) {
+            return Err(TermonetError::Template(format!(
+                "Template path '{}' escapes templates directory",
+                self.template
+            )));
+        }
+
+        Ok(canon_file)
     }
 
     /// Retrieves the raw template content for this rule from the user templates directory.
@@ -231,18 +487,15 @@ impl ProgramRule {
 
     /// Retrieves template content strictly from an explicit templates directory on disk.
     pub fn load_template_content_from(&self, templates_dir: Option<&Path>) -> Result<String> {
-        if let Some(dir) = templates_dir {
-            let file_path = dir.join(&self.template);
-            if file_path.is_file() {
-                return fs::read_to_string(&file_path).map_err(TermonetError::from);
-            }
-        }
-
-        Err(TermonetError::Template(format!(
-            "Template file '{}' not found on disk (try reinstalling via 'termonet --install {}')",
-            self.template,
-            self.effective_id()
-        )))
+        let Some(dir) = templates_dir else {
+            return Err(TermonetError::Template(format!(
+                "Template file '{}' not found on disk (try reinstalling via 'termonet --install {}')",
+                self.template,
+                self.effective_id()
+            )));
+        };
+        let file_path = self.resolve_template_path_in(dir)?;
+        fs::read_to_string(&file_path).map_err(TermonetError::from)
     }
 
     /// Renders the template in memory, writes the output color palette,
@@ -280,19 +533,23 @@ impl ProgramRule {
 
         // 1. Write the rendered palette file (ephemeral generated target, no backup clutter needed)
         let output_dest = self.resolve_output_path();
+        check_target_path_safety(&output_dest)?;
         safe_write(&output_dest, &rendered, false)?;
 
         // 2. Inject import line into target config if configured
         if let (Some(target_path), Some(import_line)) =
             (self.resolve_target_config(), &self.import_line)
         {
+            check_target_path_safety(&target_path)?;
             let comment_style = self.effective_comment_style();
 
-            let original_content = if target_path.exists() {
-                ensure_master_backup(&target_path, create_backups)?;
-                fs::read_to_string(&target_path)?
-            } else {
-                String::new()
+            let original_content = match fs::symlink_metadata(&target_path) {
+                Ok(_) => {
+                    ensure_master_backup(&target_path, create_backups)?;
+                    fs::read_to_string(&target_path)?
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+                Err(e) => return Err(e.into()),
             };
 
             let updated_content = inject_import(
@@ -925,6 +1182,139 @@ window { background: #111111; }
         .unwrap();
         let loaded_custom = rule.load_template_content_from(Some(&temp_dir)).unwrap();
         assert!(loaded_custom.contains("custom_user_content"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_resolve_template_path_rejects_traversal_absolute_and_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_tpl_sec_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let tpl_dir = temp_dir.join("templates");
+        fs::create_dir_all(&tpl_dir).unwrap();
+        let outside_file = temp_dir.join("secret.txt");
+        fs::write(&outside_file, "TOP_SECRET").unwrap();
+
+        let make_rule = |tpl: &str| ProgramRule {
+            id: "test".into(),
+            version: 1,
+            name: "Test".into(),
+            template: tpl.into(),
+            output_path: temp_dir.join("out.conf"),
+            target_config: None,
+            import_line: None,
+            import_position: ImportPosition::Bottom,
+            reload_cmd: None,
+            comment_style: None,
+        };
+
+        assert!(
+            make_rule("../secret.txt")
+                .resolve_template_path_in(&tpl_dir)
+                .is_err()
+        );
+        assert!(
+            make_rule("/etc/passwd")
+                .resolve_template_path_in(&tpl_dir)
+                .is_err()
+        );
+
+        let symlink_tpl = tpl_dir.join("leak.tmpl");
+        symlink(&outside_file, &symlink_tpl).unwrap();
+        assert!(
+            make_rule("leak.tmpl")
+                .resolve_template_path_in(&tpl_dir)
+                .is_err()
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_target_path_policy_blocks_red_and_allows_normal_dotfiles() {
+        assert!(check_target_path_safety(Path::new("/etc/passwd")).is_err());
+        assert!(check_target_path_safety(Path::new("/tmp/outside_evil.conf")).is_err());
+
+        if let Some(home) = AppPaths::home_dir() {
+            assert!(check_target_path_safety(&home.join(".ssh/authorized_keys")).is_err());
+            assert!(check_target_path_safety(&home.join(".bashrc")).is_err());
+            assert!(check_target_path_safety(&home.join(".config/termonet/config.toml")).is_err());
+            assert!(
+                check_target_path_safety(&home.join(".local/state/termonet/state.toml")).is_err()
+            );
+            assert!(check_target_path_safety(&home.join(".Xresources")).is_ok());
+            assert!(check_target_path_safety(&home.join(".config/kitty/colors.conf")).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_load_all_reports_case_collision_and_sorts_deterministically() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_collision_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let rule_toml = |name: &str| {
+            format!(
+                "version = 1\nname = \"{name}\"\ntemplate = \"a.tmpl\"\noutput_path = \"~/.config/a/c.conf\"\n"
+            )
+        };
+        fs::write(temp_dir.join("Alpha.toml"), rule_toml("Same")).unwrap();
+        fs::write(temp_dir.join("alpha.toml"), rule_toml("Same")).unwrap();
+        fs::write(temp_dir.join("beta.toml"), rule_toml("Same")).unwrap();
+
+        let (rules, warnings) = ProgramRule::load_all_with_warnings_from(Some(&temp_dir)).unwrap();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].effective_id(), "alpha");
+        assert_eq!(rules[1].effective_id(), "beta");
+        assert!(
+            warnings.iter().any(|w| w.contains("alpha")),
+            "Expected case collision warning: {warnings:?}"
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_apply_handles_broken_symlink_without_toctou() {
+        use std::os::unix::fs::symlink;
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_broken_link_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        fs::write(temp_dir.join("a.tmpl"), "fg={{ theme.primary.hex }}\n").unwrap();
+
+        let broken_target = temp_dir.join("broken_target.conf");
+        symlink(temp_dir.join("does_not_exist.conf"), &broken_target).unwrap();
+
+        let rule = ProgramRule {
+            id: "broken".into(),
+            version: 1,
+            name: "Broken".into(),
+            template: "a.tmpl".into(),
+            output_path: temp_dir.join("out.conf"),
+            target_config: Some(broken_target.clone()),
+            import_line: Some("include out.conf".into()),
+            import_position: ImportPosition::Bottom,
+            reload_cmd: None,
+            comment_style: None,
+        };
+        let engine = TemplateEngine::new();
+        let palette =
+            GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x11, 0x22, 0x33));
+
+        let res = rule.apply_from_templates_dir(&engine, &palette, true, false, Some(&temp_dir));
+        assert!(res.is_err());
+        assert!(
+            fs::symlink_metadata(&broken_target)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
