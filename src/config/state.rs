@@ -5,6 +5,7 @@ use crate::core::color::RgbColor;
 use crate::error::Result;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// Source of color palette generation for state caching.
@@ -39,13 +40,35 @@ impl AppStateCache {
     /// Loads the cached state from a specific file path.
     pub fn load_from_path<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-
-        let content = fs::read_to_string(path)?;
+        let content = match fs::read_to_string(path) {
+            Ok(c) => c,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e.into()),
+        };
         let cache = toml::from_str(&content)?;
         Ok(cache)
+    }
+
+    /// Loads the cached state from `path`, resetting to default with a warning string
+    /// if the TOML file on disk is corrupted instead of discarding silently.
+    pub fn load_with_warning_from_path<P: AsRef<Path>>(path: P) -> Result<(Self, Option<String>)> {
+        let path = path.as_ref();
+        let content = match fs::read_to_string(path) {
+            Ok(c) => c,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok((Self::default(), None)),
+            Err(e) => return Err(e.into()),
+        };
+        match toml::from_str(&content) {
+            Ok(cache) => Ok((cache, None)),
+            Err(e) => Ok((
+                Self::default(),
+                Some(format!(
+                    "Corrupted state cache {}: {}; resetting cache",
+                    path.display(),
+                    e
+                )),
+            )),
+        }
     }
 
     /// Saves the current state cache to disk.
@@ -61,11 +84,8 @@ impl AppStateCache {
         crate::template::safe_write(path, &serialized, false)
     }
 
-    /// Computes a lightweight file fingerprint based on file size and modification time.
-    #[must_use]
-    pub fn compute_hash<P: AsRef<Path>>(wallpaper_path: P) -> Option<String> {
-        let p = wallpaper_path.as_ref();
-        let meta = fs::metadata(p).ok()?;
+    fn metadata_parts<P: AsRef<Path>>(path: P) -> Option<(u64, u128, u64)> {
+        let meta = fs::metadata(path.as_ref()).ok()?;
         let len = meta.len();
         let mtime = meta
             .modified()
@@ -73,7 +93,21 @@ impl AppStateCache {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        Some(format!("{len}:{mtime}"))
+        #[cfg(unix)]
+        let ino = {
+            use std::os::unix::fs::MetadataExt;
+            meta.ino()
+        };
+        #[cfg(not(unix))]
+        let ino = 0u64;
+        Some((len, mtime, ino))
+    }
+
+    /// Computes a lightweight file fingerprint based on size, modification time, and inode.
+    #[must_use]
+    pub fn compute_hash<P: AsRef<Path>>(wallpaper_path: P) -> Option<String> {
+        let (len, mtime, ino) = Self::metadata_parts(wallpaper_path)?;
+        Some(format!("{len}:{mtime}:{ino}"))
     }
 
     /// Updates cache with a specific source, theme mode, and seed color.
@@ -127,32 +161,47 @@ impl AppStateCache {
             mix(&mut hash, p.as_bytes());
         }
 
-        let hash_dir = |dir: &Path, h: &mut u64| {
-            if let Ok(entries) = fs::read_dir(dir) {
-                let mut paths: Vec<_> = entries
-                    .filter_map(std::result::Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| p.is_file())
-                    .collect();
-                paths.sort();
-                for p in paths {
-                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                        mix(h, name.as_bytes());
+        fn hash_dir_recursive(dir: &Path, h: &mut u64, mix: &dyn Fn(&mut u64, &[u8])) {
+            match fs::read_dir(dir) {
+                Ok(entries) => {
+                    let mut items: Vec<(Vec<u8>, std::path::PathBuf)> = Vec::new();
+                    for entry_res in entries {
+                        match entry_res {
+                            Ok(entry) => {
+                                let name_bytes = entry.file_name().as_encoded_bytes().to_vec();
+                                items.push((name_bytes, entry.path()));
+                            }
+                            Err(_) => mix(h, b"read_entry_err"),
+                        }
                     }
-                    if let Some(file_hash) = Self::compute_hash(&p) {
-                        mix(h, file_hash.as_bytes());
+                    items.sort_by(|a, b| a.0.cmp(&b.0));
+
+                    for (name_bytes, p) in items {
+                        mix(h, &name_bytes);
+                        if p.is_dir() {
+                            mix(h, b"dir");
+                            hash_dir_recursive(&p, h, mix);
+                        } else if let Some((len, mtime, ino)) = AppStateCache::metadata_parts(&p) {
+                            mix(h, &len.to_le_bytes());
+                            mix(h, &mtime.to_le_bytes());
+                            mix(h, &ino.to_le_bytes());
+                        } else {
+                            mix(h, b"stat_err");
+                        }
                     }
                 }
+                Err(e) if e.kind() == ErrorKind::NotFound => mix(h, b"missing_dir"),
+                Err(_) => mix(h, b"read_dir_err"),
             }
-        };
+        }
 
         if let Some(r_dir) = rules_dir {
             mix(&mut hash, b"rules");
-            hash_dir(r_dir, &mut hash);
+            hash_dir_recursive(r_dir, &mut hash, &mix);
         }
         if let Some(t_dir) = templates_dir {
             mix(&mut hash, b"templates");
-            hash_dir(t_dir, &mut hash);
+            hash_dir_recursive(t_dir, &mut hash, &mix);
         }
 
         format!("{hash:016x}")
@@ -397,6 +446,87 @@ mod tests {
         cache.save_to_path(&file)?;
         let loaded = AppStateCache::load_from_path(&file)?;
         assert_eq!(loaded.last_registry_sync_at, Some(1_764_250_000));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn test_compute_hash_changes_when_inode_changes() -> Result<()> {
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_state_ino_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir)?;
+
+        let file_a = temp_dir.join("a.png");
+        let file_b = temp_dir.join("b.png");
+        fs::write(&file_a, b"same-size-bytes")?;
+        fs::write(&file_b, b"different-bytes")?;
+
+        // Force identical mtime on both files so only inode differs
+        let fixed_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&file_a)?
+            .set_modified(fixed_time)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&file_b)?
+            .set_modified(fixed_time)?;
+
+        let h_a = AppStateCache::compute_hash(&file_a).unwrap();
+        let h_b = AppStateCache::compute_hash(&file_b).unwrap();
+        assert_ne!(h_a, h_b, "Distinct inodes must produce distinct hashes");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_config_fingerprint_handles_subdirs_and_non_utf8_names() -> Result<()> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_state_sub_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let rules_dir = temp_dir.join("rules");
+        let sub_dir = temp_dir.join("templates").join("nested");
+        fs::create_dir_all(&rules_dir)?;
+        fs::create_dir_all(&sub_dir)?;
+
+        let fp_empty =
+            AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&temp_dir.join("templates")));
+
+        let sub_file = sub_dir.join("partial.tmpl");
+        fs::write(&sub_file, b"ok")?;
+        let fp_nested =
+            AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&temp_dir.join("templates")));
+        assert_ne!(fp_empty, fp_nested);
+
+        let non_utf8_name = OsStr::from_bytes(b"bad_\xff_rule.toml");
+        fs::write(rules_dir.join(non_utf8_name), b"version = 1")?;
+        let fp_non_utf8 =
+            AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&temp_dir.join("templates")));
+        assert_ne!(fp_nested, fp_non_utf8);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn test_load_corrupt_state_returns_warning() -> Result<()> {
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_state_warn_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir)?;
+        let file = temp_dir.join("state.toml");
+        fs::write(&file, "not valid = [toml")?;
+
+        let (cache, warning) = AppStateCache::load_with_warning_from_path(&file)?;
+        assert_eq!(cache, AppStateCache::default());
+        assert!(warning.is_some());
 
         let _ = fs::remove_dir_all(&temp_dir);
         Ok(())
