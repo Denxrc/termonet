@@ -180,8 +180,8 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let inner_height = chunks[1].height.saturating_sub(2);
     let cursor_row = (state.selected_program_idx as u16).saturating_mul(2);
-    let scroll_y = if inner_height > 0 && cursor_row + 1 >= inner_height {
-        cursor_row + 2 - inner_height
+    let scroll_y = if inner_height > 0 && cursor_row.saturating_add(1) >= inner_height {
+        cursor_row.saturating_add(2).saturating_sub(inner_height)
     } else {
         0
     };
@@ -349,10 +349,23 @@ pub fn render_confirm_modal(frame: &mut Frame, area: Rect, state: &AppState) {
         }
     }
 
+    if modal.default_cancel {
+        body_lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(
+                t.registry_hook_yellow_warning,
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        body_lines.push(Line::raw(""));
+    }
+
     let modal_width = area.width.saturating_sub(6).clamp(52, 86).min(area.width);
     let max_h = area.height.saturating_sub(2).max(1);
     let modal_height = (body_lines.len() as u16)
-        .saturating_add(4)
+        .saturating_add(5)
         .min(max_h)
         .max(9.min(area.height));
     let x = area.x + (area.width.saturating_sub(modal_width)) / 2;
@@ -363,7 +376,11 @@ pub fn render_confirm_modal(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(primary_color))
+        .border_style(Style::default().fg(if modal.default_cancel {
+            Color::Yellow
+        } else {
+            primary_color
+        }))
         .title(modal.title.as_str());
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
@@ -388,14 +405,37 @@ pub fn render_confirm_modal(frame: &mut Frame, area: Rect, state: &AppState) {
         modal_chunks[0],
     );
 
+    let confirm_style = if !modal.focus_cancel {
+        Style::default()
+            .fg(Color::Black)
+            .bg(primary_color)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(text_muted)
+    };
+    let cancel_style = if modal.focus_cancel {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(text_muted)
+    };
+    let button_line = Line::from(vec![
+        Span::styled(format!(" [ {} ] ", t.btn_confirm), confirm_style),
+        Span::raw("   "),
+        Span::styled(format!(" [ {} ] ", t.btn_cancel), cancel_style),
+    ])
+    .alignment(Alignment::Center);
+
     let hint_line = if max_scroll > 0 {
-        format!("{}   [↑/↓] {}", t.registry_confirm_hint, "Scroll")
+        format!("{}   [↑/↓] {}", t.registry_confirm_hint, t.scroll_hint)
     } else {
         t.registry_confirm_hint.to_string()
     };
     let footer_lines = if footer_h >= 2 {
         vec![
-            Line::raw(""),
+            button_line,
             Line::from(Span::styled(
                 hint_line,
                 Style::default()
@@ -405,15 +445,7 @@ pub fn render_confirm_modal(frame: &mut Frame, area: Rect, state: &AppState) {
             .alignment(Alignment::Center),
         ]
     } else {
-        vec![
-            Line::from(Span::styled(
-                hint_line,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ))
-            .alignment(Alignment::Center),
-        ]
+        vec![button_line]
     };
     frame.render_widget(Paragraph::new(footer_lines), modal_chunks[1]);
 }

@@ -29,6 +29,9 @@ pub fn render_palette(frame: &mut Frame, area: Rect, state: &AppState) {
         .alignment(ratatui::layout::Alignment::Center)
         .block(Block::default().borders(Borders::ALL).title(t.roles_title));
         frame.render_widget(no_palette_msg, area);
+        if state.wallpaper_input.is_some() {
+            render_wallpaper_input_modal(frame, area, state);
+        }
         return;
     };
 

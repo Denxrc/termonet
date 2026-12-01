@@ -8,13 +8,20 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph},
 };
 
-use crate::config::paths::AppPaths;
 use crate::config::{DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend};
 use crate::i18n::get_translations;
 use crate::tui::app::{AppState, EnvSubStep, WizardStep};
 use crate::tui::font::PixelFont;
 
 const SPACES: &str = "                          ";
+
+fn scroll_for_cursor(inner_height: u16, cursor_row: u16) -> u16 {
+    if inner_height > 0 && cursor_row >= inner_height {
+        cursor_row.saturating_add(1).saturating_sub(inner_height)
+    } else {
+        0
+    }
+}
 
 fn summary_item_line<'a>(
     label: &'static str,
@@ -439,7 +446,12 @@ fn render_step_language(
         Span::styled(t.wizard_lang_hint, Style::default().fg(text_dim)),
     ]));
 
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    let lang_cursor_row = 3u16.saturating_add((wizard.selected_idx as u16).saturating_mul(2));
+    let scroll_y = scroll_for_cursor(area.height.saturating_sub(2), lang_cursor_row);
+    frame.render_widget(
+        Paragraph::new(lines).block(block).scroll((scroll_y, 0)),
+        area,
+    );
 }
 
 fn render_step_appearance(
@@ -536,7 +548,16 @@ fn render_step_appearance(
         ));
     }
 
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    let app_cursor_row = if wizard.selected_idx < 3 {
+        3u16.saturating_add(wizard.selected_idx as u16)
+    } else {
+        5u16.saturating_add(wizard.selected_idx as u16)
+    };
+    let scroll_y = scroll_for_cursor(area.height.saturating_sub(2), app_cursor_row);
+    frame.render_widget(
+        Paragraph::new(lines).block(block).scroll((scroll_y, 0)),
+        area,
+    );
 }
 
 fn render_step_environment(
@@ -661,7 +682,16 @@ fn render_step_environment(
         }
     }
 
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    let env_cursor_row = if wizard.selected_idx < 2 {
+        1u16.saturating_add(wizard.selected_idx as u16)
+    } else {
+        2u16.saturating_add(wizard.selected_idx as u16)
+    };
+    let scroll_y = scroll_for_cursor(area.height.saturating_sub(2), env_cursor_row);
+    frame.render_widget(
+        Paragraph::new(lines).block(block).scroll((scroll_y, 0)),
+        area,
+    );
 }
 
 fn render_step_monitors(
@@ -760,7 +790,12 @@ fn render_step_monitors(
         }
     }
 
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    let mon_cursor_row = 5u16.saturating_add(wizard.selected_idx as u16);
+    let scroll_y = scroll_for_cursor(area.height.saturating_sub(2), mon_cursor_row);
+    frame.render_widget(
+        Paragraph::new(lines).block(block).scroll((scroll_y, 0)),
+        area,
+    );
 }
 
 fn render_step_programs(
@@ -945,13 +980,14 @@ fn render_step_programs(
         lines.push(Line::from(row_spans));
     }
 
+    #[cfg(feature = "registry")]
+    let has_notice = state.registry_notice.is_some();
+    #[cfg(not(feature = "registry"))]
+    let has_notice = false;
+    let base_row = if has_notice { 4u16 } else { 3u16 };
     let inner_height = area.height.saturating_sub(2);
-    let cursor_row = 4u16.saturating_add(wizard.selected_idx as u16);
-    let scroll_y = if inner_height > 0 && cursor_row >= inner_height {
-        cursor_row + 1 - inner_height
-    } else {
-        0
-    };
+    let cursor_row = base_row.saturating_add(wizard.selected_idx as u16);
+    let scroll_y = scroll_for_cursor(inner_height, cursor_row);
 
     frame.render_widget(
         Paragraph::new(lines).block(block).scroll((scroll_y, 0)),
@@ -984,9 +1020,7 @@ fn render_step_finish(
         .border_style(Style::default().fg(primary_color))
         .title(t.wizard_finish_title);
 
-    let config_path = AppPaths::config_file()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "~/.config/termonet/config.toml".into());
+    let config_path = wizard.config_file_display.as_str();
 
     let lang_str = match wizard.config.language {
         Language::Ru => "Русский",
@@ -1066,7 +1100,7 @@ fn render_step_finish(
         ),
         summary_item_line(
             t.wizard_summary_config_path,
-            &config_path,
+            config_path,
             Style::default().fg(path_color),
             text_muted,
         ),
@@ -1105,14 +1139,13 @@ fn render_step_finish(
 
     #[cfg(feature = "registry")]
     {
-        let pending_downloads = state.pending_wizard_downloads();
-        if !pending_downloads.is_empty() {
+        if !wizard.pending_downloads.is_empty() {
             lines.push(Line::from(vec![
                 Span::raw("      • "),
                 Span::styled(t.wizard_pending_downloads, Style::default().fg(text_muted)),
                 Span::raw(" "),
                 Span::styled(
-                    pending_downloads.join(", "),
+                    wizard.pending_downloads.join(", "),
                     Style::default()
                         .fg(Color::Yellow)
                         .add_modifier(Modifier::BOLD),
@@ -1171,6 +1204,7 @@ fn render_step_finish(
             .add_modifier(Modifier::BOLD)
     };
 
+    let btn_row = lines.len() as u16;
     lines.push(Line::from(vec![
         Span::styled(
             btn_cursor,
@@ -1188,5 +1222,14 @@ fn render_step_finish(
         Span::styled(t.wizard_finish_hint, Style::default().fg(text_dim)),
     ]));
 
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    let finish_cursor_row = match wizard.selected_idx {
+        0 => 10u16,
+        1 => 11u16,
+        _ => btn_row.saturating_add(1),
+    };
+    let scroll_y = scroll_for_cursor(area.height.saturating_sub(2), finish_cursor_row);
+    frame.render_widget(
+        Paragraph::new(lines).block(block).scroll((scroll_y, 0)),
+        area,
+    );
 }

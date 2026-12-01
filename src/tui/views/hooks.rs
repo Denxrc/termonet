@@ -125,9 +125,9 @@ pub fn render_hooks(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     let inner_height = chunks[1].height.saturating_sub(2);
-    let cursor_row = (state.selected_hook_idx.saturating_mul(2)) as u16;
-    let scroll_y = if inner_height > 0 && cursor_row + 1 >= inner_height {
-        cursor_row + 2 - inner_height
+    let cursor_row = (state.selected_hook_idx as u16).saturating_mul(2);
+    let scroll_y = if inner_height > 0 && cursor_row.saturating_add(1) >= inner_height {
+        cursor_row.saturating_add(2).saturating_sub(inner_height)
     } else {
         0
     };

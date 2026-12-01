@@ -1,17 +1,21 @@
 //! TUI state machine and main interaction loop.
 
-use crate::config::{AppConfig, DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend};
+use crate::config::{AppConfig, AppPaths, DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend};
 use crate::core::GeneratedPalette;
 use crate::error::Result;
 use crate::i18n::get_translations;
 #[cfg(feature = "registry")]
 use crate::registry::{AutoUpdateOutcome, PreparedInstall, RegistryOps};
 use crate::registry::{CatalogEntry, CatalogStatus};
+#[cfg(feature = "registry")]
+use crate::template::HookTrustLevel;
 use crate::template::{ProgramRule, TemplateEngine};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::PathBuf;
 #[cfg(feature = "registry")]
 use std::sync::Arc;
+#[cfg(feature = "registry")]
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 /// Active navigation step in the top panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,6 +120,8 @@ pub struct WizardState {
     pub opened_from_main: bool,
     pub env_substep: EnvSubStep,
     pub discovered_monitors: Option<Vec<(String, PathBuf)>>,
+    pub config_file_display: String,
+    pub pending_downloads: Vec<String>,
 }
 
 fn rules_to_local_catalog(rules: &[ProgramRule]) -> Vec<CatalogEntry> {
@@ -140,12 +146,34 @@ fn rules_to_local_catalog(rules: &[ProgramRule]) -> Vec<CatalogEntry> {
 }
 
 impl WizardState {
+    fn compute_config_file_display() -> String {
+        AppPaths::config_file()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "~/.config/termonet/config.toml".into())
+    }
+
+    /// Recomputes cached pending download IDs from `catalog` and `config.enabled_programs`.
+    pub fn refresh_pending_downloads(&mut self) {
+        self.pending_downloads = self
+            .config
+            .enabled_programs
+            .iter()
+            .filter(|id| {
+                self.catalog.iter().any(|entry| {
+                    entry.id.eq_ignore_ascii_case(id)
+                        && matches!(entry.status, CatalogStatus::Available { .. })
+                })
+            })
+            .cloned()
+            .collect();
+    }
+
     /// Creates a new wizard state initialized with the given base config.
     #[must_use]
     pub fn new(config: AppConfig) -> Self {
         let available_rules = ProgramRule::load_all().unwrap_or_default();
         let catalog = rules_to_local_catalog(&available_rules);
-        Self {
+        let mut s = Self {
             step: WizardStep::Language,
             selected_idx: 0,
             config,
@@ -155,7 +183,11 @@ impl WizardState {
             opened_from_main: false,
             env_substep: EnvSubStep::ServerAndBackend,
             discovered_monitors: None,
-        }
+            config_file_display: Self::compute_config_file_display(),
+            pending_downloads: Vec::new(),
+        };
+        s.refresh_pending_downloads();
+        s
     }
 
     /// Creates a wizard state invoked from within the main running TUI session.
@@ -163,7 +195,7 @@ impl WizardState {
     pub fn new_from_main(config: AppConfig) -> Self {
         let available_rules = ProgramRule::load_all().unwrap_or_default();
         let catalog = rules_to_local_catalog(&available_rules);
-        Self {
+        let mut s = Self {
             step: WizardStep::Language,
             selected_idx: 0,
             original_config: Some(config.clone()),
@@ -173,7 +205,11 @@ impl WizardState {
             opened_from_main: true,
             env_substep: EnvSubStep::ServerAndBackend,
             discovered_monitors: None,
-        }
+            config_file_display: Self::compute_config_file_display(),
+            pending_downloads: Vec::new(),
+        };
+        s.refresh_pending_downloads();
+        s
     }
 
     /// Returns the number of selectable options for the active wizard step.
@@ -248,6 +284,39 @@ pub struct ConfirmModalState {
     pub warning_lines: Vec<String>,
     pub action: ConfirmAction,
     pub scroll: u16,
+    pub default_cancel: bool,
+    pub focus_cancel: bool,
+}
+
+/// Completed background registry worker outcome delivered over `mpsc`.
+#[cfg(feature = "registry")]
+pub enum RegistryTaskResult {
+    WizardSync(std::result::Result<(), String>),
+    PrepareSingleInstall {
+        id: String,
+        result: Result<Vec<PreparedInstall>>,
+    },
+    PrepareWizardInstall {
+        saved_config: Box<AppConfig>,
+        result: Result<Vec<PreparedInstall>>,
+    },
+    CheckUpdates(Result<crate::registry::UpdateReport>),
+    CommitSingleInstall {
+        id: String,
+        result: Result<Vec<String>>,
+    },
+    CommitWizardInstall {
+        saved_config: Box<AppConfig>,
+        result: Result<Vec<String>>,
+    },
+    ForceUpdate {
+        ids: Vec<String>,
+        result: Result<crate::registry::UpdateReport>,
+    },
+    RemoveProgram {
+        id: String,
+        result: Result<()>,
+    },
 }
 
 /// Represents an application target in the TUI list, including its reload hook and registry status.
@@ -310,6 +379,15 @@ pub struct AppState {
     pub custom_rules_dir: Option<PathBuf>,
     // Optional isolated templates directory override (used in tests)
     pub custom_templates_dir: Option<PathBuf>,
+    // Optional isolated state cache file override (used in tests)
+    pub custom_state_path: Option<PathBuf>,
+    // Scroll offset for Step 4 summary
+    pub apply_scroll: u16,
+    // Enables non-blocking background threads for registry actions (enabled in `run_tui`)
+    pub async_registry: bool,
+    // Pending background registry worker receiver
+    #[cfg(feature = "registry")]
+    pub pending_registry_task: Option<Receiver<RegistryTaskResult>>,
 }
 
 impl AppState {
@@ -317,21 +395,24 @@ impl AppState {
         rule: ProgramRule,
         enabled_list: &[String],
         catalog_status: Option<CatalogStatus>,
+        language: Language,
     ) -> ProgramItem {
+        let t = get_translations(language);
         let id = rule.effective_id();
         let name_lower = rule.name.to_lowercase();
         let is_enabled = rule.matches_enabled_list(enabled_list);
 
         let eff_cmd = rule.effective_reload_cmd().map(str::to_string);
         let reload_desc = if eff_cmd.is_some() {
-            match name_lower.as_str() {
-                "kitty" => Some("Live terminal color reload".to_string()),
-                "waybar" => Some("Instant CSS style reload".to_string()),
-                "hyprland" => Some("Window borders & active theme reload".to_string()),
-                "dunst" => Some("Notification daemon reload".to_string()),
-                "sway" => Some("Sway compositor config reload".to_string()),
-                _ => Some("Reload service".to_string()),
-            }
+            let desc = match name_lower.as_str() {
+                "kitty" => t.hook_desc_kitty,
+                "waybar" => t.hook_desc_waybar,
+                "hyprland" => t.hook_desc_hyprland,
+                "dunst" => t.hook_desc_dunst,
+                "sway" => t.hook_desc_sway,
+                _ => t.hook_desc_generic,
+            };
+            Some(desc.to_string())
         } else {
             None
         };
@@ -352,13 +433,14 @@ impl AppState {
     }
 
     /// Creates program items dynamically from discovered rules on disk.
-    fn create_default_programs(enabled_list: &[String]) -> Vec<ProgramItem> {
-        Self::create_default_programs_from(enabled_list, None)
+    fn create_default_programs(enabled_list: &[String], language: Language) -> Vec<ProgramItem> {
+        Self::create_default_programs_from(enabled_list, None, language)
     }
 
     fn create_default_programs_from(
         enabled_list: &[String],
         rules_dir: Option<&std::path::Path>,
+        language: Language,
     ) -> Vec<ProgramItem> {
         let rules = match rules_dir {
             Some(dir) => ProgramRule::load_all_with_warnings_from(Some(dir))
@@ -374,7 +456,12 @@ impl AppState {
         rules
             .into_iter()
             .map(|rule| {
-                Self::build_program_item_from_rule(rule, enabled_list, default_status.clone())
+                Self::build_program_item_from_rule(
+                    rule,
+                    enabled_list,
+                    default_status.clone(),
+                    language,
+                )
             })
             .collect()
     }
@@ -382,7 +469,7 @@ impl AppState {
     /// Creates a new TUI application state with given configuration.
     #[must_use]
     pub fn new(config: AppConfig) -> Self {
-        let programs = Self::create_default_programs(&config.enabled_programs);
+        let programs = Self::create_default_programs(&config.enabled_programs, config.language);
         let resolved_is_dark = config.tui_theme.is_dark();
 
         Self {
@@ -412,13 +499,18 @@ impl AppState {
             custom_config_path: None,
             custom_rules_dir: None,
             custom_templates_dir: None,
+            custom_state_path: None,
+            apply_scroll: 0,
+            async_registry: false,
+            #[cfg(feature = "registry")]
+            pending_registry_task: None,
         }
     }
 
     /// Creates a new TUI application state started directly in First-Run Wizard mode.
     #[must_use]
     pub fn new_wizard(config: AppConfig) -> Self {
-        let programs = Self::create_default_programs(&config.enabled_programs);
+        let programs = Self::create_default_programs(&config.enabled_programs, config.language);
         let resolved_is_dark = config.tui_theme.is_dark();
         let wizard_state = WizardState::new(config.clone());
 
@@ -449,6 +541,11 @@ impl AppState {
             custom_config_path: None,
             custom_rules_dir: None,
             custom_templates_dir: None,
+            custom_state_path: None,
+            apply_scroll: 0,
+            async_registry: false,
+            #[cfg(feature = "registry")]
+            pending_registry_task: None,
         }
     }
 
@@ -500,6 +597,7 @@ impl AppState {
                     rule,
                     &self.config.enabled_programs,
                     Some(CatalogStatus::LocalCustom),
+                    self.config.language,
                 )
             })
             .collect();
@@ -509,6 +607,7 @@ impl AppState {
         }
         if let Some(ref mut wizard) = self.wizard_state {
             wizard.catalog = catalog;
+            wizard.refresh_pending_downloads();
             if wizard.step == WizardStep::Programs && wizard.selected_idx >= wizard.catalog.len() {
                 wizard.selected_idx = wizard.catalog.len().saturating_sub(1);
             }
@@ -544,6 +643,7 @@ impl AppState {
                                         rule,
                                         &self.config.enabled_programs,
                                         Some(entry.status.clone()),
+                                        self.config.language,
                                     ));
                                 } else {
                                     let enabled = self.config.enabled_programs.iter().any(|p| {
@@ -569,6 +669,7 @@ impl AppState {
                                         rule,
                                         &self.config.enabled_programs,
                                         Some(entry.status.clone()),
+                                        self.config.language,
                                     ));
                                 }
                             }
@@ -599,6 +700,7 @@ impl AppState {
                     }
                     if let Some(ref mut wizard) = self.wizard_state {
                         wizard.catalog = catalog;
+                        wizard.refresh_pending_downloads();
                         if wizard.step == WizardStep::Programs
                             && wizard.selected_idx >= wizard.catalog.len()
                         {
@@ -619,16 +721,320 @@ impl AppState {
         }
     }
 
+    /// Returns whether a background worker thread is currently in flight.
+    #[must_use]
+    pub fn has_active_background_task(&self) -> bool {
+        #[cfg(feature = "registry")]
+        {
+            self.pending_registry_task.is_some()
+        }
+        #[cfg(not(feature = "registry"))]
+        {
+            false
+        }
+    }
+
+    /// Polls any pending background registry task; returns true when state updated and needs redraw.
+    pub fn poll_background_tasks(&mut self) -> bool {
+        #[cfg(feature = "registry")]
+        {
+            let Some(ref rx) = self.pending_registry_task else {
+                return false;
+            };
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.pending_registry_task = None;
+                    self.apply_registry_task_result(res);
+                    true
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.pending_registry_task = None;
+                    let t = get_translations(self.config.language);
+                    self.set_status(
+                        format!("{} Registry worker disconnected", t.status_error_prefix),
+                        true,
+                    );
+                    true
+                }
+                Err(TryRecvError::Empty) => false,
+            }
+        }
+        #[cfg(not(feature = "registry"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(feature = "registry")]
+    fn run_or_spawn_registry<F>(&mut self, task_fn: F)
+    where
+        F: FnOnce(Arc<dyn RegistryOps>) -> RegistryTaskResult + Send + 'static,
+    {
+        let t = get_translations(self.config.language);
+        let Some(ref reg) = self.registry else {
+            self.set_status(t.registry_unavailable_err.to_string(), true);
+            return;
+        };
+
+        if self.async_registry {
+            if self.pending_registry_task.is_some() {
+                return;
+            }
+            let reg_c = Arc::clone(reg);
+            let (tx, rx) = mpsc::channel();
+            self.pending_registry_task = Some(rx);
+            self.set_status(t.registry_loading.to_string(), false);
+            std::thread::spawn(move || {
+                let res = task_fn(reg_c);
+                let _ = tx.send(res);
+            });
+        } else {
+            let res = task_fn(Arc::clone(reg));
+            self.apply_registry_task_result(res);
+        }
+    }
+
+    #[cfg(feature = "registry")]
+    fn apply_registry_task_result(&mut self, result: RegistryTaskResult) {
+        let t = get_translations(self.config.language);
+        match result {
+            RegistryTaskResult::WizardSync(res) => {
+                if let Err(err) = res {
+                    self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
+                }
+                self.refresh_catalog();
+                if self.registry_notice.is_none() && self.status_message.as_deref() == Some(t.registry_loading) {
+                    self.status_message = None;
+                }
+            }
+            RegistryTaskResult::PrepareSingleInstall { id, result } => match result {
+                Ok(prepared) => {
+                    let has_yellow = prepared
+                        .iter()
+                        .any(|p| p.preview.reload_trust == HookTrustLevel::Yellow);
+                    let warning_lines = Self::build_install_warning_lines(&prepared);
+                    self.confirm_modal = Some(ConfirmModalState {
+                        title: t.registry_confirm_install_title.to_string(),
+                        warning_lines,
+                        action: ConfirmAction::InstallProgram { id, prepared },
+                        scroll: 0,
+                        default_cancel: has_yellow,
+                        focus_cancel: has_yellow,
+                    });
+                    if self.status_message.as_deref() == Some(t.registry_loading) {
+                        self.status_message = None;
+                    }
+                }
+                Err(err) => {
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                }
+            },
+            RegistryTaskResult::PrepareWizardInstall {
+                saved_config,
+                result,
+            } => match result {
+                Ok(prepared) => {
+                    let has_yellow = prepared
+                        .iter()
+                        .any(|p| p.preview.reload_trust == HookTrustLevel::Yellow);
+                    let warning_lines = Self::build_install_warning_lines(&prepared);
+                    let title = if prepared.len() > 1 {
+                        format!(
+                            "{} ({}) ",
+                            t.registry_confirm_install_title.trim_end(),
+                            prepared.len()
+                        )
+                    } else {
+                        t.registry_confirm_install_title.to_string()
+                    };
+                    self.confirm_modal = Some(ConfirmModalState {
+                        title,
+                        warning_lines,
+                        action: ConfirmAction::WizardInstall {
+                            saved_config,
+                            prepared,
+                        },
+                        scroll: 0,
+                        default_cancel: has_yellow,
+                        focus_cancel: has_yellow,
+                    });
+                    if self.status_message.as_deref() == Some(t.registry_loading) {
+                        self.status_message = None;
+                    }
+                }
+                Err(err) => {
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                }
+            },
+            RegistryTaskResult::CheckUpdates(res) => match res {
+                Ok(report) => {
+                    self.refresh_catalog();
+                    if !report.skipped_modified.is_empty() || !report.skipped_hook_changed.is_empty()
+                    {
+                        let mut ids = Vec::new();
+                        for id in report
+                            .skipped_modified
+                            .iter()
+                            .chain(report.skipped_hook_changed.iter())
+                        {
+                            if !ids.contains(id) {
+                                ids.push(id.clone());
+                            }
+                        }
+                        let mut warning_lines = Vec::new();
+                        if !report.skipped_modified.is_empty() {
+                            warning_lines.push(format!(
+                                "⚠ {} {}",
+                                t.registry_modal_update_intro,
+                                report.skipped_modified.join(", ")
+                            ));
+                        }
+                        if !report.skipped_hook_changed.is_empty() {
+                            warning_lines.push(format!(
+                                "{} {}",
+                                t.registry_hook_changed_notice,
+                                report.skipped_hook_changed.join(", ")
+                            ));
+                        }
+                        warning_lines.push(t.registry_modal_update_desc.to_string());
+                        self.confirm_modal = Some(ConfirmModalState {
+                            title: t.registry_confirm_update_title.to_string(),
+                            warning_lines,
+                            action: ConfirmAction::ForceUpdatePrograms { ids },
+                            scroll: 0,
+                            default_cancel: true,
+                            focus_cancel: true,
+                        });
+                        if self.status_message.as_deref() == Some(t.registry_loading) {
+                            self.status_message = None;
+                        }
+                    } else if !report.updated.is_empty() {
+                        self.set_status(
+                            format!(
+                                "{} {}",
+                                t.registry_updated_success,
+                                report.updated.join(", ")
+                            ),
+                            false,
+                        );
+                    } else if !report.errors.is_empty() {
+                        self.set_status(
+                            format!("{} {}", t.status_error_prefix, report.errors.join("; ")),
+                            true,
+                        );
+                    } else {
+                        self.set_status(t.registry_up_to_date.to_string(), false);
+                    }
+                }
+                Err(err) => {
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                }
+            },
+            RegistryTaskResult::CommitSingleInstall { id, result } => match result {
+                Ok(_) => {
+                    if !self
+                        .config
+                        .enabled_programs
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&id))
+                    {
+                        self.config.enabled_programs.push(id.clone());
+                    }
+                    let save_res = self.save_config_target(&self.config);
+                    self.refresh_catalog();
+                    match save_res {
+                        Ok(()) => self.set_status(
+                            format!("{} {}", t.registry_installed_success, id),
+                            false,
+                        ),
+                        Err(e) => self.set_status(
+                            format!("{} {}", t.status_config_save_error, e),
+                            true,
+                        ),
+                    }
+                }
+                Err(err) => {
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                }
+            },
+            RegistryTaskResult::CommitWizardInstall {
+                saved_config,
+                result,
+            } => match result {
+                Ok(_) => {
+                    let _ = self.complete_wizard_save(*saved_config);
+                }
+                Err(err) => {
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                }
+            },
+            RegistryTaskResult::ForceUpdate { ids, result } => match result {
+                Ok(report) => {
+                    self.refresh_catalog();
+                    if !report.errors.is_empty() {
+                        self.set_status(
+                            format!("{} {}", t.status_error_prefix, report.errors.join("; ")),
+                            true,
+                        );
+                    } else if report.updated.is_empty() {
+                        self.set_status(
+                            format!(
+                                "{} {} ({})",
+                                t.status_error_prefix,
+                                t.registry_no_programs_updated,
+                                ids.join(", ")
+                            ),
+                            true,
+                        );
+                    } else {
+                        self.set_status(
+                            format!(
+                                "{} {}",
+                                t.registry_updated_success,
+                                report.updated.join(", ")
+                            ),
+                            false,
+                        );
+                    }
+                }
+                Err(err) => {
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                }
+            },
+            RegistryTaskResult::RemoveProgram { id, result } => match result {
+                Ok(()) => {
+                    self.config
+                        .enabled_programs
+                        .retain(|p| !p.eq_ignore_ascii_case(&id));
+                    let save_res = self.save_config_target(&self.config);
+                    self.refresh_catalog();
+                    match save_res {
+                        Ok(()) => {
+                            self.set_status(format!("{} {}", t.registry_removed_success, id), false)
+                        }
+                        Err(e) => {
+                            self.set_status(format!("{} {}", t.status_config_save_error, e), true)
+                        }
+                    }
+                }
+                Err(err) => {
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                }
+            },
+        }
+    }
+
     /// Fetches only `registry.toml` indexes (if cache is empty) upon entering `WizardStep::Programs`.
     pub fn enter_wizard_programs_step(&mut self) {
         #[cfg(feature = "registry")]
         {
-            let t = get_translations(self.config.language);
             self.registry_notice = None;
-            if let Some(ref reg) = self.registry
-                && let Err(err) = reg.sync_indexes_if_empty()
-            {
-                self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
+            if self.registry.is_some() {
+                self.run_or_spawn_registry(|reg| {
+                    let res = reg.sync_indexes_if_empty().map(|_| ()).map_err(|e| e.to_string());
+                    RegistryTaskResult::WizardSync(res)
+                });
+                return;
             }
         }
         self.refresh_catalog();
@@ -687,7 +1093,12 @@ impl AppState {
                 warning_lines.push(format!("target_config: {target}"));
             }
             if let Some(ref cmd) = pv.reload_cmd {
-                warning_lines.push(format!("WARNING reload_cmd: {cmd}"));
+                let prefix = if pv.reload_trust == HookTrustLevel::Yellow {
+                    "WARNING [Yellow] reload_cmd"
+                } else {
+                    "WARNING reload_cmd"
+                };
+                warning_lines.push(format!("{prefix}: {cmd}"));
             }
         }
         warning_lines
@@ -736,40 +1147,40 @@ impl AppState {
             let pending_ids = self.pending_wizard_downloads();
 
             if !pending_ids.is_empty() {
-                let Some(ref reg) = self.registry else {
+                if self.registry.is_none() {
                     let err = crate::error::TermonetError::Registry(
                         t.registry_unavailable_err.to_string(),
                     );
                     self.set_status(format!("{} {}", t.status_error_prefix, err), true);
                     return Err(err);
-                };
-                let prepared = match reg.prepare_install(&pending_ids, false) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        self.set_status(format!("{} {}", t.status_error_prefix, e), true);
-                        return Err(e);
-                    }
-                };
-                let warning_lines = Self::build_install_warning_lines(&prepared);
-                let title = if prepared.len() > 1 {
-                    format!(
-                        "{} ({}) ",
-                        t.registry_confirm_install_title.trim_end(),
-                        prepared.len()
-                    )
+                }
+                if self.async_registry {
+                    let cfg_box = Box::new(saved_config);
+                    self.run_or_spawn_registry(move |reg| {
+                        let result = reg.prepare_install(&pending_ids, false);
+                        RegistryTaskResult::PrepareWizardInstall {
+                            saved_config: cfg_box,
+                            result,
+                        }
+                    });
+                    return Ok(());
                 } else {
-                    t.registry_confirm_install_title.to_string()
-                };
-                self.confirm_modal = Some(ConfirmModalState {
-                    title,
-                    warning_lines,
-                    action: ConfirmAction::WizardInstall {
+                    let Some(ref reg) = self.registry else {
+                        unreachable!();
+                    };
+                    let prepared = match reg.prepare_install(&pending_ids, false) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            self.set_status(format!("{} {}", t.status_error_prefix, e), true);
+                            return Err(e);
+                        }
+                    };
+                    self.apply_registry_task_result(RegistryTaskResult::PrepareWizardInstall {
                         saved_config: Box::new(saved_config),
-                        prepared,
-                    },
-                    scroll: 0,
-                });
-                return Ok(());
+                        result: Ok(prepared),
+                    });
+                    return Ok(());
+                }
             }
         }
 
@@ -881,13 +1292,17 @@ impl AppState {
                             wizard.config.manual_wallpaper_path = Some(path_str);
                             wizard.config.wallpaper_backend = WallpaperBackend::Manual;
                         }
+                        self.set_status(t.wallpaper_applied_success.to_string(), false);
                     } else {
                         self.config.manual_wallpaper_path = Some(path_str);
                         self.config.wallpaper_backend = WallpaperBackend::Manual;
-                        let _ = self.config.save();
+                        if let Err(e) = self.save_config_target(&self.config) {
+                            self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+                        } else {
+                            self.set_status(t.wallpaper_applied_success.to_string(), false);
+                        }
                     }
 
-                    self.set_status(t.wallpaper_applied_success.to_string(), false);
                     self.wallpaper_input = None;
                     true
                 }
@@ -1039,7 +1454,7 @@ impl AppState {
         #[cfg(feature = "wallpaper")]
         {
             self.config.wallpaper_backend = WallpaperBackend::Auto;
-            let _ = self.config.save();
+            self.save_config_target(&self.config)?;
             self.reload_wallpaper()
         }
 
@@ -1117,27 +1532,15 @@ impl AppState {
             }
             #[cfg(feature = "registry")]
             {
-                let Some(ref reg) = self.registry else {
-                    self.set_status(t.registry_unavailable_err.to_string(), true);
-                    return;
-                };
-                match reg.prepare_install(std::slice::from_ref(&item.id), false) {
-                    Ok(prepared) => {
-                        let warning_lines = Self::build_install_warning_lines(&prepared);
-                        self.confirm_modal = Some(ConfirmModalState {
-                            title: t.registry_confirm_install_title.to_string(),
-                            warning_lines,
-                            action: ConfirmAction::InstallProgram {
-                                id: item.id,
-                                prepared,
-                            },
-                            scroll: 0,
-                        });
+                let item_id = item.id;
+                let id_for_task = item_id.clone();
+                self.run_or_spawn_registry(move |reg| {
+                    let result = reg.prepare_install(std::slice::from_ref(&id_for_task), false);
+                    RegistryTaskResult::PrepareSingleInstall {
+                        id: item_id,
+                        result,
                     }
-                    Err(err) => {
-                        self.set_status(format!("{} {}", t.status_error_prefix, err), true);
-                    }
-                }
+                });
             }
             #[cfg(not(feature = "registry"))]
             {
@@ -1155,49 +1558,11 @@ impl AppState {
     /// Triggers manual repository index sync and updates installed programs.
     #[cfg(feature = "registry")]
     pub fn trigger_registry_update(&mut self) {
-        let t = get_translations(self.config.language);
-        let Some(ref reg) = self.registry else {
-            self.set_status(t.registry_unavailable_err.to_string(), true);
-            return;
-        };
-
-        match reg.update_installed(false, self.config.create_backups) {
-            Ok(report) => {
-                self.refresh_catalog();
-                if !report.skipped_modified.is_empty() {
-                    let ids = report.skipped_modified.clone();
-                    let warning_lines = vec![
-                        format!("⚠ {} {}", t.registry_modal_update_intro, ids.join(", ")),
-                        t.registry_modal_update_desc.to_string(),
-                    ];
-                    self.confirm_modal = Some(ConfirmModalState {
-                        title: t.registry_confirm_update_title.to_string(),
-                        warning_lines,
-                        action: ConfirmAction::ForceUpdatePrograms { ids },
-                        scroll: 0,
-                    });
-                } else if !report.updated.is_empty() {
-                    self.set_status(
-                        format!(
-                            "{} {}",
-                            t.registry_updated_success,
-                            report.updated.join(", ")
-                        ),
-                        false,
-                    );
-                } else if !report.errors.is_empty() {
-                    self.set_status(
-                        format!("{} {}", t.status_error_prefix, report.errors.join("; ")),
-                        true,
-                    );
-                } else {
-                    self.set_status(t.registry_up_to_date.to_string(), false);
-                }
-            }
-            Err(err) => {
-                self.set_status(format!("{} {}", t.status_error_prefix, err), true);
-            }
-        }
+        let create_backups = self.config.create_backups;
+        self.run_or_spawn_registry(move |reg| {
+            let res = reg.update_installed(false, create_backups);
+            RegistryTaskResult::CheckUpdates(res)
+        });
     }
 
     /// Prompts to delete downloaded files for a registry-tracked program in Step 2.
@@ -1211,16 +1576,23 @@ impl AppState {
             self.set_status(t.registry_local_remove_blocked.to_string(), true);
             return;
         }
+        let template_name = item
+            .rule
+            .as_ref()
+            .map(|r| r.template.clone())
+            .unwrap_or_else(|| format!("{}.tmpl", item.id));
         self.confirm_modal = Some(ConfirmModalState {
             title: t.registry_confirm_remove_title.to_string(),
             warning_lines: vec![
                 t.registry_modal_remove_desc.to_string(),
                 format!("• rules/{}.toml", item.id),
-                format!("• templates/{}.tmpl", item.id),
+                format!("• templates/{}", template_name),
                 t.registry_modal_remove_safe.to_string(),
             ],
             action: ConfirmAction::RemoveProgram { id: item.id },
             scroll: 0,
+            default_cancel: false,
+            focus_cancel: false,
         });
     }
 
@@ -1253,6 +1625,11 @@ impl AppState {
                     m.scroll = m.scroll.saturating_add(5);
                 }
             }
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
+                if let Some(ref mut m) = self.confirm_modal {
+                    m.focus_cancel = !m.focus_cancel;
+                }
+            }
             KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
                 self.confirm_modal = None;
             }
@@ -1260,114 +1637,53 @@ impl AppState {
                 self.confirm_modal = None;
             }
             KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
-                let Some(ref reg) = self.registry else {
+                let explicit_yes = matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'));
+                if !explicit_yes && modal.focus_cancel {
+                    self.confirm_modal = None;
+                    return;
+                }
+                if self.registry.is_none() {
                     self.confirm_modal = None;
                     self.set_status(t.registry_unavailable_err.to_string(), true);
                     return;
-                };
+                }
+                self.confirm_modal = None;
+                let create_backups = self.config.create_backups;
                 match modal.action {
                     ConfirmAction::InstallProgram { id, prepared } => {
-                        match reg.commit_install(&prepared, false, self.config.create_backups) {
-                            Ok(_) => {
-                                if !self
-                                    .config
-                                    .enabled_programs
-                                    .iter()
-                                    .any(|p| p.eq_ignore_ascii_case(&id))
-                                {
-                                    self.config.enabled_programs.push(id.clone());
-                                }
-                                let save_res = self.save_config_target(&self.config);
-                                self.refresh_catalog();
-                                match save_res {
-                                    Ok(()) => self.set_status(
-                                        format!("{} {}", t.registry_installed_success, id),
-                                        false,
-                                    ),
-                                    Err(e) => self.set_status(
-                                        format!("{} {}", t.status_config_save_error, e),
-                                        true,
-                                    ),
-                                }
-                            }
-                            Err(err) => {
-                                self.set_status(format!("{} {}", t.status_error_prefix, err), true);
-                            }
-                        }
+                        self.run_or_spawn_registry(move |reg| {
+                            let result = reg.commit_install(&prepared, false, create_backups);
+                            RegistryTaskResult::CommitSingleInstall { id, result }
+                        });
                     }
                     ConfirmAction::WizardInstall {
                         saved_config,
                         prepared,
-                    } => match reg.commit_install(&prepared, false, saved_config.create_backups) {
-                        Ok(_) => {
-                            let _ = self.complete_wizard_save(*saved_config);
-                        }
-                        Err(err) => {
-                            self.set_status(format!("{} {}", t.status_error_prefix, err), true);
-                        }
-                    },
-                    ConfirmAction::ForceUpdatePrograms { ids } => {
-                        match reg.update_specific_ids(&ids, true, true) {
-                            Ok(report) => {
-                                self.refresh_catalog();
-                                if !report.errors.is_empty() {
-                                    self.set_status(
-                                        format!(
-                                            "{} {}",
-                                            t.status_error_prefix,
-                                            report.errors.join("; ")
-                                        ),
-                                        true,
-                                    );
-                                } else if report.updated.is_empty() {
-                                    self.set_status(
-                                        format!(
-                                            "{} No programs updated ({})",
-                                            t.status_error_prefix,
-                                            ids.join(", ")
-                                        ),
-                                        true,
-                                    );
-                                } else {
-                                    self.set_status(
-                                        format!(
-                                            "{} {}",
-                                            t.registry_updated_success,
-                                            report.updated.join(", ")
-                                        ),
-                                        false,
-                                    );
-                                }
+                    } => {
+                        let bak = saved_config.create_backups;
+                        self.run_or_spawn_registry(move |reg| {
+                            let result = reg.commit_install(&prepared, false, bak);
+                            RegistryTaskResult::CommitWizardInstall {
+                                saved_config,
+                                result,
                             }
-                            Err(err) => {
-                                self.set_status(format!("{} {}", t.status_error_prefix, err), true);
-                            }
-                        }
+                        });
                     }
-                    ConfirmAction::RemoveProgram { id } => match reg.remove_program(&id) {
-                        Ok(()) => {
-                            self.config
-                                .enabled_programs
-                                .retain(|p| !p.eq_ignore_ascii_case(&id));
-                            let save_res = self.save_config_target(&self.config);
-                            self.refresh_catalog();
-                            match save_res {
-                                Ok(()) => self.set_status(
-                                    format!("{} {}", t.registry_removed_success, id),
-                                    false,
-                                ),
-                                Err(e) => self.set_status(
-                                    format!("{} {}", t.status_config_save_error, e),
-                                    true,
-                                ),
-                            }
-                        }
-                        Err(err) => {
-                            self.set_status(format!("{} {}", t.status_error_prefix, err), true);
-                        }
-                    },
+                    ConfirmAction::ForceUpdatePrograms { ids } => {
+                        let ids_task = ids.clone();
+                        self.run_or_spawn_registry(move |reg| {
+                            let result = reg.update_specific_ids(&ids_task, true, true);
+                            RegistryTaskResult::ForceUpdate { ids, result }
+                        });
+                    }
+                    ConfirmAction::RemoveProgram { id } => {
+                        let id_task = id.clone();
+                        self.run_or_spawn_registry(move |reg| {
+                            let result = reg.remove_program(&id_task);
+                            RegistryTaskResult::RemoveProgram { id, result }
+                        });
+                    }
                 }
-                self.confirm_modal = None;
             }
             _ => {}
         }
@@ -1475,6 +1791,7 @@ impl AppState {
                         if wizard.config.enabled_programs.len() == before_len {
                             wizard.config.enabled_programs.push(entry.id.clone());
                         }
+                        wizard.refresh_pending_downloads();
                     }
                 }
                 WizardStep::Finish => {
@@ -1842,13 +2159,14 @@ impl AppState {
 
         let engine = TemplateEngine::new();
         let is_dark = self.is_dark_mode();
+        let mut rule_errors = Vec::new();
 
-        // 1. Render and apply each enabled program, spawning reload hooks without blocking UI
+        // 1. Render and apply each enabled program, collecting any failures without short-circuiting
         for prog in &self.programs {
             if prog.enabled
                 && let Some(ref rule) = prog.rule
             {
-                if let Some(ref tpl_dir) = self.custom_templates_dir {
+                let res = if let Some(ref tpl_dir) = self.custom_templates_dir {
                     rule.apply_with_hook_detached_from(
                         &engine,
                         palette,
@@ -1856,7 +2174,7 @@ impl AppState {
                         self.config.create_backups,
                         prog.hook_enabled,
                         Some(tpl_dir.as_path()),
-                    )?;
+                    )
                 } else {
                     rule.apply_with_hook_detached(
                         &engine,
@@ -1864,7 +2182,10 @@ impl AppState {
                         is_dark,
                         self.config.create_backups,
                         prog.hook_enabled,
-                    )?;
+                    )
+                };
+                if let Err(err) = res {
+                    rule_errors.push(format!("{}: {}", prog.name, err));
                 }
             }
         }
@@ -1883,16 +2204,62 @@ impl AppState {
             })
             .collect();
 
-        // 3. Save configuration (persisting any monitor switch made during palette preview)
-        let _ = self.config.save();
+        // 3. Save configuration (persisting any monitor switch or selection update)
+        self.save_config_target(&self.config)?;
 
-        // 4. Update state cache
+        if !rule_errors.is_empty() {
+            return Err(crate::error::TermonetError::Config(rule_errors.join("; ")));
+        }
+
+        // 4. Update state cache only when all enabled rules succeeded
+        let state_path = match self.custom_state_path {
+            Some(ref p) => p.clone(),
+            None => AppPaths::state_file()?,
+        };
+        let lock_path = state_path.with_extension("toml.lock");
+        if let Some(parent) = lock_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)?;
+        let start = std::time::Instant::now();
+        loop {
+            match lock_file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock)
+                    if start.elapsed() < std::time::Duration::from_secs(5) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(err) => {
+                    return Err(crate::error::TermonetError::Config(format!(
+                        "Failed locking state cache '{}': {err}",
+                        lock_path.display()
+                    )));
+                }
+            }
+        }
+
+        let rules_dir = self
+            .custom_rules_dir
+            .clone()
+            .or_else(|| AppPaths::rules_dir().ok());
+        let templates_dir = self
+            .custom_templates_dir
+            .clone()
+            .or_else(|| AppPaths::templates_dir().ok());
         let config_fp = Some(crate::config::AppStateCache::compute_config_fingerprint(
             &self.config.enabled_programs,
-            crate::config::AppPaths::rules_dir().ok().as_deref(),
-            crate::config::AppPaths::templates_dir().ok().as_deref(),
+            rules_dir.as_deref(),
+            templates_dir.as_deref(),
         ));
-        let mut cache = crate::config::AppStateCache::load().unwrap_or_default();
+        let mut cache = crate::config::AppStateCache::load_from_path(&state_path).unwrap_or_default();
         if let Some(color) = self.custom_seed_color {
             cache.update_source_with_fingerprint(
                 &crate::config::CacheSource::Color(color),
@@ -1900,7 +2267,7 @@ impl AppState {
                 &color,
                 config_fp,
             );
-            let _ = cache.save();
+            cache.save_to_path(&state_path)?;
         } else if let Some(ref wall_path) = self.wallpaper_path {
             cache.update_source_with_fingerprint(
                 &crate::config::CacheSource::Wallpaper(std::path::Path::new(wall_path)),
@@ -1908,7 +2275,7 @@ impl AppState {
                 &palette.seed_color,
                 config_fp,
             );
-            let _ = cache.save();
+            cache.save_to_path(&state_path)?;
         }
 
         self.set_status(t.status_theme_applied.to_string(), false);
@@ -2077,6 +2444,9 @@ impl AppState {
                 Step::Hooks if self.selected_hook_idx > 0 => {
                     self.selected_hook_idx -= 1;
                 }
+                Step::Apply => {
+                    self.apply_scroll = self.apply_scroll.saturating_sub(1);
+                }
                 _ => {}
             },
             KeyCode::Down | KeyCode::Char('j') => match self.current_step {
@@ -2089,8 +2459,17 @@ impl AppState {
                         self.selected_hook_idx += 1;
                     }
                 }
+                Step::Apply => {
+                    self.apply_scroll = self.apply_scroll.saturating_add(1);
+                }
                 _ => {}
             },
+            KeyCode::PageUp if self.current_step == Step::Apply => {
+                self.apply_scroll = self.apply_scroll.saturating_sub(5);
+            }
+            KeyCode::PageDown if self.current_step == Step::Apply => {
+                self.apply_scroll = self.apply_scroll.saturating_add(5);
+            }
             KeyCode::Char(' ') => match self.current_step {
                 Step::Programs => self.toggle_current_program(),
                 Step::Hooks => self.toggle_current_hook(),
@@ -2167,7 +2546,7 @@ mod tests {
         .unwrap();
 
         let programs =
-            AppState::create_default_programs_from(&["foot".to_string()], Some(&temp_dir));
+            AppState::create_default_programs_from(&["foot".to_string()], Some(&temp_dir), crate::config::Language::En);
         assert_eq!(programs.len(), 1);
         assert_eq!(programs[0].id, "foot");
         #[cfg(not(feature = "registry"))]

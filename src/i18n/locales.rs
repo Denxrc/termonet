@@ -84,12 +84,25 @@ pub struct Translations {
     pub registry_unavailable_err: &'static str,
     pub wizard_pending_downloads: &'static str,
     pub wizard_pending_warning: &'static str,
+    pub scroll_hint: &'static str,
+    pub registry_no_programs_updated: &'static str,
+    pub registry_loading: &'static str,
+    pub btn_confirm: &'static str,
+    pub btn_cancel: &'static str,
+    pub registry_hook_yellow_warning: &'static str,
+    pub registry_hook_changed_notice: &'static str,
 
     // Step 3: Hooks
     pub hooks_title: &'static str,
     pub hooks_desc: &'static str,
     pub hooks_active: &'static str,
     pub hooks_empty: &'static str,
+    pub hook_desc_kitty: &'static str,
+    pub hook_desc_waybar: &'static str,
+    pub hook_desc_hyprland: &'static str,
+    pub hook_desc_dunst: &'static str,
+    pub hook_desc_sway: &'static str,
+    pub hook_desc_generic: &'static str,
 
     // Step 4: Apply
     pub apply_title: &'static str,
@@ -271,11 +284,24 @@ pub const RU_TRANSLATIONS: Translations = Translations {
     registry_unavailable_err: "Сервис реестра недоступен",
     wizard_pending_downloads: "Будут скачаны программы:",
     wizard_pending_warning: "SHA-256, пути конфигов и reload-хуки проверяются перед сохранением",
+    scroll_hint: "Прокрутка",
+    registry_no_programs_updated: "Не удалось обновить программы",
+    registry_loading: "Синхронизация с реестром...",
+    btn_confirm: "Подтвердить",
+    btn_cancel: "Отмена",
+    registry_hook_yellow_warning: "⚠ Нестандартная команда reload_cmd — фокус по умолчанию на «Отмена».",
+    registry_hook_changed_notice: "⚠ Команда reload_cmd изменилась в обновлении для:",
 
     hooks_title: " Команды перезапуска приложений ",
     hooks_desc: "Все хуки выполняются в фоне без блокировки интерфейса",
     hooks_active: "активных команд",
     hooks_empty: "(Нет активных хуков: выбранные на шаге 2 программы не требуют перезапуска или отключены)",
+    hook_desc_kitty: "Живое обновление цветов терминала",
+    hook_desc_waybar: "Мгновенная перезагрузка стилей CSS",
+    hook_desc_hyprland: "Обновление рамок окон и активной темы",
+    hook_desc_dunst: "Перезапуск демона уведомлений",
+    hook_desc_sway: "Перезагрузка конфигурации композитора Sway",
+    hook_desc_generic: "Перезапуск службы приложения",
 
     apply_title: " Подтверждение применения темы ",
     apply_button: "▶  [ ПРИМЕНИТЬ ТЕМУ ]  ◀",
@@ -453,11 +479,24 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     registry_unavailable_err: "Registry service is unavailable",
     wizard_pending_downloads: "Pending downloads:",
     wizard_pending_warning: "SHA-256 checksums, target paths, and reload hooks verified before saving",
+    scroll_hint: "Scroll",
+    registry_no_programs_updated: "No programs updated",
+    registry_loading: "Syncing with registry...",
+    btn_confirm: "Confirm",
+    btn_cancel: "Cancel",
+    registry_hook_yellow_warning: "⚠ Non-standard reload_cmd detected — focus defaults to Cancel.",
+    registry_hook_changed_notice: "⚠ Upstream reload_cmd changed for:",
 
     hooks_title: " Application Reload Hooks ",
     hooks_desc: "All hooks are executed decoupled in background",
     hooks_active: "active commands",
     hooks_empty: "(No active hooks: programs selected in Step 2 do not require reload or are disabled)",
+    hook_desc_kitty: "Live terminal color reload",
+    hook_desc_waybar: "Instant CSS style reload",
+    hook_desc_hyprland: "Window borders & active theme reload",
+    hook_desc_dunst: "Notification daemon reload",
+    hook_desc_sway: "Sway compositor config reload",
+    hook_desc_generic: "Reload service",
 
     apply_title: " Apply Theme Confirmation ",
     apply_button: "▶  [ APPLY THEME ]  ◀",
@@ -555,3 +594,20 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     hint_update_rules: "Update",
     hint_remove_rule: "Remove",
 };
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::get_translations;
+
+    #[test]
+    fn test_ru_translations_contain_no_untranslated_scroll_or_hook_strings() {
+        let ru = get_translations(crate::config::Language::Ru);
+        assert_ne!(ru.scroll_hint, "Scroll");
+        assert!(!ru.scroll_hint.is_empty());
+        assert!(!ru.registry_no_programs_updated.contains("No programs"));
+        assert!(!ru.registry_loading.is_empty());
+        assert!(!ru.hook_desc_kitty.contains("Live terminal"));
+        assert!(!ru.hook_desc_generic.contains("Reload service"));
+        assert!(!ru.registry_hook_yellow_warning.is_empty());
+    }
+}

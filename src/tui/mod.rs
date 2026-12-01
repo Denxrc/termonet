@@ -24,10 +24,15 @@ use crate::i18n::get_translations;
 
 /// Main TUI event loop driver.
 pub fn run_tui(mut state: AppState) -> Result<()> {
+    state.async_registry = true;
     let mut guard = TerminalGuard::new()?;
     let mut needs_redraw = true;
 
     while state.is_running {
+        if state.poll_background_tasks() {
+            needs_redraw = true;
+        }
+
         if needs_redraw {
             guard.draw(|frame| {
                 let total_area = frame.area();
@@ -74,8 +79,13 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
             needs_redraw = false;
         }
 
-        // Event-driven polling without idle redraw burns
-        if event::poll(Duration::from_millis(250))? {
+        // Event-driven polling (tighter while background worker is in flight)
+        let poll_ms = if state.has_active_background_task() {
+            80
+        } else {
+            250
+        };
+        if event::poll(Duration::from_millis(poll_ms))? {
             match event::read()? {
                 Event::Key(key) if state.is_actionable_key(&key) => {
                     state.handle_key(key);
@@ -895,6 +905,8 @@ mod tests {
             ..Default::default()
         };
         let mut state = AppState::new(config);
+        state.custom_config_path = Some(temp_dir.join("config.toml"));
+        state.custom_state_path = Some(temp_dir.join("state.toml"));
         state.custom_templates_dir = Some(temp_dir.clone());
         let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
         state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
@@ -1785,6 +1797,8 @@ mod tests {
                 ],
                 action: crate::tui::app::ConfirmAction::RemoveProgram { id: "foot".into() },
                 scroll: 0,
+                default_cancel: false,
+                focus_cancel: false,
             });
 
             let mut term_ok = Terminal::new(TestBackend::new(100, 30)).unwrap();
@@ -2134,5 +2148,302 @@ mod tests {
             state: KeyEventState::NONE,
         });
         assert!(state.programs[1].enabled);
+    }
+
+    #[test]
+    fn test_wallpaper_modal_renders_when_palette_is_none() {
+        let mut state = AppState::new(AppConfig {
+            language: crate::config::Language::En,
+            ..Default::default()
+        });
+        state.palette = None;
+        state.open_wallpaper_input();
+
+        let backend = TestBackend::new(90, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| views::render_palette(f, f.area(), &state))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..24)
+            .flat_map(|y| (0..90).map(move |x| buf[(x, y)].symbol()))
+            .collect();
+        let t = get_translations(crate::config::Language::En);
+        assert!(
+            text.contains(t.wallpaper_input_title.trim()),
+            "Modal title must render even when palette is None, got:\n{text}"
+        );
+    }
+
+    #[test]
+    fn test_apply_theme_collects_errors_honors_custom_config_and_skips_state_on_partial_failure() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_partial_apply_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let cfg_path = temp_dir.join("config.toml");
+        let state_path = temp_dir.join("state.toml");
+        std::fs::write(
+            temp_dir.join("good.tmpl"),
+            "fg = {{ active.primary.hex }}\n",
+        )
+        .unwrap();
+
+        let good_rule = crate::template::ProgramRule {
+            id: "good".into(),
+            version: 1,
+            name: "Good".into(),
+            template: "good.tmpl".into(),
+            output_path: temp_dir.join("good-colors.conf"),
+            target_config: None,
+            import_line: None,
+            import_position: crate::template::ImportPosition::Bottom,
+            reload_cmd: None,
+            comment_style: None,
+        };
+        let bad_rule = crate::template::ProgramRule {
+            id: "bad".into(),
+            version: 1,
+            name: "Bad".into(),
+            template: "missing.tmpl".into(),
+            output_path: temp_dir.join("bad-colors.conf"),
+            target_config: None,
+            import_line: None,
+            import_position: crate::template::ImportPosition::Bottom,
+            reload_cmd: None,
+            comment_style: None,
+        };
+
+        let mut state = AppState::new(AppConfig {
+            language: crate::config::Language::En,
+            ..Default::default()
+        });
+        state.custom_config_path = Some(cfg_path.clone());
+        state.custom_state_path = Some(state_path.clone());
+        state.custom_templates_dir = Some(temp_dir.clone());
+        state.wallpaper_path = Some(temp_dir.join("wall.png").display().to_string());
+        let seed = material_colors::color::Rgb::new(0x11, 0x44, 0x88);
+        state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+        state.programs = vec![
+            ProgramItem {
+                id: "bad".into(),
+                name: "Bad".into(),
+                output_path: temp_dir.join("bad-colors.conf").display().to_string(),
+                enabled: true,
+                reload_cmd: None,
+                reload_desc: None,
+                hook_enabled: false,
+                rule: Some(bad_rule),
+                catalog_status: None,
+            },
+            ProgramItem {
+                id: "good".into(),
+                name: "Good".into(),
+                output_path: temp_dir.join("good-colors.conf").display().to_string(),
+                enabled: true,
+                reload_cmd: None,
+                reload_desc: None,
+                hook_enabled: false,
+                rule: Some(good_rule),
+                catalog_status: None,
+            },
+        ];
+
+        let res = state.apply_theme();
+        assert!(res.is_err(), "Partial rule failure must return Err");
+        assert!(
+            temp_dir.join("good-colors.conf").exists(),
+            "Valid rule after failing rule must still be applied"
+        );
+        assert!(cfg_path.exists(), "custom_config_path must be saved");
+        assert!(
+            !state_path.exists(),
+            "state.toml must NOT be updated on partial rule failure"
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(feature = "registry")]
+    #[test]
+    fn test_confirm_modal_defaults_cancel_for_yellow_hooks_and_shows_actual_template() {
+        let rule_txt = "version = 1\nname = \"CustomApp\"\ntemplate = \"custom-app.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\nreload_cmd = \"systemctl --user restart customapp\"\n";
+        let tmpl_txt = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+        let manifest = format!(
+            "schema_version = 1\n\n[[programs]]\nid = \"customapp\"\nname = \"CustomApp\"\ncategory = \"terminal\"\ndescription = \"Custom\"\ndescription_ru = \"Custom\"\nrule = \"rules/customapp.toml\"\ntemplate = \"templates/custom-app.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+            crate::registry::sha256_hex(rule_txt.as_bytes()),
+            crate::registry::sha256_hex(tmpl_txt.as_bytes()),
+        );
+        let (svc, base) = make_mock_registry_service(
+            "yellow_modal",
+            [
+                (
+                    format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+                    Ok(manifest),
+                ),
+                (
+                    format!("{}/rules/customapp.toml", crate::registry::OFFICIAL_REPO_URL),
+                    Ok(rule_txt.to_string()),
+                ),
+                (
+                    format!(
+                        "{}/templates/custom-app.tmpl",
+                        crate::registry::OFFICIAL_REPO_URL
+                    ),
+                    Ok(tmpl_txt.to_string()),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        svc.sync_indexes().unwrap();
+
+        let mut state = AppState::new(AppConfig {
+            language: crate::config::Language::En,
+            ..Default::default()
+        });
+        let cfg_dir = base.join("cfg");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        state.custom_config_path = Some(cfg_dir.join("config.toml"));
+        state.set_registry(svc);
+        state.refresh_catalog();
+        state.current_step = Step::Programs;
+        state.selected_program_idx = 0;
+
+        // Opening install modal for Yellow hook defaults focus to Cancel
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char(' '),
+        ));
+        let modal = state.confirm_modal.as_ref().expect("confirm modal opened");
+        assert!(modal.default_cancel);
+        assert!(modal.focus_cancel);
+
+        // Enter while focused on Cancel must cancel without installing
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Enter,
+        ));
+        assert!(state.confirm_modal.is_none());
+        assert!(!base.join("installed.toml").exists());
+
+        // Reopen, toggle focus to Confirm with Left, and press Enter to install
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char(' '),
+        ));
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Left,
+        ));
+        assert!(!state.confirm_modal.as_ref().unwrap().focus_cancel);
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Enter,
+        ));
+        assert!(base.join("installed.toml").exists());
+
+        // Trigger remove modal and check actual rule.template filename is shown (note normalize sets template to <id>.tmpl unless local custom, test both or check rule.template)
+        std::fs::write(
+            base.join("rules").join("customapp.toml"),
+            "version = 1\nname = \"CustomApp\"\ntemplate = \"custom-real.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\n",
+        )
+        .unwrap();
+        state.refresh_catalog();
+        state.trigger_remove_program();
+        let rm_modal = state.confirm_modal.as_ref().unwrap();
+        assert!(
+            rm_modal
+                .warning_lines
+                .iter()
+                .any(|l| l.contains("templates/custom-real.tmpl")),
+            "Remove modal must show actual template filename: {:?}",
+            rm_modal.warning_lines
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(feature = "registry")]
+    #[test]
+    fn test_wizard_scroll_offset_accounts_for_registry_notice_and_saturates() {
+        let mut state = AppState::new_wizard(AppConfig {
+            language: crate::config::Language::En,
+            ..Default::default()
+        });
+        state.registry_notice = Some("Offline notice".into());
+        if let Some(ref mut w) = state.wizard_state {
+            w.step = WizardStep::Programs;
+            w.catalog = (0..12)
+                .map(|i| crate::registry::CatalogEntry {
+                    id: format!("app{i:02}"),
+                    name: format!("App{i:02}"),
+                    category: "terminal".into(),
+                    description: String::new(),
+                    description_ru: String::new(),
+                    status: crate::registry::CatalogStatus::LocalCustom,
+                    output_path: Some("~/.config/app/c".into()),
+                    target_config: None,
+                    reload_cmd: None,
+                    min_termonet_version: None,
+                })
+                .collect();
+            w.selected_idx = 0;
+        }
+
+        // First item at idx 0 on a 10-row terminal with notice must remain visible
+        let backend = TestBackend::new(80, 10);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| views::render_wizard(f, f.area(), &state))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let text_top: String = (0..10)
+            .flat_map(|y| (0..80).map(move |x| buf[(x, y)].symbol()))
+            .collect();
+        assert!(
+            text_top.contains("App00"),
+            "Top item must be visible when notice is present:\n{text_top}"
+        );
+
+        // Moving cursor near bottom on narrow 9-row height must scroll last item into view cleanly
+        if let Some(ref mut w) = state.wizard_state {
+            w.selected_idx = 11;
+        }
+        let backend2 = TestBackend::new(80, 9);
+        let mut terminal2 = Terminal::new(backend2).unwrap();
+        terminal2
+            .draw(|f| views::render_wizard(f, f.area(), &state))
+            .unwrap();
+        let buf2 = terminal2.backend().buffer();
+        let text_bottom: String = (0..9)
+            .flat_map(|y| (0..80).map(move |x| buf2[(x, y)].symbol()))
+            .collect();
+        assert!(
+            text_bottom.contains("App11"),
+            "Selected last item must be scrolled into view cleanly:\n{text_bottom}"
+        );
+    }
+
+    #[cfg(feature = "registry")]
+    #[test]
+    fn test_async_registry_worker_polls_without_blocking() {
+        let (svc, base) = make_mock_registry_service("async_poll", std::collections::HashMap::new());
+        let mut state = AppState::new_wizard(AppConfig {
+            language: crate::config::Language::En,
+            ..Default::default()
+        });
+        state.async_registry = true;
+        state.set_registry(svc);
+        state.enter_wizard_programs_step();
+        assert!(state.has_active_background_task());
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while state.has_active_background_task() && std::time::Instant::now() < deadline {
+            if state.poll_background_tasks() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!state.has_active_background_task());
+        assert!(state.registry_notice.is_some());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
