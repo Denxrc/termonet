@@ -1,0 +1,479 @@
+//! Wallpaper loading, multi-monitor cycling, manual input, and theme application.
+
+use super::{AppState, WallpaperInputState};
+use crate::config::AppPaths;
+#[cfg(any(feature = "wallpaper", feature = "images"))]
+use crate::config::WallpaperBackend;
+use crate::core::GeneratedPalette;
+use crate::error::Result;
+use crate::i18n::get_translations;
+use crate::template::TemplateEngine;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+impl AppState {
+    /// Opens the manual wallpaper path input dialog.
+    pub fn open_wallpaper_input(&mut self) {
+        let current_path = if self.is_wizard {
+            self.wizard_state
+                .as_ref()
+                .and_then(|w| w.config.manual_wallpaper_path.as_deref())
+                .or(self.wallpaper_path.as_deref())
+        } else {
+            self.wallpaper_path
+                .as_deref()
+                .or(self.config.manual_wallpaper_path.as_deref())
+        };
+        self.wallpaper_input = Some(WallpaperInputState::new(current_path));
+    }
+
+    /// Attempts to apply the entered wallpaper path or HEX color, generating a new palette.
+    pub fn apply_manual_wallpaper(&mut self, raw_path: &str) -> bool {
+        let t = get_translations(self.config.language);
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            if let Some(ref mut input_state) = self.wallpaper_input {
+                input_state.error_msg = Some(t.status_input_empty.to_string());
+            }
+            return false;
+        }
+
+        let explicit_hex =
+            trimmed.starts_with('#') || trimmed.starts_with("0x") || trimmed.starts_with("0X");
+
+        #[cfg(feature = "wallpaper")]
+        let resolved_candidate = crate::wallpaper::clean_wallpaper_path(trimmed)
+            .unwrap_or_else(|| crate::config::paths::AppPaths::expand_tilde(trimmed));
+        #[cfg(not(feature = "wallpaper"))]
+        let resolved_candidate = crate::config::paths::AppPaths::expand_tilde(trimmed);
+
+        // 1. Check if input is a HEX color (unless an explicit existing file matches a bare hex name)
+        if (explicit_hex || !resolved_candidate.is_file())
+            && let Ok(color) = crate::core::RgbColor::from_hex(trimmed)
+        {
+            let palette = GeneratedPalette::from_seed_color(color.into());
+            self.palette = Some(palette);
+            self.custom_seed_color = Some(color);
+            self.wallpaper_path = None;
+            self.set_status(
+                format!("{} {}", t.status_seed_applied, color.to_hex()),
+                false,
+            );
+            self.wallpaper_input = None;
+            return true;
+        }
+
+        // 2. Otherwise treat as wallpaper file path
+        #[cfg(not(feature = "images"))]
+        {
+            let _ = resolved_candidate;
+            if let Some(ref mut input_state) = self.wallpaper_input {
+                input_state.error_msg = Some(t.status_images_disabled.to_string());
+            }
+            false
+        }
+
+        #[cfg(feature = "images")]
+        {
+            if !resolved_candidate.exists() {
+                if let Some(ref mut input_state) = self.wallpaper_input {
+                    input_state.error_msg = Some(format!(
+                        "{}: {}",
+                        t.wallpaper_error_not_found,
+                        resolved_candidate.display()
+                    ));
+                }
+                return false;
+            }
+
+            match GeneratedPalette::from_image_path(&resolved_candidate) {
+                Ok(palette) => {
+                    let path_str = resolved_candidate.display().to_string();
+                    self.palette = Some(palette);
+                    self.wallpaper_path = Some(path_str.clone());
+                    self.custom_seed_color = None;
+
+                    if self.is_wizard {
+                        if let Some(ref mut wizard) = self.wizard_state {
+                            wizard.config.manual_wallpaper_path = Some(path_str);
+                            wizard.config.wallpaper_backend = WallpaperBackend::Manual;
+                        }
+                        self.set_status(t.wallpaper_applied_success.to_string(), false);
+                    } else {
+                        self.config.manual_wallpaper_path = Some(path_str);
+                        self.config.wallpaper_backend = WallpaperBackend::Manual;
+                        if let Err(e) = self.save_config_target(&self.config) {
+                            self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+                        } else {
+                            self.set_status(t.wallpaper_applied_success.to_string(), false);
+                        }
+                    }
+
+                    self.wallpaper_input = None;
+                    true
+                }
+                Err(e) => {
+                    if let Some(ref mut input_state) = self.wallpaper_input {
+                        input_state.error_msg =
+                            Some(format!("{}: {}", t.wallpaper_error_decode, e));
+                    }
+                    false
+                }
+            }
+        }
+    }
+
+    /// Automatically detects and reloads the active wallpaper based on current configuration.
+    pub fn reload_wallpaper(&mut self) -> Result<()> {
+        let t = get_translations(self.config.language);
+
+        #[cfg(feature = "wallpaper")]
+        let path = {
+            let manual_str = self.config.manual_wallpaper_path.as_deref();
+            if self.config.wallpaper_backend != WallpaperBackend::Manual {
+                let monitors = crate::wallpaper::get_wallpaper_monitors(
+                    &self.config.wallpaper_backend,
+                    manual_str,
+                )?;
+                if monitors.has_divergent_wallpapers() {
+                    let sorted = monitors.sorted_outputs();
+                    self.active_monitors = sorted;
+                    self.current_monitor_idx =
+                        if let Some(ref primary) = self.config.primary_monitor {
+                            self.active_monitors
+                                .iter()
+                                .position(|(name, _)| name == primary)
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                    self.active_monitors[self.current_monitor_idx].1.clone()
+                } else {
+                    self.active_monitors.clear();
+                    self.current_monitor_idx = 0;
+                    monitors
+                        .resolve_primary(self.config.primary_monitor.as_deref())
+                        .ok_or_else(|| {
+                            crate::error::TermonetError::WallpaperNotFound(
+                                "No active wallpaper detected".into(),
+                            )
+                        })?
+                }
+            } else {
+                self.active_monitors.clear();
+                self.current_monitor_idx = 0;
+                crate::wallpaper::get_current_wallpaper(
+                    &self.config.wallpaper_backend,
+                    manual_str,
+                    self.config.primary_monitor.as_deref(),
+                )?
+            }
+        };
+
+        #[cfg(all(not(feature = "wallpaper"), feature = "images"))]
+        let path = {
+            if self.config.wallpaper_backend != WallpaperBackend::Manual {
+                return Err(crate::error::TermonetError::WallpaperNotFound(
+                    t.status_wallpaper_disabled.to_string(),
+                ));
+            }
+            self.active_monitors.clear();
+            self.current_monitor_idx = 0;
+            let raw = self
+                .config
+                .manual_wallpaper_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    crate::error::TermonetError::WallpaperNotFound(
+                        "No manual wallpaper path configured".into(),
+                    )
+                })?;
+            let candidate = crate::config::paths::AppPaths::expand_tilde(raw);
+            if !candidate.exists() {
+                return Err(crate::error::TermonetError::WallpaperNotFound(format!(
+                    "{}: {}",
+                    t.wallpaper_error_not_found,
+                    candidate.display()
+                )));
+            }
+            candidate
+        };
+
+        #[cfg(feature = "images")]
+        {
+            let palette = GeneratedPalette::from_image_path(&path)?;
+            let path_str = path.display().to_string();
+            self.palette = Some(palette);
+            self.wallpaper_path = Some(path_str);
+            self.custom_seed_color = None;
+            self.set_status(t.status_wallpaper_reloaded.to_string(), false);
+            Ok(())
+        }
+
+        #[cfg(not(feature = "images"))]
+        {
+            Err(crate::error::TermonetError::WallpaperNotFound(
+                t.status_wallpaper_disabled.to_string(),
+            ))
+        }
+    }
+
+    /// Cycles through active multi-monitor outputs on Step 1 (Palette), previewing the wallpaper in memory.
+    pub fn cycle_monitor_wallpaper(&mut self) {
+        if self.active_monitors.len() <= 1 {
+            return;
+        }
+        let t = get_translations(self.config.language);
+
+        self.current_monitor_idx = (self.current_monitor_idx + 1) % self.active_monitors.len();
+        let (name, path) = self.active_monitors[self.current_monitor_idx].clone();
+        self.config.primary_monitor = Some(name.clone());
+
+        #[cfg(feature = "images")]
+        match GeneratedPalette::from_image_path(&path) {
+            Ok(palette) => {
+                self.wallpaper_path = Some(path.display().to_string());
+                self.custom_seed_color = None;
+                self.palette = Some(palette);
+                self.set_status(format!("{} {}", t.status_monitor_switched, name), false);
+            }
+            Err(e) => {
+                self.set_status(
+                    format!("{} ({}): {}", t.wallpaper_error_decode, name, e),
+                    true,
+                );
+            }
+        }
+
+        #[cfg(not(feature = "images"))]
+        {
+            let _ = path;
+            self.set_status(t.status_images_disabled.to_string(), true);
+        }
+    }
+
+    /// Switches to automatic wallpaper detection mode, persists the setting to config,
+    /// and generates a new palette from the actively detected wallpaper.
+    pub fn switch_to_auto_and_reload(&mut self) -> Result<()> {
+        #[cfg(feature = "wallpaper")]
+        {
+            self.config.wallpaper_backend = WallpaperBackend::Auto;
+            self.save_config_target(&self.config)?;
+            self.reload_wallpaper()
+        }
+
+        #[cfg(not(feature = "wallpaper"))]
+        {
+            let t = get_translations(self.config.language);
+            Err(crate::error::TermonetError::WallpaperNotFound(
+                t.status_wallpaper_disabled.to_string(),
+            ))
+        }
+    }
+
+    /// Handles keyboard interaction when typing a manual wallpaper path.
+    pub fn handle_wallpaper_input_key(&mut self, key: KeyEvent) {
+        let Some(ref mut input_state) = self.wallpaper_input else {
+            return;
+        };
+
+        match key.code {
+            KeyCode::Esc => {
+                self.wallpaper_input = None;
+            }
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.wallpaper_input = None;
+            }
+            KeyCode::Enter => {
+                let input = input_state.input.clone();
+                self.apply_manual_wallpaper(&input);
+            }
+            KeyCode::Backspace => {
+                if input_state.cursor_pos > 0
+                    && let Some((prev_idx, _)) = input_state.input[..input_state.cursor_pos]
+                        .char_indices()
+                        .last()
+                {
+                    input_state.input.remove(prev_idx);
+                    input_state.cursor_pos = prev_idx;
+                    input_state.error_msg = None;
+                }
+            }
+            KeyCode::Delete => {
+                if input_state.cursor_pos < input_state.input.len() {
+                    input_state.input.remove(input_state.cursor_pos);
+                    input_state.error_msg = None;
+                }
+            }
+            KeyCode::Left => {
+                if input_state.cursor_pos > 0
+                    && let Some((prev_idx, _)) = input_state.input[..input_state.cursor_pos]
+                        .char_indices()
+                        .last()
+                {
+                    input_state.cursor_pos = prev_idx;
+                }
+            }
+            KeyCode::Right => {
+                if input_state.cursor_pos < input_state.input.len() {
+                    if let Some((next_offset, _)) = input_state.input[input_state.cursor_pos..]
+                        .char_indices()
+                        .nth(1)
+                    {
+                        input_state.cursor_pos += next_offset;
+                    } else {
+                        input_state.cursor_pos = input_state.input.len();
+                    }
+                }
+            }
+            KeyCode::Home => {
+                input_state.cursor_pos = 0;
+            }
+            KeyCode::End => {
+                input_state.cursor_pos = input_state.input.len();
+            }
+            KeyCode::Char(c) => {
+                input_state.input.insert(input_state.cursor_pos, c);
+                input_state.cursor_pos += c.len_utf8();
+                input_state.error_msg = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Renders templates for all enabled programs, safely writes them, and executes reload hooks in background.
+    pub fn apply_theme(&mut self) -> Result<()> {
+        let t = get_translations(self.config.language);
+        let Some(ref palette) = self.palette else {
+            return Err(crate::error::TermonetError::Config(
+                t.status_no_palette.into(),
+            ));
+        };
+
+        let engine = TemplateEngine::new();
+        let is_dark = self.is_dark_mode();
+        let mut rule_errors = Vec::new();
+
+        // 1. Render and apply each enabled program, collecting any failures without short-circuiting
+        for prog in &self.programs {
+            if prog.enabled
+                && let Some(ref rule) = prog.rule
+            {
+                let res = if let Some(ref tpl_dir) = self.custom_templates_dir {
+                    rule.apply_with_hook_detached_from(
+                        &engine,
+                        palette,
+                        is_dark,
+                        self.config.create_backups,
+                        prog.hook_enabled,
+                        Some(tpl_dir.as_path()),
+                    )
+                } else {
+                    rule.apply_with_hook_detached(
+                        &engine,
+                        palette,
+                        is_dark,
+                        self.config.create_backups,
+                        prog.hook_enabled,
+                    )
+                };
+                if let Err(err) = res {
+                    rule_errors.push(format!("{}: {}", prog.name, err));
+                }
+            }
+        }
+
+        // 2. Synchronize enabled programs into configuration before saving
+        self.config.enabled_programs = self
+            .programs
+            .iter()
+            .filter(|p| p.enabled)
+            .map(|p| {
+                if p.id.is_empty() {
+                    p.name.to_lowercase()
+                } else {
+                    p.id.clone()
+                }
+            })
+            .collect();
+
+        // 3. Save configuration (persisting any monitor switch or selection update)
+        self.save_config_target(&self.config)?;
+
+        if !rule_errors.is_empty() {
+            return Err(crate::error::TermonetError::Config(rule_errors.join("; ")));
+        }
+
+        // 4. Update state cache only when all enabled rules succeeded
+        let state_path = match self.custom_state_path {
+            Some(ref p) => p.clone(),
+            None => AppPaths::state_file()?,
+        };
+        let lock_path = state_path.with_extension("toml.lock");
+        if let Some(parent) = lock_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)?;
+        let start = std::time::Instant::now();
+        loop {
+            match lock_file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock)
+                    if start.elapsed() < std::time::Duration::from_secs(5) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(err) => {
+                    return Err(crate::error::TermonetError::Config(format!(
+                        "Failed locking state cache '{}': {err}",
+                        lock_path.display()
+                    )));
+                }
+            }
+        }
+
+        let rules_dir = self
+            .custom_rules_dir
+            .clone()
+            .or_else(|| AppPaths::rules_dir().ok());
+        let templates_dir = self
+            .custom_templates_dir
+            .clone()
+            .or_else(|| AppPaths::templates_dir().ok());
+        let config_fp = Some(crate::config::AppStateCache::compute_config_fingerprint(
+            &self.config.enabled_programs,
+            rules_dir.as_deref(),
+            templates_dir.as_deref(),
+        ));
+        let mut cache =
+            crate::config::AppStateCache::load_from_path(&state_path).unwrap_or_default();
+        if let Some(color) = self.custom_seed_color {
+            cache.update_source_with_fingerprint(
+                &crate::config::CacheSource::Color(color),
+                is_dark,
+                &color,
+                config_fp,
+            );
+            cache.save_to_path(&state_path)?;
+        } else if let Some(ref wall_path) = self.wallpaper_path {
+            cache.update_source_with_fingerprint(
+                &crate::config::CacheSource::Wallpaper(std::path::Path::new(wall_path)),
+                is_dark,
+                &palette.seed_color,
+                config_fp,
+            );
+            cache.save_to_path(&state_path)?;
+        }
+
+        self.set_status(t.status_theme_applied.to_string(), false);
+        Ok(())
+    }
+}
