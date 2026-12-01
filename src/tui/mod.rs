@@ -25,56 +25,67 @@ use crate::i18n::get_translations;
 /// Main TUI event loop driver.
 pub fn run_tui(mut state: AppState) -> Result<()> {
     let mut guard = TerminalGuard::new()?;
+    let mut needs_redraw = true;
 
     while state.is_running {
-        guard.draw(|frame| {
-            let total_area = frame.area();
+        if needs_redraw {
+            guard.draw(|frame| {
+                let total_area = frame.area();
 
-            // If First-Run Wizard is active, delegate full rendering to wizard view
-            if state.is_wizard {
-                views::render_wizard(frame, total_area, &state);
-                return;
+                // If First-Run Wizard is active, delegate full rendering to wizard view
+                if state.is_wizard {
+                    views::render_wizard(frame, total_area, &state);
+                    return;
+                }
+
+                // Responsive header height: 5 lines for pixel logo + tabs, or 3 lines for compact / standard font
+                let header_height = if total_area.height >= 22
+                    && total_area.width >= 48
+                    && state.config.font_mode == crate::config::FontMode::Pixel
+                {
+                    5
+                } else {
+                    3
+                };
+
+                let root_layout = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([
+                        Constraint::Length(header_height), // Header with logo & tabs
+                        Constraint::Min(8),                // Active step view
+                        Constraint::Length(1),             // Bottom footer with key hints
+                    ])
+                    .split(total_area);
+
+                // 1. Render Header
+                views::render_header(frame, root_layout[0], &state);
+
+                // 2. Render Active View
+                match state.current_step {
+                    Step::Palette => views::render_palette(frame, root_layout[1], &state),
+                    Step::Programs => views::render_programs(frame, root_layout[1], &state),
+                    Step::Hooks => views::render_hooks(frame, root_layout[1], &state),
+                    Step::Apply => views::render_apply(frame, root_layout[1], &state),
+                }
+
+                // 3. Render Footer Bar with localized hints
+                render_footer(frame, root_layout[2], &state);
+            })?;
+            needs_redraw = false;
+        }
+
+        // Event-driven polling without idle redraw burns
+        if event::poll(Duration::from_millis(250))? {
+            match event::read()? {
+                Event::Key(key) if state.is_actionable_key(&key) => {
+                    state.handle_key(key);
+                    needs_redraw = true;
+                }
+                Event::Resize(_, _) => {
+                    needs_redraw = true;
+                }
+                _ => {}
             }
-
-            // Responsive header height: 5 lines for pixel logo + tabs, or 3 lines for compact / standard font
-            let header_height = if total_area.height >= 22
-                && total_area.width >= 48
-                && state.config.font_mode == crate::config::FontMode::Pixel
-            {
-                5
-            } else {
-                3
-            };
-
-            let root_layout = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(header_height), // Header with logo & tabs
-                    Constraint::Min(8),                // Active step view
-                    Constraint::Length(1),             // Bottom footer with key hints
-                ])
-                .split(total_area);
-
-            // 1. Render Header
-            views::render_header(frame, root_layout[0], &state);
-
-            // 2. Render Active View
-            match state.current_step {
-                Step::Palette => views::render_palette(frame, root_layout[1], &state),
-                Step::Programs => views::render_programs(frame, root_layout[1], &state),
-                Step::Hooks => views::render_hooks(frame, root_layout[1], &state),
-                Step::Apply => views::render_apply(frame, root_layout[1], &state),
-            }
-
-            // 3. Render Footer Bar with localized hints
-            render_footer(frame, root_layout[2], &state);
-        })?;
-
-        // 50ms polling (~20 FPS) for responsive interaction without high CPU usage
-        if event::poll(Duration::from_millis(50))?
-            && let Event::Key(key) = event::read()?
-        {
-            state.handle_key(key);
         }
     }
 
@@ -2046,5 +2057,82 @@ mod tests {
             text.contains(t.wizard_no_backends_notice),
             "Expected empty backend notice in wizard without images, got:\n{text}"
         );
+    }
+
+    #[test]
+    fn test_key_event_kind_filter_ignores_release() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+
+        let mut state = AppState::new(AppConfig::default());
+        state.programs = vec![
+            ProgramItem {
+                id: "a".into(),
+                name: "A".into(),
+                output_path: "p1".into(),
+                enabled: false,
+                reload_cmd: None,
+                reload_desc: None,
+                hook_enabled: false,
+                rule: None,
+                catalog_status: None,
+            },
+            ProgramItem {
+                id: "b".into(),
+                name: "B".into(),
+                output_path: "p2".into(),
+                enabled: false,
+                reload_cmd: None,
+                reload_desc: None,
+                hook_enabled: false,
+                rule: None,
+                catalog_status: None,
+            },
+        ];
+
+        // Release on Right must not advance step
+        state.handle_key(KeyEvent {
+            code: KeyCode::Right,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Release,
+            state: KeyEventState::NONE,
+        });
+        assert_eq!(state.current_step, Step::Palette);
+
+        // Repeat on Down is allowed for list navigation
+        state.current_step = Step::Programs;
+        state.handle_key(KeyEvent {
+            code: KeyCode::Down,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Repeat,
+            state: KeyEventState::NONE,
+        });
+        assert_eq!(state.selected_program_idx, 1);
+
+        // Repeat on Space must NOT toggle program selection
+        state.handle_key(KeyEvent {
+            code: KeyCode::Char(' '),
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Repeat,
+            state: KeyEventState::NONE,
+        });
+        assert!(!state.programs[1].enabled);
+
+        // Release on Space must NOT toggle program selection
+        state.handle_key(KeyEvent {
+            code: KeyCode::Char(' '),
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Release,
+            state: KeyEventState::NONE,
+        });
+        assert!(!state.programs[1].enabled);
+
+        // Press on Space toggles program selection
+        state.handle_key(KeyEvent {
+            code: KeyCode::Char(' '),
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::NONE,
+        });
+        assert!(state.programs[1].enabled);
     }
 }

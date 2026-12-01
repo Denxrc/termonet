@@ -1985,8 +1985,44 @@ impl AppState {
         }
     }
 
+    /// Returns whether a keyboard event should trigger a state update and redraw.
+    #[must_use]
+    pub fn is_actionable_key(&self, key: &KeyEvent) -> bool {
+        match key.kind {
+            crossterm::event::KeyEventKind::Release => false,
+            crossterm::event::KeyEventKind::Press => true,
+            crossterm::event::KeyEventKind::Repeat => {
+                if self.wallpaper_input.is_some() {
+                    matches!(
+                        key.code,
+                        KeyCode::Char(_)
+                            | KeyCode::Backspace
+                            | KeyCode::Delete
+                            | KeyCode::Left
+                            | KeyCode::Right
+                            | KeyCode::Home
+                            | KeyCode::End
+                    )
+                } else {
+                    matches!(
+                        key.code,
+                        KeyCode::Up
+                            | KeyCode::Down
+                            | KeyCode::Char('j')
+                            | KeyCode::Char('k')
+                            | KeyCode::PageUp
+                            | KeyCode::PageDown
+                    )
+                }
+            }
+        }
+    }
+
     /// Handles keyboard events.
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if !self.is_actionable_key(&key) {
+            return;
+        }
         #[cfg(feature = "registry")]
         if self.confirm_modal.is_some() {
             self.handle_confirm_modal_key(key);
