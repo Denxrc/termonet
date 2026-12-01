@@ -1859,6 +1859,7 @@ dependencies = [
  "crossterm",
  "directories",
  "image",
+ "libc",
  "material-colors",
  "minijinja",
  "ratatui",

@@ -36,47 +36,63 @@ impl TuiTheme {
     }
 }
 
+/// Parses `dbus-send` stdout for XDG portal `color-scheme` via exact whitespace tokens.
+/// Returns `Some(true)` for `uint32 1` (`prefer-dark`), `Some(false)` for `uint32 2` (`prefer-light`).
+#[cfg(any(all(feature = "de", target_os = "linux"), test))]
+pub(crate) fn parse_dbus_color_scheme(raw: &str) -> Option<bool> {
+    let mut tokens = raw.split_whitespace();
+    while let Some(tok) = tokens.next() {
+        if tok == "uint32" {
+            return match tokens.next() {
+                Some("2") => Some(false),
+                Some("1") => Some(true),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
 /// Detects if dark mode is preferred in the desktop environment (GNOME/Wayland portal).
 #[must_use]
 pub fn is_system_dark() -> bool {
     #[cfg(all(feature = "de", target_os = "linux"))]
     {
+        let timeout = std::time::Duration::from_millis(1500);
+
         // 1. Check GNOME / Freedesktop gsettings interface
-        if let Ok(out) = std::process::Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-            .output()
+        let mut gs_cmd = std::process::Command::new("gsettings");
+        gs_cmd.args(["get", "org.gnome.desktop.interface", "color-scheme"]);
+        if let Ok(out) = crate::process::run_command_with_timeout(&mut gs_cmd, timeout)
             && out.status.success()
         {
             let s = String::from_utf8_lossy(&out.stdout);
-            if s.contains("prefer-light") {
+            let trimmed = s.trim().trim_matches('\'');
+            if trimmed == "prefer-light" {
                 return false;
             }
-            if s.contains("prefer-dark") {
+            if trimmed == "prefer-dark" {
                 return true;
             }
         }
 
         // 2. Check XDG Desktop Portal via dbus-send
-        if let Ok(out) = std::process::Command::new("dbus-send")
-            .args([
-                "--session",
-                "--print-reply=literal",
-                "--dest=org.freedesktop.portal.Desktop",
-                "/org/freedesktop/portal/desktop",
-                "org.freedesktop.portal.Settings.Read",
-                "string:org.freedesktop.appearance",
-                "string:color-scheme",
-            ])
-            .output()
+        let mut dbus_cmd = std::process::Command::new("dbus-send");
+        dbus_cmd.args([
+            "--session",
+            "--print-reply=literal",
+            "--dest=org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings.Read",
+            "string:org.freedesktop.appearance",
+            "string:color-scheme",
+        ]);
+        if let Ok(out) = crate::process::run_command_with_timeout(&mut dbus_cmd, timeout)
             && out.status.success()
         {
             let s = String::from_utf8_lossy(&out.stdout);
-            // 1: prefer-dark, 2: prefer-light
-            if s.contains("uint32 2") {
-                return false;
-            }
-            if s.contains("uint32 1") {
-                return true;
+            if let Some(is_dark) = parse_dbus_color_scheme(&s) {
+                return is_dark;
             }
         }
     }
@@ -754,5 +770,21 @@ create_backups = true
 
         let v2_header = "# ==============================================================================\n# Termonet Configuration\n# Schema Version: 2\n";
         assert!(AppConfig::needs_migration(v2_header));
+    }
+
+    #[test]
+    fn test_parse_dbus_color_scheme_tokens() {
+        assert_eq!(parse_dbus_color_scheme("  variant       uint32 10\n"), None);
+        assert_eq!(parse_dbus_color_scheme("  variant       uint32 20\n"), None);
+        assert_eq!(
+            parse_dbus_color_scheme("  variant       uint32 2\n"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_dbus_color_scheme("  variant       uint32 1\n"),
+            Some(true)
+        );
+        assert_eq!(parse_dbus_color_scheme("uint32 1"), Some(true));
+        assert_eq!(parse_dbus_color_scheme("uint32"), None);
     }
 }

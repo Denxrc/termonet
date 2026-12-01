@@ -574,70 +574,16 @@ impl ProgramRule {
             .filter(|s| !s.is_empty())
     }
 
-    fn wait_child_with_timeout(mut child: std::process::Child) -> bool {
-        let start = std::time::Instant::now();
-        let timeout = std::time::Duration::from_secs(2);
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => return status.success(),
-                Ok(None) => {
-                    if start.elapsed() >= timeout {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return false;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(_) => return false,
-            }
-        }
-    }
-
-    /// Safely executes an arbitrary shell reload command with detached stdio and a 2-second timeout.
+    /// Safely executes an arbitrary shell reload command in its own process group with a 2-second timeout.
     /// Returns `true` if the process spawned and completed with a successful exit status.
     pub fn execute_hook_command(cmd: &str) -> bool {
-        let trimmed = cmd.trim();
-        if trimmed.is_empty() {
-            return false;
-        }
-        let child = match std::process::Command::new("sh")
-            .arg("-c")
-            .arg(trimmed)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(_) => return false,
-        };
-
-        Self::wait_child_with_timeout(child)
+        crate::process::run_shell_in_process_group(cmd, std::time::Duration::from_secs(2))
     }
 
-    /// Spawns a reload command and reaps it on a background thread without blocking the caller.
+    /// Spawns a reload command in its own process group and reaps it on a bounded background thread.
     /// Returns `true` if the command was non-empty and successfully spawned.
     pub fn spawn_hook_detached(cmd: &str) -> bool {
-        let trimmed = cmd.trim();
-        if trimmed.is_empty() {
-            return false;
-        }
-        let child = match std::process::Command::new("sh")
-            .arg("-c")
-            .arg(trimmed)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(_) => return false,
-        };
-
-        std::thread::spawn(move || {
-            let _ = Self::wait_child_with_timeout(child);
-        });
-        true
+        crate::process::spawn_shell_detached_bounded(cmd, std::time::Duration::from_secs(2))
     }
 
     /// Safely executes this rule's reload hook command synchronously if defined.
