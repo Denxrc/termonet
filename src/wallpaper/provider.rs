@@ -2,17 +2,26 @@
 
 use std::collections::HashMap;
 #[cfg(any(feature = "wayland", feature = "de"))]
+use std::ffi::OsStr;
+#[cfg(any(feature = "wayland", feature = "de"))]
 use std::path::Path;
 use std::path::PathBuf;
 #[cfg(any(feature = "wayland", feature = "de"))]
 use std::process::Command;
+#[cfg(any(feature = "wayland", feature = "de"))]
+use std::time::Duration;
 
 use crate::error::Result;
 #[cfg(feature = "x11")]
 use crate::error::TermonetError;
+#[cfg(any(feature = "wayland", feature = "de"))]
+use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
 #[cfg(any(feature = "de", feature = "x11"))]
 use crate::wallpaper::path::clean_wallpaper_path;
+
+#[cfg(any(feature = "wayland", feature = "de"))]
+const PROVIDER_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// Diagnostic inspection details for an individual wallpaper provider.
 #[derive(Debug, Clone)]
@@ -72,7 +81,12 @@ impl WallpaperProvider for AwwwProvider {
         let mut error = None;
         let mut resolved = None;
 
-        if let Ok(out) = Command::new("awww").args(["query", "--all"]).output() {
+        let mut awww_cmd = Command::new("awww");
+        awww_cmd.args(["query", "--all"]);
+        let mut swww_cmd = Command::new("swww");
+        swww_cmd.arg("query");
+
+        if let Ok(out) = run_command_with_timeout(&mut awww_cmd, PROVIDER_CMD_TIMEOUT) {
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
             raw = Some(format!("Command 'awww query --all':\n{}", stdout.trim()));
             if out.status.success() {
@@ -83,7 +97,7 @@ impl WallpaperProvider for AwwwProvider {
             } else {
                 error = Some(String::from_utf8_lossy(&out.stderr).to_string());
             }
-        } else if let Ok(out) = Command::new("swww").arg("query").output() {
+        } else if let Ok(out) = run_command_with_timeout(&mut swww_cmd, PROVIDER_CMD_TIMEOUT) {
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
             raw = Some(format!("Command 'swww query':\n{}", stdout.trim()));
             if out.status.success() {
@@ -139,10 +153,9 @@ impl WallpaperProvider for HyprpaperProvider {
         let mut error = None;
         let mut resolved = None;
 
-        if let Ok(out) = Command::new("hyprctl")
-            .args(["hyprpaper", "listactive"])
-            .output()
-        {
+        let mut hypr_cmd = Command::new("hyprctl");
+        hypr_cmd.args(["hyprpaper", "listactive"]);
+        if let Ok(out) = run_command_with_timeout(&mut hypr_cmd, PROVIDER_CMD_TIMEOUT) {
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
             raw = Some(format!(
                 "Command 'hyprctl hyprpaper listactive':\n{}",
@@ -167,7 +180,7 @@ impl WallpaperProvider for HyprpaperProvider {
                 candidates.push(home.join(".config/hypr/hyprpaper.conf"));
             }
             for conf in candidates {
-                if conf.exists()
+                if conf.is_file()
                     && let Ok(content) = std::fs::read_to_string(&conf)
                 {
                     let parsed = crate::wallpaper::wayland::parse_hyprpaper_conf(&content);
@@ -223,7 +236,9 @@ impl WallpaperProvider for WpaperdProvider {
         let mut error = None;
         let mut resolved = None;
 
-        if let Ok(out) = Command::new("wpaperctl").arg("all-wallpapers").output() {
+        let mut wpaper_cmd = Command::new("wpaperctl");
+        wpaper_cmd.arg("all-wallpapers");
+        if let Ok(out) = run_command_with_timeout(&mut wpaper_cmd, PROVIDER_CMD_TIMEOUT) {
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
             raw = Some(format!(
                 "Command 'wpaperctl all-wallpapers':\n{}",
@@ -291,10 +306,11 @@ impl WallpaperProvider for SwaybgProvider {
             }
         }
 
+        let available = which("swaybg") || resolved.is_some();
         ProviderDiagnostic {
             provider_id: self.id(),
             display_name: self.display_name(),
-            available: self.is_available(),
+            available,
             raw_output: raw,
             resolved_monitors: resolved,
             error,
@@ -335,7 +351,9 @@ impl WallpaperProvider for GnomeProvider {
         let mut error = None;
 
         let run_gsettings = |args: [&str; 3]| -> Option<String> {
-            let out = Command::new("gsettings").args(args).output().ok()?;
+            let mut cmd = Command::new("gsettings");
+            cmd.args(args);
+            let out = run_command_with_timeout(&mut cmd, PROVIDER_CMD_TIMEOUT).ok()?;
             if out.status.success() {
                 Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
             } else {
@@ -741,19 +759,37 @@ impl WallpaperProvider for NitrogenProvider {
     }
 }
 
-/// Helper function to check if a binary exists in system PATH.
+/// Checks whether an executable `binary` exists inside a `PATH`-formatted `OsStr`.
 #[cfg(any(feature = "wayland", feature = "de"))]
-fn which(binary: &str) -> bool {
-    let Ok(path_var) = std::env::var("PATH") else {
-        return false;
-    };
-    for dir in path_var.split(':') {
-        let bin_path = Path::new(dir).join(binary);
-        if bin_path.is_file() {
-            return true;
+pub(crate) fn which_in_paths(binary: &str, path_var: &OsStr) -> bool {
+    for dir in std::env::split_paths(path_var) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let bin_path = dir.join(binary);
+        if let Ok(meta) = std::fs::metadata(&bin_path)
+            && meta.is_file()
+        {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o111 != 0 {
+                    return true;
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                return true;
+            }
         }
     }
     false
+}
+
+/// Helper function to check if an executable binary exists in system PATH.
+#[cfg(any(feature = "wayland", feature = "de"))]
+pub(crate) fn which(binary: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path_var| which_in_paths(binary, &path_var))
 }
 
 /// Instantiates and returns a vector of all compiled wallpaper providers.
@@ -946,6 +982,27 @@ mod tests {
         );
         let parsed = parse_nitrogen_cfg(&cfg);
         assert_eq!(parsed.get("xin_0"), Some(&wall));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_which_requires_executable_bit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_which_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let bin_path = temp_dir.join("dummy_tool");
+        std::fs::write(&bin_path, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!which_in_paths("dummy_tool", temp_dir.as_os_str()));
+
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(which_in_paths("dummy_tool", temp_dir.as_os_str()));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

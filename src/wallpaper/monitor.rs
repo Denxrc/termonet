@@ -57,34 +57,28 @@ impl MonitorWallpapers {
             return Some(path.clone());
         }
 
-        // Deterministic fallback: sort monitor names alphabetically to avoid SipHash hashmap iteration randomness
-        let mut sorted_keys: Vec<_> = self.outputs.keys().collect();
-        sorted_keys.sort();
-        sorted_keys
-            .first()
-            .and_then(|k| self.outputs.get(*k))
+        // Deterministic fallback: pick smallest monitor name without sorting a full Vec
+        self.outputs
+            .keys()
+            .min()
+            .and_then(|k| self.outputs.get(k))
             .cloned()
     }
 
     /// Checks if there are two or more monitors reporting different active wallpaper paths.
     #[must_use]
     pub fn has_divergent_wallpapers(&self) -> bool {
-        let relevant: Vec<&PathBuf> =
-            if self.outputs.len() > 1 && self.outputs.contains_key("default") {
-                self.outputs
-                    .iter()
-                    .filter(|(k, _)| k.as_str() != "default")
-                    .map(|(_, v)| v)
-                    .collect()
-            } else {
-                self.outputs.values().collect()
-            };
+        let skip_default = self.outputs.len() > 1 && self.outputs.contains_key("default");
+        let mut iter = self
+            .outputs
+            .iter()
+            .filter(|(k, _)| !(skip_default && k.as_str() == "default"))
+            .map(|(_, v)| v);
 
-        if relevant.len() <= 1 {
+        let Some(first) = iter.next() else {
             return false;
-        }
-        let first = relevant[0];
-        relevant.iter().any(|p| *p != first)
+        };
+        iter.any(|p| p != first)
     }
 
     /// Returns sorted (monitor_name, path) pairs in deterministic alphabetical order.

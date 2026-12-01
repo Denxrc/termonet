@@ -1,13 +1,17 @@
 //! Wallpaper query implementations for Desktop Environments (GNOME, KDE Plasma).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use crate::config::settings::is_system_dark;
 use crate::error::{Result, TermonetError};
+use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::path::sanitize_wallpaper_path;
+
+const DE_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub use crate::wallpaper::path::percent_decode;
 
@@ -21,9 +25,9 @@ pub fn parse_gnome_uri(raw: &str) -> Option<PathBuf> {
 /// Queries active wallpaper in GNOME desktop via `gsettings`.
 pub fn query_gnome() -> Result<MonitorWallpapers> {
     // 0. Check if wallpaper rendering is completely disabled (picture-options == 'none')
-    if let Ok(out) = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.background", "picture-options"])
-        .output()
+    let mut pic_cmd = Command::new("gsettings");
+    pic_cmd.args(["get", "org.gnome.desktop.background", "picture-options"]);
+    if let Ok(out) = run_command_with_timeout(&mut pic_cmd, DE_CMD_TIMEOUT)
         && out.status.success()
     {
         let opt = String::from_utf8_lossy(&out.stdout);
@@ -36,9 +40,9 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
     }
 
     // 1. Detect light vs dark preference
-    let scheme_output = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-        .output();
+    let mut scheme_cmd = Command::new("gsettings");
+    scheme_cmd.args(["get", "org.gnome.desktop.interface", "color-scheme"]);
+    let scheme_output = run_command_with_timeout(&mut scheme_cmd, DE_CMD_TIMEOUT);
 
     let is_dark = match scheme_output {
         Ok(out) if out.status.success() => {
@@ -55,14 +59,17 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
 
     let is_supported = |p: &Path| {
         p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
-            let e = ext.to_lowercase();
-            e == "png" || e == "jpg" || e == "jpeg" || e == "webp" || e == "gif"
+            ext.eq_ignore_ascii_case("png")
+                || ext.eq_ignore_ascii_case("jpg")
+                || ext.eq_ignore_ascii_case("jpeg")
+                || ext.eq_ignore_ascii_case("webp")
+                || ext.eq_ignore_ascii_case("gif")
         })
     };
 
     // 2. Query primary key
     if let Some(path) = query_gsettings_key(primary_key)
-        && path.exists()
+        && path.is_file()
         && is_supported(&path)
     {
         let mut outputs = HashMap::new();
@@ -72,7 +79,7 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
 
     // 3. Fallback to secondary key
     if let Some(path) = query_gsettings_key(secondary_key)
-        && path.exists()
+        && path.is_file()
         && is_supported(&path)
     {
         let mut outputs = HashMap::new();
@@ -86,10 +93,9 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
 }
 
 fn query_gsettings_key(key: &str) -> Option<PathBuf> {
-    let output = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.background", key])
-        .output()
-        .ok()?;
+    let mut cmd = Command::new("gsettings");
+    cmd.args(["get", "org.gnome.desktop.background", key]);
+    let output = run_command_with_timeout(&mut cmd, DE_CMD_TIMEOUT).ok()?;
 
     if !output.status.success() {
         return None;
@@ -115,7 +121,7 @@ pub fn parse_kde_containments(content: &str) -> HashMap<String, PathBuf> {
         image: Option<String>,
     }
 
-    let mut containments: HashMap<String, ContainmentEntry> = HashMap::new();
+    let mut containments: BTreeMap<String, ContainmentEntry> = BTreeMap::new();
     let mut current_id: Option<String> = None;
     let mut in_wallpaper_sub: bool = false;
     let mut in_root_containment: bool = false;
@@ -170,6 +176,7 @@ pub fn parse_kde_containments(content: &str) -> HashMap<String, PathBuf> {
 
     let mut result = HashMap::new();
     let mut primary_path = None;
+    let mut lowest_screen: Option<(i32, PathBuf)> = None;
 
     for entry in containments.values() {
         if let Some(ref plug) = entry.plugin
@@ -184,6 +191,11 @@ pub fn parse_kde_containments(content: &str) -> HashMap<String, PathBuf> {
             let screen_key = screen.to_string();
             if screen == 0 {
                 primary_path = Some(path.clone());
+            } else if lowest_screen
+                .as_ref()
+                .is_none_or(|(best_s, _)| screen < *best_s)
+            {
+                lowest_screen = Some((screen, path.clone()));
             }
             result.insert(screen_key, path);
         }
@@ -191,9 +203,7 @@ pub fn parse_kde_containments(content: &str) -> HashMap<String, PathBuf> {
 
     if let Some(pri) = primary_path {
         result.insert("default".to_string(), pri);
-    } else if let Some(first_key) = result.keys().min().cloned()
-        && let Some(first_path) = result.get(&first_key).cloned()
-    {
+    } else if let Some((_, first_path)) = lowest_screen {
         result.insert("default".to_string(), first_path);
     }
 
@@ -204,17 +214,17 @@ pub fn parse_kde_containments(content: &str) -> HashMap<String, PathBuf> {
 /// to a physical image file inside `contents/images/` or `contents/images_dark/`.
 #[must_use]
 pub fn resolve_kde_theme_package(theme_dir: &Path, is_dark: bool) -> Option<PathBuf> {
-    if !theme_dir.exists() || !theme_dir.is_dir() {
+    if !theme_dir.is_dir() {
         return None;
     }
 
     let candidates = if is_dark {
-        vec![
+        [
             theme_dir.join("contents/images_dark"),
             theme_dir.join("contents/images"),
         ]
     } else {
-        vec![
+        [
             theme_dir.join("contents/images"),
             theme_dir.join("contents/images_dark"),
         ]
@@ -229,27 +239,27 @@ pub fn resolve_kde_theme_package(theme_dir: &Path, is_dark: bool) -> Option<Path
             continue;
         };
 
-        let mut image_files: Vec<PathBuf> = entries
+        let best = entries
             .flatten()
             .map(|e| e.path())
             .filter(|p| {
                 p.is_file()
                     && p.extension().is_some_and(|ext| {
-                        let e = ext.to_string_lossy().to_lowercase();
-                        e == "png" || e == "jpg" || e == "jpeg" || e == "webp"
+                        let e = ext.to_string_lossy();
+                        e.eq_ignore_ascii_case("png")
+                            || e.eq_ignore_ascii_case("jpg")
+                            || e.eq_ignore_ascii_case("jpeg")
+                            || e.eq_ignore_ascii_case("webp")
                     })
             })
-            .collect();
+            .max_by(|a, b| {
+                parse_resolution(a)
+                    .cmp(&parse_resolution(b))
+                    .then_with(|| a.file_name().cmp(&b.file_name()))
+            });
 
-        // Sort descending to prefer higher resolutions (e.g. 3840x2160 over 800x600)
-        image_files.sort_by(|a, b| {
-            parse_resolution(b)
-                .cmp(&parse_resolution(a))
-                .then_with(|| b.file_name().cmp(&a.file_name()))
-        });
-
-        if let Some(best) = image_files.into_iter().next() {
-            return Some(best);
+        if best.is_some() {
+            return best;
         }
     }
 
@@ -261,7 +271,7 @@ fn parse_resolution(p: &Path) -> u64 {
     if let Some((w, h)) = stem.split_once('x')
         && let (Ok(width), Ok(height)) = (w.parse::<u64>(), h.parse::<u64>())
     {
-        return width * height;
+        return width.saturating_mul(height);
     }
     0
 }
@@ -484,6 +494,36 @@ Image=file:///usr/share/wallpapers/Second.png
         assert_eq!(
             parsed.get("default"),
             Some(&PathBuf::from("/usr/share/wallpapers/Active.png"))
+        );
+    }
+
+    #[test]
+    fn test_kde_parse_resolution_saturates_overflow() {
+        let res = parse_resolution(Path::new("18446744073709551615x2.png"));
+        assert_eq!(res, u64::MAX);
+    }
+
+    #[test]
+    fn test_kde_numeric_screen_fallback_order() {
+        let content = "\
+[Containments][10]
+lastScreen=10
+plugin=org.kde.desktopcontainment
+
+[Containments][10][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/Ten.png
+
+[Containments][2]
+lastScreen=2
+plugin=org.kde.desktopcontainment
+
+[Containments][2][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/Two.png
+";
+        let parsed = parse_kde_containments(content);
+        assert_eq!(
+            parsed.get("default"),
+            Some(&PathBuf::from("/usr/share/wallpapers/Two.png"))
         );
     }
 }

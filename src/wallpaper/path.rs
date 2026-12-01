@@ -3,11 +3,11 @@
 use crate::config::paths::AppPaths;
 use std::path::{Path, PathBuf};
 
-/// Helper function to decode percent-encoded URI strings (e.g. `%20` -> ` `).
+/// Decodes percent-encoded URI bytes (`%20` -> `0x20`) without UTF-8 lossy replacement.
 #[must_use]
-pub fn percent_decode(input: &str) -> String {
+pub fn percent_decode_bytes(input: &str) -> Vec<u8> {
     if !input.contains('%') {
-        return input.to_string();
+        return input.as_bytes().to_vec();
     }
 
     let bytes = input.as_bytes();
@@ -25,7 +25,13 @@ pub fn percent_decode(input: &str) -> String {
         decoded.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&decoded).into_owned()
+    decoded
+}
+
+/// Helper function to decode percent-encoded URI strings (e.g. `%20` -> ` `).
+#[must_use]
+pub fn percent_decode(input: &str) -> String {
+    String::from_utf8_lossy(&percent_decode_bytes(input)).into_owned()
 }
 
 fn hex_digit(b: u8) -> Option<u8> {
@@ -87,21 +93,19 @@ pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
     }
 
     // Reject solid color definitions or keywords
-    let lower = trimmed.to_lowercase();
-    if lower.starts_with("color:")
-        || lower.starts_with('#')
-        || lower.starts_with("0x")
-        || lower.starts_with("rgb:")
-        || lower == "none"
+    if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("color:")
+        || trimmed.starts_with('#')
+        || trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("0x")
+        || trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("rgb:")
+        || trimmed.eq_ignore_ascii_case("none")
     {
         return None;
     }
 
     // Safely remove `file://localhost` or `file://` prefix
-    if let Some(without_localhost) = trimmed.strip_prefix("file://localhost/") {
+    if trimmed.starts_with("file://localhost/") {
         // Keep the leading `/` of the local path
         trimmed = &trimmed["file://localhost".len()..];
-        let _ = without_localhost;
     } else if let Some(without_file) = trimmed.strip_prefix("file://") {
         trimmed = without_file;
     }
@@ -123,8 +127,64 @@ pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
         }
     }
 
-    // Percent-decode
-    let decoded = percent_decode(trimmed);
+    // Percent-decode while preserving raw non-UTF-8 Unix bytes
+    let decoded_bytes = percent_decode_bytes(trimmed);
+    let Ok(decoded) = std::str::from_utf8(&decoded_bytes) else {
+        #[cfg(unix)]
+        {
+            use std::ffi::OsString;
+            use std::os::unix::ffi::OsStringExt;
+
+            let mut slice = decoded_bytes.as_slice();
+            while let Some((&b, rest)) = slice.split_first() {
+                if b.is_ascii_whitespace() || b == b'\'' || b == b'"' {
+                    slice = rest;
+                } else {
+                    break;
+                }
+            }
+            while let Some((&b, rest)) = slice.split_last() {
+                if b.is_ascii_whitespace() || b == b'\'' || b == b'"' {
+                    slice = rest;
+                } else {
+                    break;
+                }
+            }
+            if slice.is_empty() {
+                return None;
+            }
+            if let Some(rel) = slice.strip_prefix(b"~/")
+                && let Some(home) = AppPaths::home_dir()
+            {
+                let rel_trimmed = {
+                    let mut r = rel;
+                    while let Some(next) = r.strip_prefix(b"/") {
+                        r = next;
+                    }
+                    r
+                };
+                let mut buf = home.into_os_string().into_vec();
+                if !rel_trimmed.is_empty() {
+                    if !buf.ends_with(b"/") {
+                        buf.push(b'/');
+                    }
+                    buf.extend_from_slice(rel_trimmed);
+                }
+                return Some(PathBuf::from(OsString::from_vec(buf)));
+            }
+            return Some(PathBuf::from(OsString::from_vec(slice.to_vec())));
+        }
+        #[cfg(not(unix))]
+        {
+            let lossy = String::from_utf8_lossy(&decoded_bytes);
+            let clean = lossy.trim().trim_matches(|c| c == '\'' || c == '"');
+            if clean.is_empty() {
+                return None;
+            }
+            return Some(expand_env_and_tilde(clean));
+        }
+    };
+
     let mut clean = decoded.trim().trim_matches(|c| c == '\'' || c == '"');
 
     // If candidate contains crop / scaling flags (e.g. `crop:center Lanczos3 /path/to/wall.png`)
@@ -163,7 +223,7 @@ pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
 /// Validates whether a given path physically exists on disk and is a regular file.
 #[must_use]
 pub fn validate_wallpaper_path(path: &Path) -> bool {
-    path.exists() && path.is_file()
+    path.is_file()
 }
 
 /// Executes full sanitization and filesystem validation pipeline.
@@ -309,5 +369,18 @@ mod tests {
                 PathBuf::from(home).join("Pictures/wall.png")
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_percent_decode_preserves_non_utf8_unix_bytes() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let expected = PathBuf::from(OsString::from_vec(b"/tmp/wall_\xff_\xfe.png".to_vec()));
+        assert_eq!(
+            sanitize_wallpaper_path("file:///tmp/wall_%ff_%fe.png"),
+            Some(expected)
+        );
     }
 }

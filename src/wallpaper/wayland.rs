@@ -1,17 +1,41 @@
 //! Wallpaper query implementations for Wayland compositors and daemons.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use crate::error::{Result, TermonetError};
+use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::path::{
     clean_wallpaper_path, sanitize_wallpaper_path, validate_wallpaper_path,
 };
+
+const WAYLAND_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
+const MAX_HYPRPAPER_SOCK_BYTES: usize = 64 * 1024;
+
+pub(crate) fn read_hyprpaper_socket_response(stream: &mut UnixStream) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while buf.len() < MAX_HYPRPAPER_SOCK_BYTES {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let take = n.min(MAX_HYPRPAPER_SOCK_BYTES - buf.len());
+                buf.extend_from_slice(&chunk[..take]);
+                if buf.ends_with(b"\n") {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    buf
+}
 
 fn retain_existing(mut map: HashMap<String, PathBuf>) -> HashMap<String, PathBuf> {
     map.retain(|_, p| validate_wallpaper_path(p));
@@ -36,7 +60,9 @@ fn parse_awww_cache_bytes(bytes: &[u8]) -> Option<PathBuf> {
 /// Prioritizes the modern `awww` binary, falling back to `swww` and finally inspecting cache directories.
 pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
     // 1. Try awww query CLI (with --all to capture all namespaces)
-    if let Ok(output) = Command::new("awww").args(["query", "--all"]).output()
+    let mut awww_cmd = Command::new("awww");
+    awww_cmd.args(["query", "--all"]);
+    if let Ok(output) = run_command_with_timeout(&mut awww_cmd, WAYLAND_CMD_TIMEOUT)
         && output.status.success()
     {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -47,7 +73,9 @@ pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
     }
 
     // 2. Try swww query fallback CLI
-    if let Ok(output) = Command::new("swww").arg("query").output()
+    let mut swww_cmd = Command::new("swww");
+    swww_cmd.arg("query");
+    if let Ok(output) = run_command_with_timeout(&mut swww_cmd, WAYLAND_CMD_TIMEOUT)
         && output.status.success()
     {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -161,7 +189,9 @@ pub fn parse_awww_or_swww_output(raw: &str) -> HashMap<String, PathBuf> {
 
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.to_lowercase().starts_with("error") {
+        if trimmed.is_empty()
+            || (trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("error"))
+        {
             continue;
         }
 
@@ -177,8 +207,7 @@ pub fn parse_awww_or_swww_output(raw: &str) -> HashMap<String, PathBuf> {
                 (pfx.trim(), clean_path)
             } else {
                 // Short or comma-separated format
-                let parts: Vec<&str> = trimmed.split(',').map(str::trim).collect();
-                let last = parts.last().copied().unwrap_or(trimmed);
+                let last = trimmed.rsplit(',').next().map(str::trim).unwrap_or(trimmed);
                 (trimmed, last)
             };
 
@@ -258,10 +287,9 @@ pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
             let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
             if stream.write_all(b"listactive\n").is_ok() {
-                let mut response = String::new();
-                // Read response; even if timeout occurs on an open stream, parse any buffered reply
-                let _ = stream.read_to_string(&mut response);
-                if !response.is_empty() {
+                let raw_bytes = read_hyprpaper_socket_response(&mut stream);
+                if !raw_bytes.is_empty() {
+                    let response = String::from_utf8_lossy(&raw_bytes);
                     let parsed = retain_existing(parse_hyprpaper_active_output(&response));
                     if !parsed.is_empty() {
                         return Ok(MonitorWallpapers { outputs: parsed });
@@ -272,9 +300,9 @@ pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
     }
 
     // 2. Try hyprctl hyprpaper listactive CLI
-    if let Ok(output) = Command::new("hyprctl")
-        .args(["hyprpaper", "listactive"])
-        .output()
+    let mut hypr_cmd = Command::new("hyprctl");
+    hypr_cmd.args(["hyprpaper", "listactive"]);
+    if let Ok(output) = run_command_with_timeout(&mut hypr_cmd, WAYLAND_CMD_TIMEOUT)
         && output.status.success()
     {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -293,7 +321,7 @@ pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
         conf_candidates.push(h.join(".config/hypr/hyprpaper.conf"));
     }
     for conf_path in conf_candidates {
-        if conf_path.exists()
+        if conf_path.is_file()
             && let Ok(content) = std::fs::read_to_string(&conf_path)
         {
             let parsed = retain_existing(parse_hyprpaper_conf(&content));
@@ -320,8 +348,8 @@ pub fn parse_hyprpaper_active_output(raw: &str) -> HashMap<String, PathBuf> {
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty()
-            || trimmed.to_lowercase().starts_with("error")
-            || trimmed.to_lowercase().starts_with("ok")
+            || (trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("error"))
+            || (trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("ok"))
         {
             continue;
         }
@@ -631,7 +659,9 @@ pub fn parse_wpaperctl_output(raw: &str) -> HashMap<String, PathBuf> {
 /// falling back to inspecting symlinks in its state/cache directory.
 pub fn query_wpaperd() -> Result<MonitorWallpapers> {
     // 1. Try wpaperctl all-wallpapers CLI
-    if let Ok(output) = Command::new("wpaperctl").arg("all-wallpapers").output()
+    let mut wpaper_cmd = Command::new("wpaperctl");
+    wpaper_cmd.arg("all-wallpapers");
+    if let Ok(output) = run_command_with_timeout(&mut wpaper_cmd, WAYLAND_CMD_TIMEOUT)
         && output.status.success()
     {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -977,6 +1007,44 @@ wallpaper = HDMI-A-1,/home/user/Pictures/wall#2.jpg # trailing comment
         assert_eq!(
             parse_awww_cache_bytes(b"Lanczos3\0/non_existent_cache_file.png"),
             None
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_hyprpaper_unix_stream_reads_without_waiting_eof() {
+        use std::os::unix::net::UnixListener;
+
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_test_unix_sock_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let sock_path = temp_dir.join("hypr.sock");
+        let listener = UnixListener::bind(&sock_path).unwrap();
+
+        let server = std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut req = [0u8; 64];
+                let _ = conn.read(&mut req);
+                let _ = conn.write_all(b"eDP-1 = /tmp/w.png\n");
+                // Keep socket open without EOF to prove reader exits on response newline
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        });
+
+        let mut client = UnixStream::connect(&sock_path).unwrap();
+        let _ = client.set_read_timeout(Some(Duration::from_millis(300)));
+        client.write_all(b"listactive\n").unwrap();
+        let start = std::time::Instant::now();
+        let bytes = read_hyprpaper_socket_response(&mut client);
+        let elapsed = start.elapsed();
+        let _ = server.join();
+
+        assert_eq!(String::from_utf8_lossy(&bytes), "eDP-1 = /tmp/w.png\n");
+        assert!(
+            elapsed < Duration::from_millis(150),
+            "UnixStream read waited for timeout/EOF ({elapsed:?})"
         );
 
         let _ = std::fs::remove_dir_all(&temp_dir);
