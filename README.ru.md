@@ -9,7 +9,7 @@
 **Быстрый и динамический генератор системных тем и палитр Material You для Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.7.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
+[![Release](https://img.shields.io/badge/release-v1.7.1-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
 [![Rust](https://img.shields.io/badge/rust-edition_2024-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -25,7 +25,7 @@
 
 **Termonet** извлекает доминантные цвета из активных обоев рабочего стола (или заданного HEX-цвета), рассчитывает гармонизированные светлую и тёмную схемы **Material You (Material 3)** вместе с 16-цветной ANSI-палитрой терминала и аккуратно внедряет их в конфиги приложений без повреждения пользовательских настроек. Утилита работает без root-прав и интерпретаторов вроде Python или Node.js, объединяя интерактивный TUI на `ratatui` и автономный CLI со скоростью отклика < 5 мс.
 
-> **Статус (`v1.7.0`)**: Интерактивный 4-шаговый TUI и мастер настройки, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Статус (`v1.7.1`)**: Интерактивный 4-шаговый TUI и мастер настройки, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -36,7 +36,7 @@
 Скачайте готовый статический архив для Linux (`x86_64` или `aarch64`, без привязки к версии `glibc`, собран со всеми 7 флагами по умолчанию), проверьте `SHA256SUMS.txt` и установите бинарник в `~/.local/bin`:
 
 ```bash
-VERSION="v1.7.0" ARCH="$(uname -m)"
+VERSION="v1.7.1" ARCH="$(uname -m)"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/termonet-${VERSION}-linux-${ARCH}.tar.gz"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
@@ -85,7 +85,7 @@ cargo build --release --locked --no-default-features --features "tui,wayland"
 ### Первый запуск
 
 ```bash
-termonet --version       # termonet 1.7.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
+termonet --version       # termonet 1.7.1 (+tui +registry +images +wallpaper +wayland +x11 +de)
 termonet                 # Запуск интерактивного TUI (при первом запуске откроется мастер настройки)
 termonet --apply         # Автономно применить тему из активных обоев и выйти
 termonet --toggle-theme  # Мгновенно переключить тёмную/светлую тему (< 5 мс из кэша)
@@ -111,7 +111,7 @@ cargo test --locked --no-default-features --features wayland
 
 ## ▸ Принципы и возможности
 
-| Принцип | Реализация в `v1.7.0` |
+| Принцип | Реализация в `v1.7.1` |
 | :--- | :--- |
 | **Ядро Material You** | `material-colors` (`Variant::Content`) сохраняет естественные оттенки в 19 семантических ролях MD3 и светлой/тёмной ANSI 16 палитрах через HCT. |
 | **Быстрая обработка** | Сжатие в памяти до 128×128 (`image`), извлечение первого кадра GIF/WebP, квантование Celebi и zero-alloc сериализация HEX/RGB. |
@@ -154,9 +154,9 @@ cargo test --locked --no-default-features --features wayland
 termonet/
 ├── Cargo.toml                  # Манифест (Edition 2024, 7 feature-флагов Cargo, Thin LTO, strip = true, panic = "abort")
 └── src/
-    ├── main.rs                 # Точка входа, строгий парсер CLI-аргументов, флаги --version и диспетчер
+    ├── main.rs                 # Точка входа, маршрутизация CLI/реестра/TUI и недельная проверка обновлений
     ├── lib.rs & error.rs       # Корень крейта, feature-gated экспорты модулей и TermonetError (thiserror)
-    ├── cli/                    # Автономный исполнитель (--apply, --toggle-theme, --theme, -c/--color)
+    ├── cli/                    # Строгий парсер CLI, справка/--version, headless-режим и команды реестра
     ├── config/                 # Пути XDG, config.toml (Schema v3), детектор темы, state.toml
     ├── core/                   # Обработка картинок (флаг "images"), HEX-парсер RgbColor, 19 ролей MD3 + ANSI 16
     ├── registry/               # Клиент реестра (флаг "registry"; типы каталога доступны также для "tui")
@@ -412,10 +412,9 @@ enabled = true
 
 ## ▸ Дорожная карта (Roadmap)
 
-История вышедших релизов (`v0.1.0` – `v1.7.0`) и подробные списки изменений доступны в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+История вышедших релизов (`v0.1.0` – `v1.7.1`) и подробные списки изменений доступны в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 - [ ] **v1.7.x — Расширение экосистемы и стабилизация**
-  - [ ] Новые шаблоны в `termonet-apps` для GTK 3/4 (`gtk.css`), терминалов (`foot`, `alacritty`, `ghostty`), уведомлений (`mako`, `dunst`) и лаунчера `fuzzel`
   - [ ] Живое тестирование и стабилизация бэкендов GNOME, KDE Plasma и X11 (`feh`, `nitrogen`)
 - [ ] **v2.0 — Продвинутая колористика, пресеты и визуальный контроль**
   - [ ] Выбор варианта генерации Material 3 (`vibrant`, `expressive`, `tonal-spot`, `content`, `fidelity`, `monochrome`) через конфиг и `--variant`
