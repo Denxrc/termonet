@@ -715,7 +715,7 @@ impl ProgramRule {
                 import_line,
                 self.import_position,
                 comment_style,
-            );
+            )?;
 
             safe_write(&target_path, &updated_content, create_backups)?;
         }
@@ -849,26 +849,55 @@ pub fn extract_template_version(content: &str) -> u32 {
     1
 }
 
+fn strip_block_comments_on_line(line: &str, in_block_comment: &mut bool) -> String {
+    let mut active = String::with_capacity(line.len());
+    let mut rest = line;
+    while !rest.is_empty() {
+        if *in_block_comment {
+            if let Some(end_idx) = rest.find("*/") {
+                *in_block_comment = false;
+                rest = &rest[end_idx + 2..];
+            } else {
+                break;
+            }
+        } else if let Some(start_idx) = rest.find("/*") {
+            active.push_str(&rest[..start_idx]);
+            *in_block_comment = true;
+            rest = &rest[start_idx + 2..];
+        } else {
+            active.push_str(rest);
+            break;
+        }
+    }
+    active
+}
+
 /// Injects or updates an import line within the content string, enclosed in Termonet marker comments.
 ///
 /// If a Termonet block already exists, it is updated in-place.
 /// If an existing legacy/pywal color import line exists, it is replaced with the Termonet block.
 /// Otherwise, the block is prepended or appended according to `position`.
-#[must_use]
+///
+/// # Errors
+/// Returns `TermonetError::Template` if an opening Termonet marker exists without a matching closing marker.
 pub fn inject_import(
     content: &str,
     import_line: &str,
     position: ImportPosition,
     style: CommentStyle,
-) -> String {
+) -> Result<String> {
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
     let begin_marker = style.begin_marker();
     let end_marker = style.end_marker();
-    let block = format!("{}\n{}\n{}", begin_marker, import_line, end_marker);
+    let block = format!("{begin_marker}{eol}{import_line}{eol}{end_marker}");
 
     // Case 1: Termonet block already exists -> replace in-place
-    if let Some(begin_idx) = content.find(begin_marker)
-        && let Some(end_rel_idx) = content[begin_idx..].find(end_marker)
-    {
+    if let Some(begin_idx) = content.find(begin_marker) {
+        let Some(end_rel_idx) = content[begin_idx..].find(end_marker) else {
+            return Err(TermonetError::Template(format!(
+                "Found opening marker '{begin_marker}' without matching closing marker '{end_marker}'"
+            )));
+        };
         let end_idx = begin_idx + end_rel_idx + end_marker.len();
         let old_block_len = end_idx - begin_idx;
         let needed_cap = content.len() + block.len() - old_block_len;
@@ -876,7 +905,7 @@ pub fn inject_import(
         result.push_str(&content[..begin_idx]);
         result.push_str(&block);
         result.push_str(&content[end_idx..]);
-        return result;
+        return Ok(result);
     }
 
     // Case 2: Check for foreign / legacy color imports (e.g. pywal, old color includes)
@@ -894,91 +923,84 @@ pub fn inject_import(
     let mut result = String::with_capacity(content.len() + block.len() + 8);
 
     for line in content.lines() {
-        let trimmed = line.trim();
+        let active = strip_block_comments_on_line(line, &mut in_block_comment);
+        let active_trimmed = active.trim();
+        let is_comment = active_trimmed.is_empty()
+            || active_trimmed.starts_with('#')
+            || active_trimmed.starts_with("//")
+            || active_trimmed.starts_with("--");
 
-        let is_comment = if in_block_comment {
-            if trimmed.contains("*/") {
-                in_block_comment = false;
-            }
-            true
-        } else if trimmed.starts_with("/*") {
-            if !trimmed.contains("*/") {
-                in_block_comment = true;
-            }
-            true
+        let is_legacy_color_import = if !is_comment && !in_block_comment {
+            let lower = active_trimmed.to_ascii_lowercase();
+            let has_color_target = lower.contains("termonet")
+                || lower.contains("pywal")
+                || lower.contains("/wal/")
+                || lower.contains("\\wal\\")
+                || lower.contains("colors-")
+                || lower.contains("colors.")
+                || lower.contains("\"colors\"")
+                || lower.contains("'colors'");
+
+            let has_import_syntax = starts_with_directive(&lower, "include")
+                || starts_with_directive(&lower, "@import")
+                || starts_with_directive(&lower, "@theme")
+                || starts_with_directive(&lower, "source")
+                || (starts_with_directive(&lower, "local") && lower.contains("require"))
+                || lower.contains("require(")
+                || lower.contains("require \"")
+                || lower.contains("require '");
+
+            has_color_target && has_import_syntax
         } else {
-            trimmed.is_empty()
-                || trimmed.starts_with('#')
-                || trimmed.starts_with("//")
-                || trimmed.starts_with("--")
+            false
         };
-
-        let lower = trimmed.to_ascii_lowercase();
-        let has_color_target = lower.contains("termonet")
-            || lower.contains("pywal")
-            || lower.contains("/wal/")
-            || lower.contains("\\wal\\")
-            || lower.contains("colors-")
-            || lower.contains("colors.")
-            || lower.contains("\"colors\"")
-            || lower.contains("'colors'");
-
-        let has_import_syntax = starts_with_directive(&lower, "include")
-            || starts_with_directive(&lower, "@import")
-            || starts_with_directive(&lower, "@theme")
-            || starts_with_directive(&lower, "source")
-            || (starts_with_directive(&lower, "local") && lower.contains("require"))
-            || lower.contains("require(")
-            || lower.contains("require \"")
-            || lower.contains("require '");
-
-        let is_legacy_color_import = !is_comment && has_color_target && has_import_syntax;
 
         if !replaced && is_legacy_color_import {
             result.push_str(&block);
-            result.push('\n');
+            result.push_str(eol);
             replaced = true;
         } else {
             result.push_str(line);
-            result.push('\n');
+            result.push_str(eol);
         }
     }
 
     if replaced {
-        if !content.ends_with('\n') && result.ends_with('\n') {
-            result.pop();
+        if !content.ends_with('\n') && result.ends_with(eol) {
+            result.truncate(result.len() - eol.len());
         }
-        return result;
+        return Ok(result);
     }
 
     // Case 3: Fresh insertion at Top or Bottom
-    match position {
+    let out = match position {
         ImportPosition::Top => {
             if content.starts_with("#!") {
                 // Keep shebang at line 0 if present
                 if let Some(first_nl) = content.find('\n') {
                     let shebang = &content[..=first_nl];
                     let rest = &content[first_nl + 1..];
-                    return format!("{}{}\n{}", shebang, block, rest);
+                    return Ok(format!("{shebang}{block}{eol}{rest}"));
                 }
-                return format!("{}\n{}\n", content, block);
+                return Ok(format!("{content}{eol}{block}{eol}"));
             }
             if content.is_empty() {
-                format!("{}\n", block)
+                format!("{block}{eol}")
             } else {
-                format!("{}\n{}", block, content)
+                format!("{block}{eol}{content}")
             }
         }
         ImportPosition::Bottom => {
             if content.is_empty() {
-                format!("{}\n", block)
+                format!("{block}{eol}")
             } else if content.ends_with('\n') {
-                format!("{}{}\n", content, block)
+                format!("{content}{block}{eol}")
             } else {
-                format!("{}\n{}\n", content, block)
+                format!("{content}{eol}{block}{eol}")
             }
         }
-    }
+    };
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -993,7 +1015,8 @@ mod tests {
             "include colors-termonet.conf",
             ImportPosition::Bottom,
             CommentStyle::Hash,
-        );
+        )
+        .unwrap();
 
         assert!(injected.starts_with("font_size 12.0\n"));
         assert!(injected.contains("# >>> termonet colors >>>"));
@@ -1009,7 +1032,8 @@ mod tests {
             "@import 'colors.css';",
             ImportPosition::Top,
             CommentStyle::BlockCss,
-        );
+        )
+        .unwrap();
 
         assert!(injected.starts_with(
             "/* >>> termonet colors >>> */\n@import 'colors.css';\n/* <<< termonet colors <<< */"
@@ -1030,7 +1054,8 @@ other_setting yes
             "include colors-termonet.conf",
             ImportPosition::Bottom,
             CommentStyle::Hash,
-        );
+        )
+        .unwrap();
 
         assert!(!updated.contains("include old-colors.conf"));
         assert!(updated.contains("include colors-termonet.conf"));
@@ -1051,7 +1076,8 @@ cursor_shape beam
             "include colors-termonet.conf",
             ImportPosition::Bottom,
             CommentStyle::Hash,
-        );
+        )
+        .unwrap();
 
         assert!(!replaced.contains("~/.cache/wal/colors-kitty.conf"));
         assert!(replaced.contains("# >>> termonet colors >>>"));
@@ -1115,7 +1141,8 @@ hl.config({
             "local colors = require(\"colors\")",
             ImportPosition::Top,
             CommentStyle::DoubleDash,
-        );
+        )
+        .unwrap();
 
         assert!(injected.starts_with("-- >>> termonet colors >>>\nlocal colors = require(\"colors\")\n-- <<< termonet colors <<<"));
         assert!(injected.contains("hl.config({"));
@@ -1242,7 +1269,8 @@ local border_colors = { "#ffffff" }
             "local colors = require(\"colors\")",
             ImportPosition::Top,
             CommentStyle::DoubleDash,
-        );
+        )
+        .unwrap();
         assert!(injected_lua.contains("local wallpaper_dir = \"~/wallpapers\""));
         assert!(injected_lua.contains("local border_colors = { \"#ffffff\" }"));
 
@@ -1256,9 +1284,33 @@ window { background: #111111; }
             "@import 'colors.css';",
             ImportPosition::Top,
             CommentStyle::BlockCss,
-        );
+        )
+        .unwrap();
         assert!(injected_css.contains("this theme requires custom colors"));
         assert!(injected_css.starts_with("/* >>> termonet colors >>> */"));
+
+        // CRLF line endings must be preserved and inline `/* ... */` before directive detected
+        let crlf_with_inline = "/* inline */ include ~/.cache/wal/colors-kitty.conf\r\ncursor_shape beam\r\n";
+        let updated_crlf = inject_import(
+            crlf_with_inline,
+            "include colors-termonet.conf",
+            ImportPosition::Bottom,
+            CommentStyle::Hash,
+        )
+        .unwrap();
+        assert!(updated_crlf.contains("# >>> termonet colors >>>\r\ninclude colors-termonet.conf\r\n# <<< termonet colors <<<\r\n"));
+
+        // Opening marker without closing marker must return Err(Template)
+        let unclosed = "# >>> termonet colors >>>\ninclude old.conf\n";
+        assert!(
+            inject_import(
+                unclosed,
+                "include new.conf",
+                ImportPosition::Bottom,
+                CommentStyle::Hash,
+            )
+            .is_err()
+        );
     }
 
     #[test]

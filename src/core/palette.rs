@@ -103,7 +103,7 @@ impl GeneratedPalette {
                 hct.get_chroma() >= 25.0
             })
             .copied()
-            .unwrap_or(ranked[0])
+            .unwrap_or_else(|| ranked[0])
     }
 
     /// Generates light/dark schemes and harmonized terminal colors from a given seed color.

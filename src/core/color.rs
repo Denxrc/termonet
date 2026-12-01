@@ -5,60 +5,11 @@ use serde::{Deserialize, Serialize};
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// Represents an sRGB color with 8-bit channels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RgbColor {
     pub r: u8,
     pub g: u8,
     pub b: u8,
-}
-
-impl Serialize for RgbColor {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("RgbColor", 6)?;
-        state.serialize_field("r", &self.r)?;
-        state.serialize_field("g", &self.g)?;
-        state.serialize_field("b", &self.b)?;
-
-        // Zero-allocation HEX string slice
-        let hex_bytes = [
-            b'#',
-            HEX_DIGITS[(self.r >> 4) as usize],
-            HEX_DIGITS[(self.r & 0xf) as usize],
-            HEX_DIGITS[(self.g >> 4) as usize],
-            HEX_DIGITS[(self.g & 0xf) as usize],
-            HEX_DIGITS[(self.b >> 4) as usize],
-            HEX_DIGITS[(self.b & 0xf) as usize],
-        ];
-        let hex_str = std::str::from_utf8(&hex_bytes).unwrap_or("");
-        state.serialize_field("hex", hex_str)?;
-
-        // Zero-allocation stripped HEX string slice
-        let strip_bytes = [
-            HEX_DIGITS[(self.r >> 4) as usize],
-            HEX_DIGITS[(self.r & 0xf) as usize],
-            HEX_DIGITS[(self.g >> 4) as usize],
-            HEX_DIGITS[(self.g & 0xf) as usize],
-            HEX_DIGITS[(self.b >> 4) as usize],
-            HEX_DIGITS[(self.b & 0xf) as usize],
-        ];
-        let strip_str = std::str::from_utf8(&strip_bytes).unwrap_or("");
-        state.serialize_field("strip", strip_str)?;
-
-        // Zero-allocation RGB comma-separated string slice via stack cursor
-        use std::io::Write;
-        let mut rgb_buf = [0u8; 16];
-        let mut cursor = std::io::Cursor::new(&mut rgb_buf[..]);
-        let _ = write!(cursor, "{}, {}, {}", self.r, self.g, self.b);
-        let len = cursor.position() as usize;
-        let rgb_str = std::str::from_utf8(&rgb_buf[..len]).unwrap_or("");
-        state.serialize_field("rgb", rgb_str)?;
-
-        state.end()
-    }
 }
 
 impl RgbColor {
@@ -271,12 +222,12 @@ mod tests {
     fn test_rgb_color_serialization_roundtrip() {
         let color = RgbColor::new(0x21, 0x96, 0xf3);
         let serialized = toml::to_string(&color).expect("serialize color");
-        assert!(serialized.contains("hex = \"#2196f3\""));
-        assert!(serialized.contains("strip = \"2196f3\""));
-        assert!(serialized.contains("rgb = \"33, 150, 243\""));
+        assert!(!serialized.contains("hex ="), "RgbColor TOML must stay minimal: {serialized}");
         assert!(serialized.contains("r = 33"));
         assert!(serialized.contains("g = 150"));
         assert!(serialized.contains("b = 243"));
+        let decoded: RgbColor = toml::from_str(&serialized).expect("deserialize color");
+        assert_eq!(decoded, color);
     }
 
     #[test]
