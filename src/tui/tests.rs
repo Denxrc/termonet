@@ -1,0 +1,2174 @@
+use super::*;
+use crate::config::{AppConfig, DisplayServer, WallpaperBackend};
+use crate::core::{GeneratedPalette, RgbColor};
+use crate::tui::app::{AppState, EnvSubStep, WizardStep};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::style::Color;
+
+#[test]
+fn test_tui_render_all_steps() {
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    let config = AppConfig::default();
+    let mut state = AppState::new(config);
+    let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
+    state.palette = Some(GeneratedPalette::from_seed_color(seed));
+
+    for step in [Step::Palette, Step::Programs, Step::Hooks, Step::Apply] {
+        state.current_step = step;
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let chunks = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([
+                        Constraint::Length(5),
+                        Constraint::Min(8),
+                        Constraint::Length(1),
+                    ])
+                    .split(area);
+
+                views::render_header(f, chunks[0], &state);
+                match state.current_step {
+                    Step::Palette => views::render_palette(f, chunks[1], &state),
+                    Step::Programs => views::render_programs(f, chunks[1], &state),
+                    Step::Hooks => views::render_hooks(f, chunks[1], &state),
+                    Step::Apply => views::render_apply(f, chunks[1], &state),
+                }
+            })
+            .expect("draw failed");
+    }
+}
+
+#[test]
+fn test_wizard_render_all_steps() {
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    let config = AppConfig::default();
+    let mut state = AppState::new_wizard(config);
+
+    let wizard_steps = [
+        WizardStep::Language,
+        WizardStep::Appearance,
+        WizardStep::Environment,
+        WizardStep::Programs,
+        WizardStep::Finish,
+    ];
+
+    for step in wizard_steps {
+        if let Some(ref mut w) = state.wizard_state {
+            w.step = step;
+        }
+        terminal
+            .draw(|f| {
+                views::render_wizard(f, f.area(), &state);
+            })
+            .expect("draw wizard step succeeded");
+    }
+}
+
+#[test]
+fn test_wizard_key_navigation_and_toggle() {
+    let config = AppConfig::default();
+    let mut state = AppState::new_wizard(config);
+
+    assert!(state.is_wizard);
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Language
+    );
+
+    // Right arrow to Step 2 (Appearance)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Right,
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Appearance
+    );
+
+    // Press '3' to jump to Step 3 (Environment)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('3'),
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Environment
+    );
+
+    // Left arrow back to Step 2
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Left,
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Appearance
+    );
+}
+
+#[test]
+fn test_open_settings_from_main_and_cancel_esc() {
+    let config = AppConfig::default();
+    let mut state = AppState::new(config);
+
+    assert!(!state.is_wizard);
+
+    // Press 's' to open settings wizard
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('s'),
+    ));
+    assert!(state.is_wizard);
+    assert!(state.wizard_state.as_ref().unwrap().opened_from_main);
+
+    // Press 'Esc' to cancel and return to main interface
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Esc,
+    ));
+    assert!(!state.is_wizard);
+    assert!(state.is_running);
+}
+
+#[test]
+fn test_wizard_render_both_languages() {
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    for lang in [crate::config::Language::Ru, crate::config::Language::En] {
+        let config = AppConfig {
+            language: lang,
+            ..Default::default()
+        };
+        let state = AppState::new_wizard(config);
+
+        terminal
+            .draw(|f| {
+                views::render_wizard(f, f.area(), &state);
+            })
+            .expect("draw wizard step in language succeeded");
+    }
+}
+
+#[test]
+fn test_wallpaper_input_flow() {
+    let config = AppConfig::default();
+    let mut state = AppState::new(config);
+    state.current_step = Step::Palette;
+
+    assert!(state.wallpaper_input.is_none());
+
+    // Press 'w' to open wallpaper input
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('w'),
+    ));
+    assert!(state.wallpaper_input.is_some());
+
+    // Clear pre-filled input and type new path
+    if let Some(ref mut inp) = state.wallpaper_input {
+        inp.input.clear();
+        inp.cursor_pos = 0;
+    }
+
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('a'),
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('b'),
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('c'),
+    ));
+
+    assert_eq!(state.wallpaper_input.as_ref().unwrap().input, "abc");
+
+    // Backspace
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Backspace,
+    ));
+    assert_eq!(state.wallpaper_input.as_ref().unwrap().input, "ab");
+
+    // Esc cancels modal
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Esc,
+    ));
+    assert!(state.wallpaper_input.is_none());
+}
+
+#[test]
+fn test_palette_enter_does_not_open_input_modal() {
+    let config = AppConfig::default();
+    let mut state = AppState::new(config);
+    state.current_step = Step::Palette;
+
+    // Press Enter in Palette step -> should do nothing
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert!(state.wallpaper_input.is_none());
+
+    // Press 'w' in Palette step -> opens modal
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('w'),
+    ));
+    assert!(state.wallpaper_input.is_some());
+}
+
+#[test]
+fn test_wizard_finish_step_space_saves() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_wizard_space_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let cfg_path = temp_dir.join("config.toml");
+
+    let config = AppConfig::default();
+    let mut state = AppState::new_wizard(config);
+    state.custom_config_path = Some(cfg_path.clone());
+
+    // Jump to Step 5 (Finish)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('5'),
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Finish
+    );
+
+    // Space triggers finish_wizard
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    assert!(!state.is_wizard);
+    assert!(cfg_path.exists());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_wizard_finish_step_backup_selection() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_wizard_backup_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let cfg_path = temp_dir.join("config.toml");
+
+    let config = AppConfig::default();
+    let mut state = AppState::new_wizard(config);
+    state.custom_config_path = Some(cfg_path.clone());
+
+    // Jump to Step 5 (Finish)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('5'),
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Finish
+    );
+    assert_eq!(state.wizard_state.as_ref().unwrap().selected_idx, 2); // Default focused on Save button
+    assert!(!state.wizard_state.as_ref().unwrap().config.create_backups);
+
+    // Move Up to Safe Mode (index 1)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Up,
+    ));
+    assert_eq!(state.wizard_state.as_ref().unwrap().selected_idx, 1);
+
+    // Press Space to toggle
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    assert!(state.wizard_state.as_ref().unwrap().config.create_backups);
+
+    // Move Up to Clean Mode (index 0)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Up,
+    ));
+    assert_eq!(state.wizard_state.as_ref().unwrap().selected_idx, 0);
+
+    // Press Enter on Clean Mode: selects Clean mode and auto-focuses Save button (index 2)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert!(!state.wizard_state.as_ref().unwrap().config.create_backups);
+    assert_eq!(state.wizard_state.as_ref().unwrap().selected_idx, 2);
+
+    // Press Enter on Save button: finishes wizard
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert!(!state.is_wizard);
+    assert!(!state.config.create_backups);
+    assert!(cfg_path.exists());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_wizard_multi_monitor_flow() {
+    use crate::tui::app::EnvSubStep;
+    use std::path::PathBuf;
+
+    let config = AppConfig::default();
+    let mut state = AppState::new_wizard(config);
+
+    // Step 1: Jump to Step 3 (Environment)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('3'),
+    ));
+    let wizard = state.wizard_state.as_ref().unwrap();
+    assert_eq!(wizard.step, WizardStep::Environment);
+    assert_eq!(wizard.env_substep, EnvSubStep::ServerAndBackend);
+
+    // Inject discovered divergent monitors into wizard state
+    if let Some(ref mut w) = state.wizard_state {
+        w.discovered_monitors = Some(vec![
+            ("DP-1".into(), PathBuf::from("/wallpaper_dp.png")),
+            ("HDMI-A-1".into(), PathBuf::from("/wallpaper_hdmi.png")),
+        ]);
+        w.env_substep = EnvSubStep::Monitors;
+        w.selected_idx = 0;
+        w.config.primary_monitor = Some("DP-1".into());
+    }
+
+    // Test cursor move down
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Down,
+    ));
+    assert_eq!(state.wizard_state.as_ref().unwrap().selected_idx, 1);
+
+    // Test selection with Space
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    assert_eq!(
+        state
+            .wizard_state
+            .as_ref()
+            .unwrap()
+            .config
+            .primary_monitor
+            .as_deref(),
+        Some("HDMI-A-1")
+    );
+
+    // Advance Right -> should move to Programs
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Right,
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Programs
+    );
+
+    // Move Left -> should return to Environment in EnvSubStep::Monitors
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Left,
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Environment
+    );
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().env_substep,
+        EnvSubStep::Monitors
+    );
+    assert_eq!(state.wizard_state.as_ref().unwrap().selected_idx, 1);
+
+    // Move Left again -> should return to ServerAndBackend
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Left,
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Environment
+    );
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().env_substep,
+        EnvSubStep::ServerAndBackend
+    );
+
+    // Move Left again -> should return to Appearance
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Left,
+    ));
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().step,
+        WizardStep::Appearance
+    );
+}
+
+#[test]
+fn test_wizard_dynamic_backend_options() {
+    let config = AppConfig::default(); // default display server is Wayland
+    let mut wizard = WizardState::new(config);
+    wizard.step = WizardStep::Environment;
+    wizard.env_substep = EnvSubStep::ServerAndBackend;
+
+    let expected_wayland = 2 + DisplayServer::Wayland.supported_backends().len();
+    assert_eq!(wizard.max_options(), expected_wayland);
+    #[cfg(all(feature = "wayland", feature = "x11", feature = "de"))]
+    assert_eq!(wizard.max_options(), 11);
+
+    // Switch to X11
+    wizard.config.display_server = DisplayServer::X11;
+    let expected_x11 = 2 + DisplayServer::X11.supported_backends().len();
+    assert_eq!(wizard.max_options(), expected_x11);
+    #[cfg(all(feature = "wayland", feature = "x11", feature = "de"))]
+    assert_eq!(wizard.max_options(), 8);
+}
+
+#[test]
+fn test_wizard_server_switch_clamps_index_and_resets_backend() {
+    let mut state = AppState::new_wizard(AppConfig::default());
+    if let Some(ref mut wizard) = state.wizard_state {
+        wizard.step = WizardStep::Environment;
+        wizard.env_substep = EnvSubStep::ServerAndBackend;
+        wizard.config.display_server = DisplayServer::Wayland;
+        wizard.config.wallpaper_backend = WallpaperBackend::Swww; // Wayland-only
+        wizard.selected_idx = 10; // near bottom of Wayland list
+    }
+
+    // Switch to X11 (selected_idx 1)
+    if let Some(ref mut wizard) = state.wizard_state {
+        wizard.selected_idx = 1;
+    }
+    state.toggle_wizard_option();
+
+    let wizard = state.wizard_state.as_ref().unwrap();
+    assert_eq!(wizard.config.display_server, DisplayServer::X11);
+    let expected_backend = DisplayServer::X11
+        .supported_backends()
+        .first()
+        .copied()
+        .unwrap_or(WallpaperBackend::Manual);
+    assert_eq!(wizard.config.wallpaper_backend, expected_backend);
+    assert!(wizard.selected_idx < wizard.max_options());
+}
+
+#[test]
+fn test_tui_manual_hex_input_generates_palette() {
+    let mut state = AppState::new(AppConfig::default());
+    assert!(state.custom_seed_color.is_none());
+
+    // User types "#e63946" in manual input modal
+    let success = state.apply_manual_wallpaper("#e63946");
+    assert!(success);
+    assert_eq!(
+        state.custom_seed_color,
+        Some(RgbColor::new(0xe6, 0x39, 0x46))
+    );
+    assert_eq!(state.wallpaper_path, None);
+    assert!(state.palette.is_some());
+    assert_eq!(
+        state.palette.as_ref().unwrap().seed_color,
+        RgbColor::new(0xe6, 0x39, 0x46)
+    );
+}
+
+#[test]
+fn test_render_wizard_monitors_substep() {
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    let config = AppConfig::default();
+    let mut state = AppState::new_wizard(config);
+    if let Some(ref mut w) = state.wizard_state {
+        w.step = WizardStep::Environment;
+        w.env_substep = crate::tui::app::EnvSubStep::Monitors;
+        w.discovered_monitors = Some(vec![
+            ("DP-1".into(), std::path::PathBuf::from("/path/to/dp.png")),
+            (
+                "HDMI-A-1".into(),
+                std::path::PathBuf::from("/path/to/hdmi.png"),
+            ),
+        ]);
+        w.config.primary_monitor = Some("DP-1".into());
+    }
+
+    terminal
+        .draw(|f| {
+            views::render_wizard(f, f.area(), &state);
+        })
+        .expect("draw wizard monitors substep succeeded");
+}
+
+#[cfg(feature = "images")]
+#[test]
+fn test_palette_tab_cycles_monitors() {
+    let temp_dir = std::env::temp_dir();
+    let file_dp = temp_dir.join("termonet_test_tab_dp.png");
+    let file_hdmi = temp_dir.join("termonet_test_tab_hdmi.png");
+
+    let png_bytes = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    std::fs::write(&file_dp, png_bytes).unwrap();
+    std::fs::write(&file_hdmi, png_bytes).unwrap();
+
+    let config = AppConfig::default();
+    let mut state = AppState::new(config);
+    state.current_step = Step::Palette;
+    state.active_monitors = vec![
+        ("DP-1".into(), file_dp.clone()),
+        ("HDMI-A-1".into(), file_hdmi.clone()),
+    ];
+    state.current_monitor_idx = 0;
+    state.wallpaper_path = Some(file_dp.display().to_string());
+
+    // Press Tab to cycle to HDMI-A-1
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Tab,
+    ));
+    assert_eq!(state.current_monitor_idx, 1);
+    assert_eq!(state.config.primary_monitor.as_deref(), Some("HDMI-A-1"));
+    assert_eq!(
+        state.wallpaper_path.as_deref(),
+        Some(file_hdmi.to_str().unwrap())
+    );
+
+    // Press 'm' to cycle back to DP-1
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('m'),
+    ));
+    assert_eq!(state.current_monitor_idx, 0);
+    assert_eq!(state.config.primary_monitor.as_deref(), Some("DP-1"));
+    assert_eq!(
+        state.wallpaper_path.as_deref(),
+        Some(file_dp.to_str().unwrap())
+    );
+
+    let _ = std::fs::remove_file(file_dp);
+    let _ = std::fs::remove_file(file_hdmi);
+}
+
+#[test]
+fn test_render_palette_with_multi_monitors() {
+    let backend = TestBackend::new(140, 30);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    let config = AppConfig::default();
+    let mut state = AppState::new(config);
+    let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
+    state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+    state.active_monitors = vec![
+        ("DP-1".into(), std::path::PathBuf::from("/path/to/dp.png")),
+        (
+            "HDMI-A-1".into(),
+            std::path::PathBuf::from("/path/to/hdmi.png"),
+        ),
+    ];
+    state.current_monitor_idx = 0;
+
+    terminal
+        .draw(|f| {
+            render_footer(f, f.area(), &state);
+        })
+        .expect("draw footer with multi-monitors succeeded");
+
+    let buffer = terminal.backend().buffer();
+    let footer_row: String = (0..140).map(|x| buffer[(x, 0)].symbol()).collect();
+    assert!(
+        footer_row.contains("[Tab/m]"),
+        "Palette footer should contain [Tab/m]"
+    );
+}
+
+#[test]
+fn test_render_palette_with_input_modal() {
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    let config = AppConfig::default();
+    let mut state = AppState::new(config);
+    let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
+    state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+    state.open_wallpaper_input();
+
+    terminal
+        .draw(|f| {
+            views::render_palette(f, f.area(), &state);
+        })
+        .expect("draw palette with wallpaper modal succeeded");
+}
+
+#[test]
+fn test_apply_theme_execution() {
+    let temp_dir = std::env::temp_dir().join(format!("termonet_test_apply_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let kitty_conf = temp_dir.join("kitty.conf");
+    std::fs::write(&kitty_conf, "font_size 11.0\n").unwrap();
+    std::fs::write(
+        temp_dir.join("kitty.tmpl"),
+        "background {{ terminal.background.hex }}\n",
+    )
+    .unwrap();
+
+    let custom_rule = crate::template::ProgramRule {
+        id: String::new(),
+        version: 2,
+        name: "TestKitty".to_string(),
+        template: "kitty.tmpl".to_string(),
+        output_path: temp_dir.join("colors-termonet.conf"),
+        target_config: Some(kitty_conf.clone()),
+        import_line: Some("include colors-termonet.conf".to_string()),
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: Some(crate::template::CommentStyle::Hash),
+    };
+
+    let config = AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    };
+    let mut state = AppState::new(config);
+    state.custom_config_path = Some(temp_dir.join("config.toml"));
+    state.custom_state_path = Some(temp_dir.join("state.toml"));
+    state.custom_templates_dir = Some(temp_dir.clone());
+    let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
+    state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+
+    state.programs = vec![ProgramItem {
+        id: "testkitty".to_string(),
+        name: "TestKitty".to_string(),
+        output_path: temp_dir.join("colors-termonet.conf").display().to_string(),
+        enabled: true,
+        reload_cmd: None,
+        reload_desc: None,
+        hook_enabled: false,
+        rule: Some(custom_rule),
+        catalog_status: None,
+    }];
+
+    state.current_step = Step::Apply;
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+
+    assert!(
+        state
+            .status_message
+            .as_ref()
+            .unwrap()
+            .contains("successfully")
+    );
+    assert!(!state.status_is_error);
+    assert!(temp_dir.join("colors-termonet.conf").exists());
+
+    // Verify Status line is actually visible inside render_apply (not clipped by border)
+    let backend = TestBackend::new(100, 24);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+    terminal
+        .draw(|f| {
+            views::render_apply(f, f.area(), &state);
+        })
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let mut rendered_text = String::new();
+    for y in 0..6 {
+        for x in 0..100 {
+            rendered_text.push_str(buffer[(x, y)].symbol());
+        }
+        rendered_text.push('\n');
+    }
+    assert!(
+        rendered_text.contains("Theme applied"),
+        "Status line must be visible inside Apply action box, got:\n{rendered_text}"
+    );
+
+    let target_content = std::fs::read_to_string(&kitty_conf).unwrap();
+    assert!(target_content.contains("# >>> termonet colors >>>"));
+    assert!(target_content.contains("include colors-termonet.conf"));
+    assert!(target_content.contains("# <<< termonet colors <<<"));
+
+    // Clean up
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_footer_hints_per_step() {
+    let backend = TestBackend::new(120, 30);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    let config = AppConfig::default();
+    let mut state = AppState::new(config);
+
+    for step in [Step::Palette, Step::Programs, Step::Hooks, Step::Apply] {
+        state.current_step = step;
+        terminal
+            .draw(|f| {
+                render_footer(f, f.area(), &state);
+            })
+            .expect("draw footer succeeded");
+
+        let buffer = terminal.backend().buffer();
+        let footer_row: String = (0..120).map(|x| buffer[(x, 0)].symbol()).collect();
+
+        match step {
+            Step::Palette => {
+                assert!(
+                    footer_row.contains("[w]"),
+                    "Palette footer should contain [w]"
+                );
+                assert!(
+                    footer_row.contains("[r]"),
+                    "Palette footer should contain [r]"
+                );
+            }
+            Step::Programs => {
+                assert!(
+                    footer_row.contains("[↑/↓]"),
+                    "Programs footer should contain [↑/↓]"
+                );
+                assert!(
+                    footer_row.contains("[Space]"),
+                    "Programs footer should contain [Space]"
+                );
+                assert_eq!(footer_row.contains("[u]"), cfg!(feature = "registry"));
+                assert_eq!(footer_row.contains("[d]"), cfg!(feature = "registry"));
+            }
+            Step::Hooks => {
+                assert!(
+                    footer_row.contains("[↑/↓]"),
+                    "Hooks footer should contain [↑/↓]"
+                );
+                assert!(
+                    footer_row.contains("[Space]"),
+                    "Hooks footer should contain [Space]"
+                );
+            }
+            Step::Apply => {
+                assert!(
+                    footer_row.contains("[Enter]"),
+                    "Apply footer should contain [Enter]"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_ui_colors_respect_tui_theme() {
+    let seed = material_colors::color::Rgb::new(0x21, 0x96, 0xf3);
+    let palette = GeneratedPalette::from_seed_color(seed);
+
+    let dark_config = AppConfig {
+        tui_theme: crate::config::TuiTheme::Dark,
+        ..Default::default()
+    };
+    let mut dark_state = AppState::new(dark_config);
+    dark_state.palette = Some(palette.clone());
+
+    assert!(dark_state.is_dark_mode());
+    let (dark_prim, dark_sec) = dark_state.ui_colors();
+    assert_eq!(dark_prim, Color::from(palette.dark.primary));
+    assert_eq!(dark_sec, Color::from(palette.dark.secondary));
+
+    let light_config = AppConfig {
+        tui_theme: crate::config::TuiTheme::Light,
+        ..Default::default()
+    };
+    let mut light_state = AppState::new(light_config);
+    light_state.palette = Some(palette.clone());
+
+    assert!(!light_state.is_dark_mode());
+    let (light_prim, light_sec) = light_state.ui_colors();
+    assert_eq!(light_prim, Color::from(palette.light.primary));
+    assert_eq!(light_sec, Color::from(palette.light.secondary));
+    assert_ne!(dark_prim, light_prim);
+}
+
+#[test]
+fn test_stress_wizard_state_index_overflow_protection() {
+    use crate::tui::app::{EnvSubStep, WizardState, WizardStep};
+
+    let mut wizard = WizardState::new(AppConfig::default());
+    wizard.step = WizardStep::Environment;
+    wizard.env_substep = EnvSubStep::Monitors;
+    wizard.discovered_monitors = None;
+    assert_eq!(wizard.max_options(), 0);
+
+    wizard.discovered_monitors = Some(Vec::new());
+    assert_eq!(wizard.max_options(), 0);
+
+    wizard.selected_idx = usize::MAX;
+    let mut state = AppState::new_wizard(AppConfig::default());
+    state.wizard_state = Some(wizard);
+
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert!(state.wizard_state.is_some());
+}
+
+#[test]
+fn test_stress_app_state_cycling_with_empty_or_single_monitors() {
+    let mut state = AppState::new(AppConfig::default());
+    state.current_step = Step::Palette;
+
+    // 1. Zero monitors: cycle must be a safe no-op
+    state.active_monitors.clear();
+    state.current_monitor_idx = 999;
+    state.cycle_monitor_wallpaper();
+    assert_eq!(state.current_monitor_idx, 999);
+
+    // 2. Single monitor: cycle must also be a safe no-op
+    state.active_monitors = vec![("DP-1".into(), std::path::PathBuf::from("/fake.png"))];
+    state.current_monitor_idx = 0;
+    state.cycle_monitor_wallpaper();
+    assert_eq!(state.current_monitor_idx, 0);
+
+    // 3. Overflow index wrap-around: current_monitor_idx starting beyond active_monitors.len()
+    state.active_monitors = vec![
+        ("DP-1".into(), std::path::PathBuf::from("/a.png")),
+        ("HDMI-1".into(), std::path::PathBuf::from("/b.png")),
+    ];
+    state.current_monitor_idx = 100;
+    state.cycle_monitor_wallpaper(); // (100 + 1) % 2 == 1
+    assert_eq!(state.current_monitor_idx, 1);
+}
+
+#[test]
+fn test_stress_wallpaper_input_modal_typing_and_backspacing() {
+    let mut state = AppState::new(AppConfig::default());
+    state.open_wallpaper_input();
+    assert!(state.wallpaper_input.is_some());
+
+    // Type 10,000 characters
+    for i in 0..10_000 {
+        let ch = (b'a' + (i % 26) as u8) as char;
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char(ch),
+        ));
+    }
+    assert_eq!(state.wallpaper_input.as_ref().unwrap().input.len(), 10_000);
+
+    // Navigate Left 5,000 times
+    for _ in 0..5_000 {
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Left,
+        ));
+    }
+    assert_eq!(state.wallpaper_input.as_ref().unwrap().cursor_pos, 5_000);
+
+    // Hit Home
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Home,
+    ));
+    assert_eq!(state.wallpaper_input.as_ref().unwrap().cursor_pos, 0);
+
+    // Delete at index 0 1,000 times
+    for _ in 0..1_000 {
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Delete,
+        ));
+    }
+    assert_eq!(state.wallpaper_input.as_ref().unwrap().input.len(), 9_000);
+
+    // Hit End
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::End,
+    ));
+    assert_eq!(state.wallpaper_input.as_ref().unwrap().cursor_pos, 9_000);
+
+    // Backspace 15,000 times (more than length) -> cursor must stay at 0, no panic
+    for _ in 0..15_000 {
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Backspace,
+        ));
+    }
+    assert_eq!(state.wallpaper_input.as_ref().unwrap().cursor_pos, 0);
+    assert!(state.wallpaper_input.as_ref().unwrap().input.is_empty());
+}
+
+#[test]
+fn test_cyrillic_and_emoji_modal_input_utf8_boundaries() {
+    let mut state = AppState::new(AppConfig::default());
+    state.open_wallpaper_input();
+
+    // Type Russian word "обои"
+    for c in "обои".chars() {
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char(c),
+        ));
+    }
+    let input_state = state.wallpaper_input.as_ref().unwrap();
+    assert_eq!(input_state.input, "обои");
+    assert_eq!(input_state.cursor_pos, "обои".len());
+
+    // Navigate Left twice
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Left,
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Left,
+    ));
+    let cur = state.wallpaper_input.as_ref().unwrap().cursor_pos;
+    assert!(
+        state
+            .wallpaper_input
+            .as_ref()
+            .unwrap()
+            .input
+            .is_char_boundary(cur)
+    );
+
+    // Backspace removes one char safely
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Backspace,
+    ));
+    let input_state2 = state.wallpaper_input.as_ref().unwrap();
+    assert_eq!(input_state2.input, "оои");
+    assert!(input_state2.input.is_char_boundary(input_state2.cursor_pos));
+}
+
+#[test]
+fn test_stress_fuzzing_tui_key_router() {
+    let mut state = AppState::new(AppConfig::default());
+
+    let strange_keys = [
+        crossterm::event::KeyCode::F(1),
+        crossterm::event::KeyCode::F(12),
+        crossterm::event::KeyCode::Null,
+        crossterm::event::KeyCode::PageUp,
+        crossterm::event::KeyCode::PageDown,
+        crossterm::event::KeyCode::Insert,
+        crossterm::event::KeyCode::BackTab,
+        crossterm::event::KeyCode::Char('\0'),
+        crossterm::event::KeyCode::Char('я'),
+        crossterm::event::KeyCode::Char('🚀'),
+    ];
+
+    for i in 0..5_000 {
+        let key = strange_keys[i % strange_keys.len()];
+        state.handle_key(crossterm::event::KeyEvent::from(key));
+    }
+    assert!(state.is_running);
+}
+
+#[test]
+fn test_settings_esc_rolls_back_changes_and_respects_empty_programs() {
+    let initial_config = AppConfig {
+        language: crate::config::Language::Ru,
+        tui_theme: crate::config::TuiTheme::Dark,
+        enabled_programs: Vec::new(),
+        ..Default::default()
+    };
+    let mut state = AppState::new(initial_config);
+    // Empty enabled_programs must keep all programs disabled in TUI
+    assert!(state.programs.iter().all(|p| !p.enabled));
+
+    // Open settings wizard from main TUI
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('s'),
+    ));
+    assert!(state.is_wizard);
+
+    // Select English (index 1) on Language step
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Down,
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    assert_eq!(state.config.language, crate::config::Language::En);
+
+    // Move to Appearance and select Light theme (index 1)
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Right,
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Down,
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    assert_eq!(state.config.tui_theme, crate::config::TuiTheme::Light);
+    assert!(!state.is_dark_mode());
+
+    // Press Esc -> must cancel and roll back language & theme
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Esc,
+    ));
+    assert!(!state.is_wizard);
+    assert_eq!(state.config.language, crate::config::Language::Ru);
+    assert_eq!(state.config.tui_theme, crate::config::TuiTheme::Dark);
+    assert!(state.is_dark_mode());
+}
+
+#[test]
+fn test_render_palette_narrow_and_scrolling_modal_input() {
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    let config = AppConfig {
+        language: crate::config::Language::Ru,
+        ..Default::default()
+    };
+    let mut state = AppState::new(config);
+    let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
+    state.palette = Some(GeneratedPalette::from_seed_color(seed));
+    state.wallpaper_path = Some("/home/user/very/long/path/to/wallpapers/nature.png".into());
+    state.open_wallpaper_input();
+    if let Some(ref mut inp) = state.wallpaper_input {
+        inp.input =
+            "/home/user/extremely/long/nested/directory/structure/wallpaper_final_v2.png".into();
+        inp.cursor_pos = inp.input.len();
+    }
+
+    terminal
+        .draw(|f| {
+            views::render_palette(f, f.area(), &state);
+        })
+        .unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let full_text: String = (0..24)
+        .flat_map(|y| (0..80).map(move |x| buffer[(x, y)].symbol()))
+        .collect();
+    assert!(
+        full_text.contains("█"),
+        "Horizontally scrolled modal must keep cursor visible"
+    );
+    assert!(
+        full_text.contains("wallpaper_final_v2.png"),
+        "Tail of long path around cursor must be visible"
+    );
+}
+
+#[cfg(feature = "registry")]
+fn make_mock_registry_service(
+    suffix: &str,
+    responses: std::collections::HashMap<String, std::result::Result<String, String>>,
+) -> (
+    std::sync::Arc<dyn crate::registry::RegistryOps>,
+    std::path::PathBuf,
+) {
+    let base = std::env::temp_dir().join(format!(
+        "termonet_tui_reg_{}_{}",
+        suffix,
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let paths = crate::registry::RegistryPaths {
+        repos_dir: base.join("repos"),
+        rules_dir: base.join("rules"),
+        templates_dir: base.join("templates"),
+        cache_dir: base.join("cache"),
+        installed_file: base.join("installed.toml"),
+        state_file: base.join("state.toml"),
+    };
+
+    struct MapTransport(std::collections::HashMap<String, std::result::Result<String, String>>);
+    impl crate::registry::RegistryTransport for MapTransport {
+        fn fetch_text(&self, url: &str, _max_bytes: usize) -> Result<String> {
+            match self.0.get(url) {
+                Some(Ok(body)) => Ok(body.clone()),
+                Some(Err(msg)) => Err(crate::error::TermonetError::Registry(msg.clone())),
+                None => Err(crate::error::TermonetError::Registry(format!(
+                    "mock 404: {url}"
+                ))),
+            }
+        }
+    }
+
+    let svc = crate::registry::RegistryService::with_paths_and_transport(
+        paths,
+        MapTransport(responses),
+        "1.6.0".into(),
+    );
+    svc.ensure_default_repo_config().unwrap();
+    (std::sync::Arc::new(svc), base)
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_wizard_programs_shows_catalog_and_offline_notice_when_empty() {
+    let (svc, base) = make_mock_registry_service(
+        "wiz_offline",
+        [(
+            format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+            Err("network unreachable".to_string()),
+        )]
+        .into_iter()
+        .collect(),
+    );
+
+    let config = AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    };
+    let mut state = AppState::new_wizard(config);
+    state.set_registry(svc);
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('4'),
+    ));
+
+    assert!(state.registry_notice.is_some());
+
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| views::render_wizard(f, f.area(), &state))
+        .unwrap();
+
+    let buf = terminal.backend().buffer();
+    let text: String = (0..30)
+        .flat_map(|y| (0..100).map(move |x| buf[(x, y)].symbol()))
+        .collect();
+    assert!(
+        text.contains("network") || text.contains("offline") || text.contains("unavailable"),
+        "Expected offline notice on WizardStep::Programs, got:\n{text}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_wizard_finish_stays_open_and_preserves_config_on_download_failure() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_tui_wiz_fail_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let rule_txt = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\n";
+    let manifest = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(rule_txt.as_bytes()),
+        crate::registry::sha256_hex(b"# termonet-version: 1\n")
+    );
+    // Rule/template URLs intentionally missing -> simulated download failure
+    let (svc, base) = make_mock_registry_service(
+        "wiz_fail",
+        [(
+            format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+            Ok(manifest),
+        )]
+        .into_iter()
+        .collect(),
+    );
+
+    let config = AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    };
+    let mut state = AppState::new_wizard(config);
+    state.custom_config_path = Some(cfg_path.clone());
+    state.set_registry(svc);
+    state.enter_wizard_programs_step();
+
+    // Toggle Foot in wizard
+    if let Some(ref mut w) = state.wizard_state {
+        w.step = WizardStep::Programs;
+        w.selected_idx = 0;
+    }
+    state.toggle_wizard_option();
+
+    // Attempt Finish -> download fails -> wizard MUST stay open and config MUST NOT be saved
+    let res = state.finish_wizard();
+    assert!(res.is_err());
+    assert!(state.is_wizard);
+    assert!(state.status_is_error);
+    assert!(!cfg_path.exists());
+
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_wizard_uncheck_installed_only_updates_enabled_programs() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_tui_wiz_uncheck_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let rule_txt = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\n";
+    let tmpl_txt = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let manifest = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(rule_txt.as_bytes()),
+        crate::registry::sha256_hex(tmpl_txt.as_bytes()),
+    );
+    let (svc, base) = make_mock_registry_service(
+        "wiz_uncheck",
+        [
+            (
+                format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(manifest),
+            ),
+            (
+                format!("{}/rules/foot.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(rule_txt.to_string()),
+            ),
+            (
+                format!("{}/templates/foot.tmpl", crate::registry::OFFICIAL_REPO_URL),
+                Ok(tmpl_txt.to_string()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    svc.sync_indexes().unwrap();
+    let prep = svc.prepare_install(&["foot".into()], false).unwrap();
+    svc.commit_install(&prep, false, false).unwrap();
+
+    let config = AppConfig {
+        language: crate::config::Language::En,
+        enabled_programs: vec!["foot".into()],
+        ..Default::default()
+    };
+    let mut state = AppState::new(config);
+    state.custom_config_path = Some(cfg_path.clone());
+    state.set_registry(svc.clone());
+    state.open_settings();
+    state.enter_wizard_programs_step();
+
+    // Uncheck installed program in wizard
+    if let Some(ref mut w) = state.wizard_state {
+        w.step = WizardStep::Programs;
+        w.selected_idx = 0;
+    }
+    state.toggle_wizard_option();
+    state.finish_wizard().unwrap();
+
+    assert!(!state.is_wizard);
+    assert!(state.config.enabled_programs.is_empty());
+    assert!(
+        base.join("rules").join("foot.toml").exists(),
+        "Unchecking in wizard must NOT delete downloaded files"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_step_programs_renders_installed_available_update_and_local_badges() {
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.programs = vec![
+        ProgramItem {
+            id: "kitty".into(),
+            name: "Kitty".into(),
+            output_path: "~/.config/kitty/colors.conf".into(),
+            enabled: true,
+            reload_cmd: None,
+            reload_desc: None,
+            hook_enabled: false,
+            rule: None,
+            catalog_status: Some(crate::registry::CatalogStatus::Installed {
+                repo: "official".into(),
+                update_available: Some((3, 5)),
+                locally_modified: false,
+            }),
+        },
+        ProgramItem {
+            id: "foot".into(),
+            name: "Foot".into(),
+            output_path: "[official]".into(),
+            enabled: false,
+            reload_cmd: None,
+            reload_desc: None,
+            hook_enabled: false,
+            rule: None,
+            catalog_status: Some(crate::registry::CatalogStatus::Available {
+                repo: "official".into(),
+                compatible: true,
+            }),
+        },
+        ProgramItem {
+            id: "mycustom".into(),
+            name: "MyCustom".into(),
+            output_path: "~/.config/custom.conf".into(),
+            enabled: false,
+            reload_cmd: None,
+            reload_desc: None,
+            hook_enabled: false,
+            rule: None,
+            catalog_status: Some(crate::registry::CatalogStatus::LocalCustom),
+        },
+    ];
+
+    let backend = TestBackend::new(110, 20);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| views::render_programs(f, f.area(), &state))
+        .unwrap();
+
+    let buf = terminal.backend().buffer();
+    let text: String = (0..20)
+        .flat_map(|y| (0..110).map(move |x| buf[(x, y)].symbol()))
+        .collect();
+    assert!(text.contains("[✔]"));
+    assert!(text.contains("[↓]"));
+    assert!(text.contains("v3"));
+    assert!(text.contains("[local]"));
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_step_programs_install_modal_shows_reload_cmd_warning_and_aborts_on_esc() {
+    let rule_txt = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\ntarget_config = \"~/.config/foot/foot.ini\"\nreload_cmd = \"killall -SIGUSR1 foot\"\n";
+    let tmpl_txt = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let manifest = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(rule_txt.as_bytes()),
+        crate::registry::sha256_hex(tmpl_txt.as_bytes()),
+    );
+    let (svc, base) = make_mock_registry_service(
+        "step_modal",
+        [
+            (
+                format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(manifest),
+            ),
+            (
+                format!("{}/rules/foot.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(rule_txt.to_string()),
+            ),
+            (
+                format!("{}/templates/foot.tmpl", crate::registry::OFFICIAL_REPO_URL),
+                Ok(tmpl_txt.to_string()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    svc.sync_indexes().unwrap();
+
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.set_registry(svc);
+    state.refresh_catalog();
+    state.current_step = Step::Programs;
+    state.selected_program_idx = 0;
+
+    // Space on uninstalled [↓] opens confirmation warning modal
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    assert!(state.confirm_modal.is_some());
+
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| views::render_programs(f, f.area(), &state))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    let text: String = (0..30)
+        .flat_map(|y| (0..100).map(move |x| buf[(x, y)].symbol()))
+        .collect();
+    assert!(text.contains("killall -SIGUSR1 foot"));
+
+    // Esc aborts install without writing files
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Esc,
+    ));
+    assert!(state.confirm_modal.is_none());
+    assert!(!base.join("rules").join("foot.toml").exists());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_wizard_finish_opens_install_warning_modal_and_commits_on_confirm() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_tui_wiz_modal_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let rule_txt = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\nreload_cmd = \"killall -SIGUSR1 foot\"\n";
+    let tmpl_txt = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let manifest = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(rule_txt.as_bytes()),
+        crate::registry::sha256_hex(tmpl_txt.as_bytes()),
+    );
+    let (svc, base) = make_mock_registry_service(
+        "wiz_modal",
+        [
+            (
+                format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(manifest),
+            ),
+            (
+                format!("{}/rules/foot.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(rule_txt.to_string()),
+            ),
+            (
+                format!("{}/templates/foot.tmpl", crate::registry::OFFICIAL_REPO_URL),
+                Ok(tmpl_txt.to_string()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    svc.sync_indexes().unwrap();
+
+    let mut state = AppState::new_wizard(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.custom_config_path = Some(cfg_path.clone());
+    state.set_registry(svc);
+    state.enter_wizard_programs_step();
+    if let Some(ref mut w) = state.wizard_state {
+        w.step = WizardStep::Programs;
+        w.selected_idx = 0;
+    }
+    state.toggle_wizard_option();
+
+    // Wizard Step::Programs renders clean [✔] checkbox and [↓ install · official] badge (never [↓✔])
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal
+        .draw(|f| views::render_wizard(f, f.area(), &state))
+        .unwrap();
+    let wiz_buf = terminal.backend().buffer();
+    let wiz_text: String = (0..30)
+        .flat_map(|y| (0..100).map(move |x| wiz_buf[(x, y)].symbol()))
+        .collect();
+    assert!(wiz_text.contains("[✔]"));
+    assert!(wiz_text.contains("[↓ install · official]"));
+    assert!(!wiz_text.contains("[↓✔]"));
+
+    // Finish opens modal first, writing nothing until confirmed
+    state.finish_wizard().unwrap();
+    assert!(state.confirm_modal.is_some());
+    assert!(state.is_wizard);
+    assert!(!base.join("rules").join("foot.toml").exists());
+    assert!(!cfg_path.exists());
+
+    // Wizard renderer draws structured confirm modal with localized labels and hook warning
+    terminal
+        .draw(|f| views::render_wizard(f, f.area(), &state))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    let rendered: String = (0..30)
+        .flat_map(|y| (0..100).map(move |x| buf[(x, y)].symbol()))
+        .collect();
+    assert!(rendered.contains("▸ Foot"));
+    assert!(rendered.contains("Output:"));
+    assert!(rendered.contains("Hook:"));
+    assert!(rendered.contains("killall -SIGUSR1 foot"));
+    assert!(!rendered.contains("output_path:"));
+    assert!(!rendered.contains("WARNING reload_cmd:"));
+
+    // Scrolling inside confirm modal works without closing it
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Down,
+    ));
+    assert_eq!(state.confirm_modal.as_ref().map(|m| m.scroll), Some(1));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Up,
+    ));
+    assert_eq!(state.confirm_modal.as_ref().map(|m| m.scroll), Some(0));
+
+    // Esc aborts back to wizard without writing
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Esc,
+    ));
+    assert!(state.confirm_modal.is_none());
+    assert!(state.is_wizard);
+    assert!(!base.join("rules").join("foot.toml").exists());
+
+    // Re-open and confirm with 'y' -> commits install, saves config, and exits wizard
+    state.finish_wizard().unwrap();
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    assert!(state.confirm_modal.is_none());
+    assert!(!state.is_wizard);
+    assert!(base.join("rules").join("foot.toml").exists());
+    assert!(cfg_path.exists());
+
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_stress_tui_narrow_terminal_and_modals_no_panic() {
+    let mut state = AppState::new(AppConfig::default());
+    state.current_step = Step::Programs;
+    #[cfg(feature = "registry")]
+    {
+        state.confirm_modal = Some(crate::tui::app::ConfirmModalState {
+            title: "Confirm Install".into(),
+            warning_lines: vec![
+                "Line 1: VERY LONG WARNING LINE THAT EXCEEDS TERMINAL WIDTH SIGNIFICANTLY 1234567890"
+                    .into(),
+                "WARNING reload_cmd: killall -SIGUSR1 foot".into(),
+            ],
+            action: crate::tui::app::ConfirmAction::RemoveProgram { id: "foot".into() },
+            scroll: 0,
+            default_cancel: false,
+            focus_cancel: false,
+        });
+
+        let mut term_ok = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term_ok
+            .draw(|f| views::render_programs(f, f.area(), &state))
+            .unwrap();
+
+        for (w, h) in [(0, 0), (1, 1), (10, 5), (30, 10)] {
+            let mut term_narrow = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let narrow_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = term_narrow.draw(|f| views::render_programs(f, f.area(), &state));
+            }));
+            assert!(
+                narrow_res.is_ok(),
+                "render_confirm_modal on {w}x{h} terminal must not panic"
+            );
+        }
+    }
+
+    let mut empty_state = AppState::new(AppConfig::default());
+    empty_state.programs.clear();
+    empty_state.current_step = Step::Programs;
+    for code in [
+        crossterm::event::KeyCode::Up,
+        crossterm::event::KeyCode::Down,
+        crossterm::event::KeyCode::Char(' '),
+        crossterm::event::KeyCode::Char('u'),
+        crossterm::event::KeyCode::Char('d'),
+        crossterm::event::KeyCode::Delete,
+        crossterm::event::KeyCode::Enter,
+    ] {
+        empty_state.handle_key(crossterm::event::KeyEvent::from(code));
+    }
+
+    let wiz_state = AppState::new_wizard(AppConfig::default());
+    for (w, h) in [(0, 0), (1, 1), (10, 5), (20, 6)] {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| views::render_wizard(f, f.area(), &wiz_state))
+            .unwrap();
+        t.draw(|f| views::render_palette(f, f.area(), &state))
+            .unwrap();
+        t.draw(|f| views::render_hooks(f, f.area(), &state))
+            .unwrap();
+        t.draw(|f| views::render_apply(f, f.area(), &state))
+            .unwrap();
+        t.draw(|f| views::render_header(f, f.area(), &state))
+            .unwrap();
+    }
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_stress_tui_wizard_finish_partial_write_failure_and_deleted_rule_visibility() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_tui_partial_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let r1 = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\n";
+    let t1 = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let manifest = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\ndescription_ru = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(r1.as_bytes()),
+        crate::registry::sha256_hex(t1.as_bytes()),
+    );
+    let (svc, base) = make_mock_registry_service(
+        "tui_partial",
+        [
+            (
+                format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(manifest),
+            ),
+            (
+                format!("{}/rules/foot.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(r1.to_string()),
+            ),
+            (
+                format!("{}/templates/foot.tmpl", crate::registry::OFFICIAL_REPO_URL),
+                Ok(t1.to_string()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    svc.sync_indexes().unwrap();
+
+    let cfg_dir_blocker = temp_dir.join("config_is_dir.toml");
+    std::fs::create_dir_all(&cfg_dir_blocker).unwrap();
+
+    let mut state = AppState::new_wizard(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.custom_config_path = Some(cfg_dir_blocker);
+    state.set_registry(svc);
+    state.enter_wizard_programs_step();
+
+    if let Some(ref mut w) = state.wizard_state {
+        w.step = WizardStep::Programs;
+        w.selected_idx = 0;
+    }
+    state.toggle_wizard_option();
+
+    state.finish_wizard().unwrap();
+    assert!(state.confirm_modal.is_some());
+    assert!(state.is_wizard);
+    assert!(!base.join("rules").join("foot.toml").exists());
+
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    assert!(state.confirm_modal.is_none());
+    assert!(state.is_wizard);
+    assert!(state.status_is_error);
+    assert!(base.join("installed.toml").exists());
+    assert!(base.join("rules").join("foot.toml").exists());
+
+    // Manual deletion of rules/foot.toml reconciles installed.toml cleanly back to Available
+    std::fs::remove_file(base.join("rules").join("foot.toml")).unwrap();
+    state.refresh_catalog();
+    assert!(state.programs.iter().any(|p| {
+        p.id == "foot"
+            && matches!(
+                p.catalog_status,
+                Some(crate::registry::CatalogStatus::Available { .. })
+            )
+    }));
+    assert!(state.wizard_state.as_ref().is_some_and(|w| {
+        w.catalog.iter().any(|c| {
+            c.id == "foot" && matches!(c.status, crate::registry::CatalogStatus::Available { .. })
+        })
+    }));
+
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_stress_tui_force_update_modal_with_errors_status_flag() {
+    let base = std::env::temp_dir().join(format!("termonet_tui_force_err_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let paths = crate::registry::RegistryPaths {
+        repos_dir: base.join("repos"),
+        rules_dir: base.join("rules"),
+        templates_dir: base.join("templates"),
+        cache_dir: base.join("cache"),
+        installed_file: base.join("installed.toml"),
+        state_file: base.join("state.toml"),
+    };
+
+    let r1 = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\n";
+    let t1 = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let m1 = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\ndescription_ru = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(r1.as_bytes()),
+        crate::registry::sha256_hex(t1.as_bytes()),
+    );
+
+    #[derive(Clone)]
+    struct SharedMock(
+        std::sync::Arc<
+            std::sync::Mutex<
+                std::collections::HashMap<String, std::result::Result<String, String>>,
+            >,
+        >,
+    );
+    impl crate::registry::RegistryTransport for SharedMock {
+        fn fetch_text(&self, url: &str, _max_bytes: usize) -> Result<String> {
+            let g = self.0.lock().unwrap();
+            match g.get(url) {
+                Some(Ok(body)) => Ok(body.clone()),
+                Some(Err(msg)) => Err(crate::error::TermonetError::Registry(msg.clone())),
+                None => Err(crate::error::TermonetError::Registry(format!("404: {url}"))),
+            }
+        }
+    }
+
+    let mut map = std::collections::HashMap::new();
+    map.insert(
+        format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+        Ok(m1),
+    );
+    map.insert(
+        format!("{}/rules/foot.toml", crate::registry::OFFICIAL_REPO_URL),
+        Ok(r1.to_string()),
+    );
+    map.insert(
+        format!("{}/templates/foot.tmpl", crate::registry::OFFICIAL_REPO_URL),
+        Ok(t1.to_string()),
+    );
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(map));
+    let svc = std::sync::Arc::new(crate::registry::RegistryService::with_paths_and_transport(
+        paths.clone(),
+        SharedMock(std::sync::Arc::clone(&shared)),
+        "1.6.0".into(),
+    ));
+    svc.ensure_default_repo_config().unwrap();
+    svc.sync_indexes().unwrap();
+    svc.install_programs(&["foot".into()], false, false)
+        .unwrap();
+
+    let r2 = "version = 2\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\n";
+    let m2 = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\ndescription_ru = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 2\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(r2.as_bytes()),
+        crate::registry::sha256_hex(t1.as_bytes()),
+    );
+    {
+        let mut g = shared.lock().unwrap();
+        g.insert(
+            format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+            Ok(m2),
+        );
+        g.insert(
+            format!("{}/rules/foot.toml", crate::registry::OFFICIAL_REPO_URL),
+            Err("500 internal server error".into()),
+        );
+    }
+    std::fs::write(paths.templates_dir.join("foot.tmpl"), "modified\n").unwrap();
+
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.set_registry(svc);
+    state.refresh_catalog();
+    state.current_step = Step::Programs;
+
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('u'),
+    ));
+    assert!(state.confirm_modal.is_some());
+
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    assert!(state.confirm_modal.is_none());
+    assert!(state.status_is_error);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(not(feature = "images"))]
+#[test]
+fn test_wizard_environment_shows_no_backends_notice_without_images() {
+    let backend = TestBackend::new(110, 30);
+    let mut terminal = Terminal::new(backend).unwrap();
+
+    let mut state = AppState::new_wizard(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    if let Some(ref mut w) = state.wizard_state {
+        w.step = WizardStep::Environment;
+        w.env_substep = EnvSubStep::ServerAndBackend;
+    }
+
+    terminal
+        .draw(|f| views::render_wizard(f, f.area(), &state))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    let text: String = (0..30)
+        .flat_map(|y| (0..110).map(move |x| buf[(x, y)].symbol()))
+        .collect();
+    let t = crate::i18n::get_translations(crate::config::Language::En);
+    assert!(
+        text.contains(t.wizard_no_backends_notice),
+        "Expected empty backend notice in wizard without images, got:\n{text}"
+    );
+}
+
+#[test]
+fn test_key_event_kind_filter_ignores_release() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+
+    let mut state = AppState::new(AppConfig::default());
+    state.programs = vec![
+        ProgramItem {
+            id: "a".into(),
+            name: "A".into(),
+            output_path: "p1".into(),
+            enabled: false,
+            reload_cmd: None,
+            reload_desc: None,
+            hook_enabled: false,
+            rule: None,
+            catalog_status: None,
+        },
+        ProgramItem {
+            id: "b".into(),
+            name: "B".into(),
+            output_path: "p2".into(),
+            enabled: false,
+            reload_cmd: None,
+            reload_desc: None,
+            hook_enabled: false,
+            rule: None,
+            catalog_status: None,
+        },
+    ];
+
+    // Release on Right must not advance step
+    state.handle_key(KeyEvent {
+        code: KeyCode::Right,
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Release,
+        state: KeyEventState::NONE,
+    });
+    assert_eq!(state.current_step, Step::Palette);
+
+    // Repeat on Down is allowed for list navigation
+    state.current_step = Step::Programs;
+    state.handle_key(KeyEvent {
+        code: KeyCode::Down,
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Repeat,
+        state: KeyEventState::NONE,
+    });
+    assert_eq!(state.selected_program_idx, 1);
+
+    // Repeat on Space must NOT toggle program selection
+    state.handle_key(KeyEvent {
+        code: KeyCode::Char(' '),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Repeat,
+        state: KeyEventState::NONE,
+    });
+    assert!(!state.programs[1].enabled);
+
+    // Release on Space must NOT toggle program selection
+    state.handle_key(KeyEvent {
+        code: KeyCode::Char(' '),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Release,
+        state: KeyEventState::NONE,
+    });
+    assert!(!state.programs[1].enabled);
+
+    // Press on Space toggles program selection
+    state.handle_key(KeyEvent {
+        code: KeyCode::Char(' '),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    });
+    assert!(state.programs[1].enabled);
+}
+
+#[test]
+fn test_wallpaper_modal_renders_when_palette_is_none() {
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.palette = None;
+    state.open_wallpaper_input();
+
+    let backend = TestBackend::new(90, 24);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| views::render_palette(f, f.area(), &state))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    let text: String = (0..24)
+        .flat_map(|y| (0..90).map(move |x| buf[(x, y)].symbol()))
+        .collect();
+    let t = get_translations(crate::config::Language::En);
+    assert!(
+        text.contains(t.wallpaper_input_title.trim()),
+        "Modal title must render even when palette is None, got:\n{text}"
+    );
+}
+
+#[test]
+fn test_apply_theme_collects_errors_honors_custom_config_and_skips_state_on_partial_failure() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_partial_apply_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let cfg_path = temp_dir.join("config.toml");
+    let state_path = temp_dir.join("state.toml");
+    std::fs::write(
+        temp_dir.join("good.tmpl"),
+        "fg = {{ active.primary.hex }}\n",
+    )
+    .unwrap();
+
+    let good_rule = crate::template::ProgramRule {
+        id: "good".into(),
+        version: 1,
+        name: "Good".into(),
+        template: "good.tmpl".into(),
+        output_path: temp_dir.join("good-colors.conf"),
+        target_config: None,
+        import_line: None,
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: None,
+    };
+    let bad_rule = crate::template::ProgramRule {
+        id: "bad".into(),
+        version: 1,
+        name: "Bad".into(),
+        template: "missing.tmpl".into(),
+        output_path: temp_dir.join("bad-colors.conf"),
+        target_config: None,
+        import_line: None,
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: None,
+    };
+
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.custom_config_path = Some(cfg_path.clone());
+    state.custom_state_path = Some(state_path.clone());
+    state.custom_templates_dir = Some(temp_dir.clone());
+    state.wallpaper_path = Some(temp_dir.join("wall.png").display().to_string());
+    let seed = material_colors::color::Rgb::new(0x11, 0x44, 0x88);
+    state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+    state.programs = vec![
+        ProgramItem {
+            id: "bad".into(),
+            name: "Bad".into(),
+            output_path: temp_dir.join("bad-colors.conf").display().to_string(),
+            enabled: true,
+            reload_cmd: None,
+            reload_desc: None,
+            hook_enabled: false,
+            rule: Some(bad_rule),
+            catalog_status: None,
+        },
+        ProgramItem {
+            id: "good".into(),
+            name: "Good".into(),
+            output_path: temp_dir.join("good-colors.conf").display().to_string(),
+            enabled: true,
+            reload_cmd: None,
+            reload_desc: None,
+            hook_enabled: false,
+            rule: Some(good_rule),
+            catalog_status: None,
+        },
+    ];
+
+    let res = state.apply_theme();
+    assert!(res.is_err(), "Partial rule failure must return Err");
+    assert!(
+        temp_dir.join("good-colors.conf").exists(),
+        "Valid rule after failing rule must still be applied"
+    );
+    assert!(cfg_path.exists(), "custom_config_path must be saved");
+    assert!(
+        !state_path.exists(),
+        "state.toml must NOT be updated on partial rule failure"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_confirm_modal_defaults_cancel_for_yellow_hooks_and_shows_actual_template() {
+    let rule_txt = "version = 1\nname = \"CustomApp\"\ntemplate = \"custom-app.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\nreload_cmd = \"systemctl --user restart customapp\"\n";
+    let tmpl_txt = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let manifest = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"customapp\"\nname = \"CustomApp\"\ncategory = \"terminal\"\ndescription = \"Custom\"\ndescription_ru = \"Custom\"\nrule = \"rules/customapp.toml\"\ntemplate = \"templates/custom-app.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(rule_txt.as_bytes()),
+        crate::registry::sha256_hex(tmpl_txt.as_bytes()),
+    );
+    let (svc, base) = make_mock_registry_service(
+        "yellow_modal",
+        [
+            (
+                format!("{}/registry.toml", crate::registry::OFFICIAL_REPO_URL),
+                Ok(manifest),
+            ),
+            (
+                format!(
+                    "{}/rules/customapp.toml",
+                    crate::registry::OFFICIAL_REPO_URL
+                ),
+                Ok(rule_txt.to_string()),
+            ),
+            (
+                format!(
+                    "{}/templates/custom-app.tmpl",
+                    crate::registry::OFFICIAL_REPO_URL
+                ),
+                Ok(tmpl_txt.to_string()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    svc.sync_indexes().unwrap();
+
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    let cfg_dir = base.join("cfg");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    state.custom_config_path = Some(cfg_dir.join("config.toml"));
+    state.set_registry(svc);
+    state.refresh_catalog();
+    state.current_step = Step::Programs;
+    state.selected_program_idx = 0;
+
+    // Opening install modal for Yellow hook defaults focus to Cancel
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    let modal = state.confirm_modal.as_ref().expect("confirm modal opened");
+    assert!(modal.default_cancel);
+    assert!(modal.focus_cancel);
+
+    // Enter while focused on Cancel must cancel without installing
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert!(state.confirm_modal.is_none());
+    assert!(!base.join("installed.toml").exists());
+
+    // Reopen, toggle focus to Confirm with Left, and press Enter to install
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char(' '),
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Left,
+    ));
+    assert!(!state.confirm_modal.as_ref().unwrap().focus_cancel);
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert!(base.join("installed.toml").exists());
+
+    // Trigger remove modal and check actual rule.template filename is shown (note normalize sets template to <id>.tmpl unless local custom, test both or check rule.template)
+    std::fs::write(
+        base.join("rules").join("customapp.toml"),
+        "version = 1\nname = \"CustomApp\"\ntemplate = \"custom-real.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\n",
+    )
+    .unwrap();
+    state.refresh_catalog();
+    state.trigger_remove_program();
+    let rm_modal = state.confirm_modal.as_ref().unwrap();
+    assert!(
+        rm_modal
+            .warning_lines
+            .iter()
+            .any(|l| l.contains("templates/custom-real.tmpl")),
+        "Remove modal must show actual template filename: {:?}",
+        rm_modal.warning_lines
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_wizard_scroll_offset_accounts_for_registry_notice_and_saturates() {
+    let mut state = AppState::new_wizard(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.registry_notice = Some("Offline notice".into());
+    if let Some(ref mut w) = state.wizard_state {
+        w.step = WizardStep::Programs;
+        w.catalog = (0..12)
+            .map(|i| crate::registry::CatalogEntry {
+                id: format!("app{i:02}"),
+                name: format!("App{i:02}"),
+                category: "terminal".into(),
+                description: String::new(),
+                description_ru: String::new(),
+                status: crate::registry::CatalogStatus::LocalCustom,
+                output_path: Some("~/.config/app/c".into()),
+                target_config: None,
+                reload_cmd: None,
+                min_termonet_version: None,
+            })
+            .collect();
+        w.selected_idx = 0;
+    }
+
+    // First item at idx 0 on a 10-row terminal with notice must remain visible
+    let backend = TestBackend::new(80, 10);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| views::render_wizard(f, f.area(), &state))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    let text_top: String = (0..10)
+        .flat_map(|y| (0..80).map(move |x| buf[(x, y)].symbol()))
+        .collect();
+    assert!(
+        text_top.contains("App00"),
+        "Top item must be visible when notice is present:\n{text_top}"
+    );
+
+    // Moving cursor near bottom on narrow 9-row height must scroll last item into view cleanly
+    if let Some(ref mut w) = state.wizard_state {
+        w.selected_idx = 11;
+    }
+    let backend2 = TestBackend::new(80, 9);
+    let mut terminal2 = Terminal::new(backend2).unwrap();
+    terminal2
+        .draw(|f| views::render_wizard(f, f.area(), &state))
+        .unwrap();
+    let buf2 = terminal2.backend().buffer();
+    let text_bottom: String = (0..9)
+        .flat_map(|y| (0..80).map(move |x| buf2[(x, y)].symbol()))
+        .collect();
+    assert!(
+        text_bottom.contains("App11"),
+        "Selected last item must be scrolled into view cleanly:\n{text_bottom}"
+    );
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_async_registry_worker_polls_without_blocking() {
+    let (svc, base) = make_mock_registry_service("async_poll", std::collections::HashMap::new());
+    let mut state = AppState::new_wizard(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.async_registry = true;
+    state.set_registry(svc);
+    state.enter_wizard_programs_step();
+    assert!(state.has_active_background_task());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while state.has_active_background_task() && std::time::Instant::now() < deadline {
+        if state.poll_background_tasks() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!state.has_active_background_task());
+    assert!(state.registry_notice.is_some());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
