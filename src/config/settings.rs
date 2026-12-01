@@ -164,10 +164,6 @@ pub enum WallpaperBackend {
 /// Current configuration schema version.
 const CONFIG_SCHEMA_VERSION: u32 = 3;
 
-fn default_enabled_programs() -> Vec<String> {
-    Vec::new()
-}
-
 fn default_auto_update_rules() -> bool {
     true
 }
@@ -187,7 +183,7 @@ pub struct AppConfig {
     pub wallpaper_backend: WallpaperBackend,
     #[serde(default)]
     pub primary_monitor: Option<String>,
-    #[serde(default = "default_enabled_programs")]
+    #[serde(default)]
     pub enabled_programs: Vec<String>,
     #[serde(default)]
     pub manual_wallpaper_path: Option<String>,
@@ -206,7 +202,7 @@ impl Default for AppConfig {
             display_server: DisplayServer::Wayland,
             wallpaper_backend: WallpaperBackend::Auto,
             primary_monitor: None,
-            enabled_programs: default_enabled_programs(),
+            enabled_programs: Vec::new(),
             manual_wallpaper_path: None,
             create_backups: false,
             auto_update_rules: default_auto_update_rules(),
@@ -362,13 +358,16 @@ create_backups = {create_backups}
     /// Custom minimal user configs without Termonet's generated header are left untouched.
     #[must_use]
     pub fn needs_migration(content: &str) -> bool {
-        let is_generated = content.contains("Termonet Configuration");
-        let schema_marker = format!("Schema Version: {CONFIG_SCHEMA_VERSION}");
-        (is_generated
-            && (!content.contains("create_backups")
-                || !content.contains("auto_update_rules")
-                || !content.contains(&schema_marker)))
-            || content.contains("\"alacritty\" - Alacritty terminal")
+        let header_lines: Vec<&str> = content
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .take(5)
+            .collect();
+        let is_generated = header_lines.contains(&"# Termonet Configuration");
+        let schema_marker = format!("# Schema Version: {CONFIG_SCHEMA_VERSION}");
+        let has_current_schema = header_lines.contains(&schema_marker.as_str());
+        is_generated && !has_current_schema
     }
 
     /// Loads configuration from an explicit file path.
@@ -384,25 +383,12 @@ create_backups = {create_backups}
         Ok(config)
     }
 
-    /// Saves configuration to an explicit file path, creating parent directories if needed.
+    /// Saves configuration atomically to an explicit file path, creating parent directories if needed.
     pub fn save_to_path(&self, path: &std::path::Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                TermonetError::Config(format!(
-                    "Failed to create directory {}: {}",
-                    parent.display(),
-                    e
-                ))
-            })?;
-        }
-
         let toml_string = self.to_commented_toml();
-
-        std::fs::write(path, toml_string).map_err(|e| {
-            TermonetError::Config(format!("Failed to write {}: {}", path.display(), e))
-        })?;
-
-        Ok(())
+        crate::template::backup::atomic_write_bytes(path, toml_string.as_bytes(), None).map_err(
+            |e| TermonetError::Config(format!("Failed to write {}: {}", path.display(), e)),
+        )
     }
 
     /// Loads the configuration from standard XDG path (`~/.config/termonet/config.toml`).
@@ -411,13 +397,17 @@ create_backups = {create_backups}
     /// with the latest parameters and documentation while preserving all user customizations.
     pub fn load() -> Result<Option<Self>> {
         let path = AppPaths::config_file()?;
-        if !path.exists() {
-            return Ok(None);
-        }
-
-        let content = std::fs::read_to_string(&path).map_err(|e| {
-            TermonetError::Config(format!("Failed to read {}: {}", path.display(), e))
-        })?;
+        let content = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(TermonetError::Config(format!(
+                    "Failed to read {}: {}",
+                    path.display(),
+                    e
+                )));
+            }
+        };
 
         let config: AppConfig = toml::from_str(&content).map_err(|e| {
             TermonetError::Config(format!("Failed to parse {}: {}", path.display(), e))
@@ -425,26 +415,30 @@ create_backups = {create_backups}
 
         // Automatic config evolution: migrate outdated config files seamlessly
         if Self::needs_migration(&content) {
-            let _ = config.save_to_path(&path);
+            config.save_to_path(&path)?;
         }
 
         Ok(Some(config))
     }
 
     /// Saves the configuration to standard XDG path (`~/.config/termonet/config.toml`).
-    /// Automatically creates parent directories (`templates/`, `rules/`) if missing.
+    /// Automatically creates parent directories (`templates/`, `rules/`, `repos/`) if missing.
     pub fn save(&self) -> Result<PathBuf> {
         let path = AppPaths::config_file()?;
 
-        // Initialize templates and rules subdirectories
-        if let Ok(tpl_dir) = AppPaths::templates_dir() {
-            let _ = std::fs::create_dir_all(&tpl_dir);
-        }
-        if let Ok(rules_dir) = AppPaths::rules_dir() {
-            let _ = std::fs::create_dir_all(&rules_dir);
-        }
-        if let Ok(repos_dir) = AppPaths::repos_dir() {
-            let _ = std::fs::create_dir_all(&repos_dir);
+        // Initialize templates, rules, and repos subdirectories
+        for dir in [
+            AppPaths::templates_dir()?,
+            AppPaths::rules_dir()?,
+            AppPaths::repos_dir()?,
+        ] {
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                TermonetError::Config(format!(
+                    "Failed to create directory {}: {}",
+                    dir.display(),
+                    e
+                ))
+            })?;
         }
 
         self.save_to_path(&path)?;
@@ -743,5 +737,22 @@ create_backups = true
                 "X11 backends should not include Wayland backend {wayland_only:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_needs_migration_checks_only_header_and_preserves_minimal_config() {
+        let minimal_with_body_comment =
+            "language = \"en\"\n# Termonet Configuration mentioned in body\n";
+        assert!(!AppConfig::needs_migration(minimal_with_body_comment));
+
+        let minimal_with_legacy_text =
+            "language = \"en\"\n# \"alacritty\" - Alacritty terminal note\n";
+        assert!(!AppConfig::needs_migration(minimal_with_legacy_text));
+
+        let v3_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 3\n# ==============================================================================\nlanguage = \"en\"\n";
+        assert!(!AppConfig::needs_migration(v3_header));
+
+        let v2_header = "# ==============================================================================\n# Termonet Configuration\n# Schema Version: 2\n";
+        assert!(AppConfig::needs_migration(v2_header));
     }
 }
