@@ -1,0 +1,529 @@
+#[cfg(feature = "registry")]
+use crate::TermonetError;
+use crate::cli::*;
+use crate::config::AppConfig;
+#[cfg(feature = "registry")]
+use crate::error::Result;
+#[cfg(feature = "registry")]
+use crate::registry::RegistryService;
+
+#[test]
+fn test_parse_cli_args_rejects_unknown_flags() {
+    let args = vec!["termonet".to_string(), "--unknown-flag".to_string()];
+    assert!(parse_cli_args(&args).is_err());
+
+    let typo = vec![
+        "termonet".to_string(),
+        "--theem".to_string(),
+        "dark".to_string(),
+    ];
+    assert!(parse_cli_args(&typo).is_err());
+}
+
+#[test]
+fn test_parse_cli_args_defers_reset_rules_with_backup_flags() {
+    let args = vec![
+        "termonet".to_string(),
+        "--reset-rules".to_string(),
+        "--no-backup".to_string(),
+    ];
+    assert_eq!(
+        parse_cli_args(&args).unwrap(),
+        CliAction::UpdateRules {
+            force: true,
+            no_backup: true,
+            backup: false
+        }
+    );
+
+    let args_help = vec![
+        "termonet".to_string(),
+        "--reset-rules".to_string(),
+        "--help".to_string(),
+    ];
+    assert_eq!(parse_cli_args(&args_help).unwrap(), CliAction::Exit);
+
+    for flag in ["-V", "--version"] {
+        let args_ver = vec!["termonet".to_string(), flag.to_string()];
+        assert_eq!(parse_cli_args(&args_ver).unwrap(), CliAction::Exit);
+    }
+}
+
+#[test]
+fn test_parse_cli_args_registry_commands() {
+    assert_eq!(
+        parse_cli_args(&["termonet".into(), "--list-rules".into()]).unwrap(),
+        CliAction::ListRules
+    );
+    assert_eq!(
+        parse_cli_args(&["termonet".into(), "--sync-repos".into()]).unwrap(),
+        CliAction::SyncRepos
+    );
+    assert_eq!(
+        parse_cli_args(&[
+            "termonet".into(),
+            "--install".into(),
+            "official/waybar,kitty".into(),
+            "--install".into(),
+            "rofi".into(),
+            "-y".into(),
+        ])
+        .unwrap(),
+        CliAction::Install {
+            specs: vec!["official/waybar".into(), "kitty".into(), "rofi".into()],
+            yes: true,
+            force: false,
+            no_backup: false,
+            backup: false,
+        }
+    );
+    assert_eq!(
+        parse_cli_args(&[
+            "termonet".into(),
+            "--remove-rule".into(),
+            "kitty".into(),
+            "--yes".into()
+        ])
+        .unwrap(),
+        CliAction::RemoveRule {
+            id: "kitty".into(),
+            yes: true,
+        }
+    );
+    assert_eq!(
+        parse_cli_args(&["termonet".into(), "--update-rules".into()]).unwrap(),
+        CliAction::UpdateRules {
+            force: false,
+            no_backup: false,
+            backup: false,
+        }
+    );
+    assert_eq!(
+        parse_cli_args(&["termonet".into(), "--reset-rules".into()]).unwrap(),
+        CliAction::UpdateRules {
+            force: true,
+            no_backup: false,
+            backup: true,
+        }
+    );
+}
+
+#[test]
+fn test_parse_cli_args_rejects_combining_registry_and_apply() {
+    for bad in [
+        vec!["termonet", "--install", "kitty", "--apply"],
+        vec!["termonet", "--update-rules", "--toggle-theme"],
+        vec!["termonet", "--remove-rule", "kitty", "--theme", "dark"],
+        vec!["termonet", "--install", "kitty", "--remove-rule", "rofi"],
+        vec!["termonet", "--list-rules", "--apply"],
+    ] {
+        let owned: Vec<String> = bad.into_iter().map(str::to_string).collect();
+        assert!(
+            parse_cli_args(&owned).is_err(),
+            "Expected conflict error for {owned:?}"
+        );
+    }
+}
+
+#[test]
+fn test_should_run_weekly_auto_update_excludes_toggle_and_theme() {
+    assert!(should_run_weekly_auto_update(&CliArgs {
+        apply: true,
+        ..Default::default()
+    }));
+    assert!(!should_run_weekly_auto_update(&CliArgs {
+        apply: true,
+        toggle_theme: true,
+        ..Default::default()
+    }));
+    assert!(!should_run_weekly_auto_update(&CliArgs {
+        apply: true,
+        theme: Some("dark".into()),
+        ..Default::default()
+    }));
+    assert!(!should_run_weekly_auto_update(&CliArgs::default()));
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_cli_install_aborts_without_modifying_config_on_decline_or_error() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_cli_install_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let paths = crate::registry::RegistryPaths {
+        repos_dir: temp_dir.join("repos"),
+        rules_dir: temp_dir.join("rules"),
+        templates_dir: temp_dir.join("templates"),
+        cache_dir: temp_dir.join("cache"),
+        installed_file: temp_dir.join("installed.toml"),
+        state_file: temp_dir.join("state.toml"),
+    };
+
+    struct EmptyMock;
+    impl crate::registry::RegistryTransport for EmptyMock {
+        fn fetch_text(&self, url: &str, _max_bytes: usize) -> Result<String> {
+            Err(TermonetError::Registry(format!("offline mock: {url}")))
+        }
+    }
+
+    let svc = crate::registry::RegistryService::with_paths_and_transport(
+        paths,
+        EmptyMock,
+        "1.6.0".into(),
+    );
+    svc.ensure_default_repo_config().unwrap();
+
+    let mut cfg = AppConfig::default();
+    let cfg_file = temp_dir.join("config.toml");
+    cfg.save_to_path(&cfg_file).unwrap();
+
+    let mut input = std::io::Cursor::new(b"n\n");
+    let mut output = Vec::new();
+    let res = execute_install_with_io(
+        &svc,
+        &["kitty".into()],
+        false,
+        false,
+        &mut cfg,
+        &cfg_file,
+        &mut input,
+        &mut output,
+    );
+    assert!(res.is_err());
+    let saved = AppConfig::load_from_path(&cfg_file).unwrap();
+    assert!(saved.enabled_programs.is_empty());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_cli_install_preview_warning_decline_accept_and_remove() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_install_flow_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let paths = crate::registry::RegistryPaths {
+        repos_dir: temp_dir.join("repos"),
+        rules_dir: temp_dir.join("rules"),
+        templates_dir: temp_dir.join("templates"),
+        cache_dir: temp_dir.join("cache"),
+        installed_file: temp_dir.join("installed.toml"),
+        state_file: temp_dir.join("state.toml"),
+    };
+
+    let rule_txt = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\ntarget_config = \"~/.config/foot/foot.ini\"\nreload_cmd = \"killall -SIGUSR1 foot\"\n";
+    let tmpl_txt = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let r_sha = crate::registry::sha256_hex(rule_txt.as_bytes());
+    let t_sha = crate::registry::sha256_hex(tmpl_txt.as_bytes());
+    let manifest = format!(
+        "schema_version = 1\n\n[[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{r_sha}\"\ntemplate_sha256 = \"{t_sha}\"\n"
+    );
+
+    struct ValidMock {
+        manifest: String,
+        rule: String,
+        tmpl: String,
+    }
+    impl crate::registry::RegistryTransport for ValidMock {
+        fn fetch_text(&self, url: &str, _max_bytes: usize) -> Result<String> {
+            if url.ends_with("/registry.toml") {
+                Ok(self.manifest.clone())
+            } else if url.ends_with("/rules/foot.toml") {
+                Ok(self.rule.clone())
+            } else if url.ends_with("/templates/foot.tmpl") {
+                Ok(self.tmpl.clone())
+            } else {
+                Err(TermonetError::Registry(format!("unexpected {url}")))
+            }
+        }
+    }
+
+    let svc = crate::registry::RegistryService::with_paths_and_transport(
+        paths.clone(),
+        ValidMock {
+            manifest,
+            rule: rule_txt.into(),
+            tmpl: tmpl_txt.into(),
+        },
+        "1.6.0".into(),
+    );
+    svc.ensure_default_repo_config().unwrap();
+
+    let mut cfg = AppConfig::default();
+    let cfg_file = temp_dir.join("config.toml");
+    cfg.save_to_path(&cfg_file).unwrap();
+
+    // 1. Decline prompt ('n') -> warns about reload_cmd, does NOT write files or config
+    let mut input_no = std::io::Cursor::new(b"n\n");
+    let mut output_no = Vec::new();
+    let ok_no = execute_install_with_io(
+        &svc,
+        &["foot".into()],
+        false,
+        false,
+        &mut cfg,
+        &cfg_file,
+        &mut input_no,
+        &mut output_no,
+    )
+    .unwrap();
+    assert!(!ok_no);
+    let out_str = String::from_utf8(output_no).unwrap();
+    assert!(out_str.contains("WARNING reload_cmd"));
+    assert!(out_str.contains("killall -SIGUSR1 foot"));
+    assert!(!paths.rules_dir.join("foot.toml").exists());
+    assert!(
+        AppConfig::load_from_path(&cfg_file)
+            .unwrap()
+            .enabled_programs
+            .is_empty()
+    );
+
+    // 2. Accept prompt ('y') -> installs files and enables program
+    let mut input_yes = std::io::Cursor::new(b"y\n");
+    let mut output_yes = Vec::new();
+    let ok_yes = execute_install_with_io(
+        &svc,
+        &["foot".into()],
+        false,
+        false,
+        &mut cfg,
+        &cfg_file,
+        &mut input_yes,
+        &mut output_yes,
+    )
+    .unwrap();
+    assert!(ok_yes);
+    assert!(paths.rules_dir.join("foot.toml").exists());
+    assert_eq!(
+        AppConfig::load_from_path(&cfg_file)
+            .unwrap()
+            .enabled_programs,
+        vec!["foot".to_string()]
+    );
+
+    // 3. Remove rule -> deletes files and removes from enabled_programs
+    let mut input_rm = std::io::Cursor::new(b"");
+    let mut output_rm = Vec::new();
+    let ok_rm = execute_remove_rule_with_io(
+        &svc,
+        "foot",
+        true,
+        &mut cfg,
+        &cfg_file,
+        &mut input_rm,
+        &mut output_rm,
+    )
+    .unwrap();
+    assert!(ok_rm);
+    assert!(!paths.rules_dir.join("foot.toml").exists());
+    assert!(
+        AppConfig::load_from_path(&cfg_file)
+            .unwrap()
+            .enabled_programs
+            .is_empty()
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_stress_cli_invalid_flags_and_empty_install() {
+    for bad in [
+        vec!["termonet", "--install", "", "--apply"],
+        vec!["termonet", "--install", ",,,", "--apply"],
+        vec!["termonet", "--install", ",,,"],
+        vec!["termonet", "--list-rules", "--sync-repos"],
+        vec!["termonet", "--install", "kitty", "--update-rules"],
+        vec!["termonet", "--reset-rules", "--remove-rule", "kitty"],
+        vec!["termonet", "--install", "kitty", "--theme", "dark"],
+    ] {
+        let owned: Vec<String> = bad.iter().map(|s| s.to_string()).collect();
+        assert!(
+            parse_cli_args(&owned).is_err(),
+            "Expected error for args {bad:?}"
+        );
+    }
+
+    // Invalid --theme / --color values parsed cleanly must fail in run_cli_mode_with_context
+    for runtime_bad in [
+        vec!["termonet", "--theme", "neon"],
+        vec!["termonet", "--color", "nothex", "--apply"],
+    ] {
+        let owned: Vec<String> = runtime_bad.iter().map(|s| s.to_string()).collect();
+        let CliAction::Run { cli_args, .. } = parse_cli_args(&owned).unwrap() else {
+            panic!("Expected CliAction::Run for {runtime_bad:?}");
+        };
+        assert!(
+            crate::cli::run_cli_mode_with_context(
+                &cli_args,
+                AppConfig::default(),
+                Some(Vec::new()),
+                None,
+                None,
+            )
+            .is_err(),
+            "Expected runtime error for {runtime_bad:?}"
+        );
+    }
+
+    // Invalid program ID in --remove-rule must fail before modifying config or filesystem
+    #[cfg(feature = "registry")]
+    {
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_cli_stress_rm_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let paths = crate::registry::RegistryPaths {
+            repos_dir: temp_dir.join("repos"),
+            rules_dir: temp_dir.join("rules"),
+            templates_dir: temp_dir.join("templates"),
+            cache_dir: temp_dir.join("cache"),
+            installed_file: temp_dir.join("installed.toml"),
+            state_file: temp_dir.join("state.toml"),
+        };
+        struct EmptyMock;
+        impl crate::registry::RegistryTransport for EmptyMock {
+            fn fetch_text(&self, url: &str, _max_bytes: usize) -> Result<String> {
+                Err(TermonetError::Registry(format!("offline mock: {url}")))
+            }
+        }
+        let svc = RegistryService::with_paths_and_transport(paths, EmptyMock, "1.6.0".into());
+        let mut cfg = AppConfig::default();
+        let cfg_file = temp_dir.join("config.toml");
+        let mut input = std::io::Cursor::new(b"");
+        let mut output = Vec::new();
+        assert!(
+            execute_remove_rule_with_io(
+                &svc,
+                "../etc/passwd",
+                true,
+                &mut cfg,
+                &cfg_file,
+                &mut input,
+                &mut output,
+            )
+            .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    assert_eq!(
+        parse_cli_args(&["termonet".into(), "--help".into()]).unwrap(),
+        CliAction::Exit
+    );
+    assert_eq!(
+        parse_cli_args(&["termonet".into(), "--version".into()]).unwrap(),
+        CliAction::Exit
+    );
+}
+
+#[test]
+fn test_format_version_string_lists_all_seven_flags() {
+    let ver = format_version_string();
+    let expected_prefix = format!("termonet {} (", env!("CARGO_PKG_VERSION"));
+    assert!(
+        ver.starts_with(&expected_prefix) && ver.ends_with(')'),
+        "Unexpected version string format: {ver}"
+    );
+
+    for (flag, enabled) in [
+        ("tui", cfg!(feature = "tui")),
+        ("registry", cfg!(feature = "registry")),
+        ("images", cfg!(feature = "images")),
+        ("wallpaper", cfg!(feature = "wallpaper")),
+        ("wayland", cfg!(feature = "wayland")),
+        ("x11", cfg!(feature = "x11")),
+        ("de", cfg!(feature = "de")),
+    ] {
+        let token = format!("{}{flag}", if enabled { '+' } else { '-' });
+        assert!(
+            ver.contains(&token),
+            "Expected '{token}' in version string '{ver}'"
+        );
+    }
+}
+
+#[test]
+fn test_help_output_matches_enabled_features() {
+    let help = format_help_string();
+    assert!(help.contains("--apply"));
+    assert!(help.contains("--color"));
+    assert!(help.contains("--version"));
+    assert_eq!(help.contains("--list-rules"), cfg!(feature = "registry"));
+    assert_eq!(help.contains("--install"), cfg!(feature = "registry"));
+    assert_eq!(help.contains("--wallpaper"), cfg!(feature = "images"));
+    assert_eq!(
+        help.contains("--debug-wallpaper"),
+        cfg!(feature = "wallpaper")
+    );
+    assert_eq!(help.contains("--wizard"), cfg!(feature = "tui"));
+    assert_eq!(help.contains("TUI Controls:"), cfg!(feature = "tui"));
+    #[cfg(feature = "tui")]
+    {
+        assert_eq!(
+            help.contains("install available [↓] program"),
+            cfg!(feature = "registry")
+        );
+        assert_eq!(
+            help.contains("Toggle program or reload hook"),
+            !cfg!(feature = "registry")
+        );
+        assert_eq!(
+            help.contains("Sync repositories and update installed rules"),
+            cfg!(feature = "registry")
+        );
+        assert_eq!(
+            help.contains("Remove downloaded registry program files"),
+            cfg!(feature = "registry")
+        );
+        assert_eq!(help.contains("Tab / m"), cfg!(feature = "wallpaper"));
+        assert_eq!(
+            help.contains("Auto-detect wallpaper from active daemon"),
+            cfg!(feature = "wallpaper")
+        );
+        assert_eq!(
+            help.contains("Enter manual wallpaper path or HEX color (in Step 1)"),
+            cfg!(feature = "images")
+        );
+        assert_eq!(
+            help.contains("Enter seed HEX color (in Step 1)"),
+            !cfg!(feature = "images")
+        );
+    }
+}
+
+#[test]
+fn test_parse_cli_args_rejects_conflicting_backup_flags_and_accepts_dash_wallpaper_path() {
+    let conflict: Vec<String> = ["termonet", "--backup", "--no-backup"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    assert!(
+        parse_cli_args(&conflict).is_err(),
+        "Conflicting --backup and --no-backup must return Err"
+    );
+
+    let dash_after_w: Vec<String> = ["termonet", "-w", "-wall.png"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    match parse_cli_args(&dash_after_w).unwrap() {
+        CliAction::Run { wallpaper_path, .. } => {
+            assert_eq!(wallpaper_path.as_deref(), Some("-wall.png"));
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    let after_double_dash: Vec<String> = ["termonet", "--", "-wall.png"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    match parse_cli_args(&after_double_dash).unwrap() {
+        CliAction::Run { wallpaper_path, .. } => {
+            assert_eq!(wallpaper_path.as_deref(), Some("-wall.png"));
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+}

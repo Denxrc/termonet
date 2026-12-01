@@ -1,6 +1,25 @@
-//! Headless CLI trigger mode execution.
+//! Headless CLI execution, argument parsing, and registry CLI commands.
+
+pub mod parser;
+#[cfg(test)]
+mod parser_tests;
+#[cfg(feature = "registry")]
+pub mod registry_cmd;
 
 pub use crate::config::AppStateCache;
+#[cfg(feature = "registry")]
+pub use parser::current_epoch_secs;
+#[cfg(any(feature = "registry", test))]
+pub use parser::should_run_weekly_auto_update;
+pub use parser::{
+    CliAction, apply_backup_flags, format_help_string, format_version_string, parse_cli_args,
+    print_help,
+};
+#[cfg(feature = "registry")]
+pub use registry_cmd::{
+    execute_install_with_io, execute_remove_rule_with_io, handle_list_rules, handle_sync_repos,
+    handle_update_rules,
+};
 use std::path::PathBuf;
 
 /// Command line execution arguments.
