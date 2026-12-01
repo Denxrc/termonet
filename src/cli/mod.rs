@@ -63,16 +63,89 @@ pub fn run_cli_mode(args: &CliArgs) -> crate::error::Result<bool> {
     run_cli_mode_with_context(args, config, None, None, None)
 }
 
+fn persist_cli_config(
+    theme_modified: bool,
+    config: &crate::config::AppConfig,
+    custom_config_file: Option<&std::path::Path>,
+) -> crate::error::Result<()> {
+    if !theme_modified {
+        return Ok(());
+    }
+    if let Some(cfg_path) = custom_config_file {
+        config.save_to_path(cfg_path)?;
+    } else {
+        config.save()?;
+    }
+    Ok(())
+}
+
+fn lock_state_file(state_path: &std::path::Path) -> crate::error::Result<std::fs::File> {
+    let lock_path = state_path.with_extension("toml.lock");
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)?;
+    let start = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock)
+                if start.elapsed() < std::time::Duration::from_secs(5) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(err) => {
+                return Err(crate::error::TermonetError::Config(format!(
+                    "Failed locking state cache '{}': {err}",
+                    lock_path.display()
+                )));
+            }
+        }
+    }
+}
+
 /// Headless execution with configurable context (useful for testing and embedding).
 pub fn run_cli_mode_with_context(
+    args: &CliArgs,
+    config: crate::config::AppConfig,
+    custom_rules: Option<Vec<crate::template::ProgramRule>>,
+    custom_state_file: Option<&std::path::Path>,
+    custom_config_file: Option<&std::path::Path>,
+) -> crate::error::Result<bool> {
+    run_cli_mode_with_full_context(
+        args,
+        config,
+        custom_rules,
+        custom_state_file,
+        custom_config_file,
+        None,
+    )
+}
+
+/// Headless execution with configurable rules, state, config, and templates directory overrides.
+pub fn run_cli_mode_with_full_context(
     args: &CliArgs,
     mut config: crate::config::AppConfig,
     custom_rules: Option<Vec<crate::template::ProgramRule>>,
     custom_state_file: Option<&std::path::Path>,
     custom_config_file: Option<&std::path::Path>,
+    custom_templates_dir: Option<&std::path::Path>,
 ) -> crate::error::Result<bool> {
     if !args.apply && !args.toggle_theme && args.theme.is_none() {
         return Ok(false);
+    }
+
+    if args.no_backup && args.backup {
+        return Err(crate::error::TermonetError::Config(
+            "Options '--backup' and '--no-backup' cannot be combined".to_string(),
+        ));
     }
 
     if args.no_backup {
@@ -81,11 +154,20 @@ pub fn run_cli_mode_with_context(
         config.create_backups = true;
     }
 
-    let cache = if let Some(state_path) = custom_state_file {
-        AppStateCache::load_from_path(state_path).unwrap_or_default()
-    } else {
-        AppStateCache::load().unwrap_or_default()
+    let state_path_owned = match custom_state_file {
+        Some(p) => p.to_path_buf(),
+        None => crate::config::AppPaths::state_file()?,
     };
+    let (cache, state_warn) = match AppStateCache::load_with_warning_from_path(&state_path_owned) {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("Warning: could not read state cache: {err}");
+            (AppStateCache::default(), None)
+        }
+    };
+    if let Some(warn) = state_warn {
+        eprintln!("Warning: {warn}");
+    }
 
     let config_fp = if custom_rules.is_none() {
         Some(AppStateCache::compute_config_fingerprint(
@@ -97,7 +179,7 @@ pub fn run_cli_mode_with_context(
         Some(AppStateCache::compute_config_fingerprint(
             &config.enabled_programs,
             None,
-            None,
+            custom_templates_dir,
         ))
     };
 
@@ -143,6 +225,7 @@ pub fn run_cli_mode_with_context(
         let rgb = crate::core::RgbColor::from_hex(hex_str)?;
         let src = crate::config::CacheSource::Color(rgb);
         if !args.force && cache.is_up_to_date_with_config(&src, is_dark, config_fp.as_deref()) {
+            persist_cli_config(theme_modified, &config, custom_config_file)?;
             println!("Theme is already up to date.");
             return Ok(true);
         }
@@ -159,6 +242,7 @@ pub fn run_cli_mode_with_context(
             None => crate::config::CacheSource::Color(rgb),
         };
         if !args.force && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref()) {
+            persist_cli_config(theme_modified, &config, custom_config_file)?;
             println!("Theme is already up to date.");
             return Ok(true);
         }
@@ -192,6 +276,7 @@ pub fn run_cli_mode_with_context(
             if !args.force
                 && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref())
             {
+                persist_cli_config(theme_modified, &config, custom_config_file)?;
                 println!(
                     "Theme is already up to date with active wallpaper: {}",
                     wp_path.display()
@@ -207,28 +292,45 @@ pub fn run_cli_mode_with_context(
 
     let engine = crate::template::TemplateEngine::new();
 
-    // 3. Load rules and apply enabled programs
+    // 3. Load rules and apply enabled programs, collecting all failures instead of short-circuiting
     let rules = if let Some(r) = custom_rules {
         r
     } else {
         crate::template::ProgramRule::load_all()?
     };
 
-    let mut applied_count = 0;
+    let mut applied_count = 0usize;
+    let mut rule_errors: Vec<String> = Vec::new();
     for rule in &rules {
         if rule.matches_enabled_list(&config.enabled_programs) {
-            let hook_executed =
-                rule.apply_with_hook(&engine, &palette, is_dark, config.create_backups, true)?;
-            applied_count += 1;
-            println!("  ✔ Applied theme for: {}", rule.name);
-            if let Some(cmd) = rule.effective_reload_cmd() {
-                if hook_executed {
-                    println!("    Hook executed: {}", cmd);
-                } else {
-                    eprintln!("    Warning: hook failed or timed out: {}", cmd);
+            match rule.apply_from_templates_dir(
+                &engine,
+                &palette,
+                is_dark,
+                config.create_backups,
+                custom_templates_dir,
+            ) {
+                Ok(()) => {
+                    applied_count += 1;
+                    println!("  ✔ Applied theme for: {}", rule.name);
+                    if let Some(cmd) = rule.effective_reload_cmd() {
+                        if rule.execute_reload_hook() {
+                            println!("    Hook executed: {cmd}");
+                        } else {
+                            eprintln!("    Warning: hook failed or timed out: {cmd}");
+                        }
+                    }
+                }
+                Err(err) => {
+                    eprintln!("  ✖ Failed applying theme for {}: {err}", rule.name);
+                    rule_errors.push(format!("{}: {err}", rule.name));
                 }
             }
         }
+    }
+
+    if !rule_errors.is_empty() {
+        return Err(crate::error::TermonetError::Config(rule_errors.join("; ")));
     }
 
     if applied_count == 0 && !config.enabled_programs.is_empty() {
@@ -245,21 +347,12 @@ pub fn run_cli_mode_with_context(
     }
 
     // 4. Persist config changes (if --theme / --toggle-theme) and update cache only after apply succeeds
-    if theme_modified {
-        if let Some(cfg_path) = custom_config_file {
-            config.save_to_path(cfg_path)?;
-        } else {
-            config.save()?;
-        }
-    }
+    persist_cli_config(theme_modified, &config, custom_config_file)?;
 
+    let _state_lock = lock_state_file(&state_path_owned)?;
     let mut new_cache = cache;
     new_cache.update_source_with_fingerprint(&source, is_dark, &palette.seed_color, config_fp);
-    if let Some(state_path) = custom_state_file {
-        new_cache.save_to_path(state_path)?;
-    } else {
-        new_cache.save()?;
-    }
+    new_cache.save_to_path(&state_path_owned)?;
 
     println!(
         "Successfully applied Material You theme ({}) across {} program(s)!",
@@ -567,5 +660,140 @@ mod tests {
             err.to_string().contains("images"),
             "Expected error mentioning images, got: {err}"
         );
+    }
+
+    #[test]
+    fn test_cli_theme_persists_even_on_cache_hit() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_cli_theme_hit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let state_file = temp_dir.join("state.toml");
+        let cfg_file = temp_dir.join("config.toml");
+
+        let config = crate::config::AppConfig {
+            tui_theme: crate::config::TuiTheme::Dark,
+            enabled_programs: vec!["kitty".to_string()],
+            ..Default::default()
+        };
+        config.save_to_path(&cfg_file).unwrap();
+
+        let rgb = crate::core::RgbColor::new(0x11, 0x22, 0x33);
+        let fp = AppStateCache::compute_config_fingerprint(&config.enabled_programs, None, None);
+        let mut cache = AppStateCache::default();
+        cache.update_source_with_fingerprint(
+            &crate::config::CacheSource::Color(rgb),
+            false,
+            &rgb,
+            Some(fp),
+        );
+        cache.save_to_path(&state_file).unwrap();
+
+        let args = CliArgs {
+            apply: true,
+            theme: Some("light".to_string()),
+            color: Some("#112233".to_string()),
+            ..Default::default()
+        };
+        let handled = run_cli_mode_with_context(
+            &args,
+            config,
+            Some(Vec::new()),
+            Some(&state_file),
+            Some(&cfg_file),
+        )
+        .unwrap();
+        assert!(handled);
+
+        let saved_raw = std::fs::read_to_string(&cfg_file).unwrap();
+        let saved: crate::config::AppConfig = toml::from_str(&saved_raw).unwrap();
+        assert_eq!(
+            saved.tui_theme,
+            crate::config::TuiTheme::Light,
+            "--theme light must persist to config.toml even on cache hit"
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_cli_partial_rule_failure_attempts_all_and_preserves_config_and_state() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("termonet_cli_partial_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let cfg_file = temp_dir.join("config.toml");
+        let state_file = temp_dir.join("state.toml");
+        let good_tmpl = temp_dir.join("good.tmpl");
+        let good_out = temp_dir.join("good-out.conf");
+        std::fs::write(&good_tmpl, "fg = {{ active.primary.hex }}\n").unwrap();
+
+        let initial_config = crate::config::AppConfig {
+            tui_theme: crate::config::TuiTheme::Dark,
+            enabled_programs: vec!["bad".to_string(), "good".to_string()],
+            ..Default::default()
+        };
+        initial_config.save_to_path(&cfg_file).unwrap();
+
+        let bad_rule = crate::template::ProgramRule {
+            id: "bad".to_string(),
+            version: 1,
+            name: "Bad".to_string(),
+            template: "missing.tmpl".to_string(),
+            output_path: temp_dir.join("bad-out.conf"),
+            target_config: None,
+            import_line: None,
+            import_position: crate::template::ImportPosition::Bottom,
+            reload_cmd: None,
+            comment_style: None,
+        };
+        let good_rule = crate::template::ProgramRule {
+            id: "good".to_string(),
+            version: 1,
+            name: "Good".to_string(),
+            template: "good.tmpl".to_string(),
+            output_path: good_out.clone(),
+            target_config: None,
+            import_line: None,
+            import_position: crate::template::ImportPosition::Bottom,
+            reload_cmd: None,
+            comment_style: None,
+        };
+
+        let args = CliArgs {
+            apply: true,
+            theme: Some("light".to_string()),
+            color: Some("#336699".to_string()),
+            ..Default::default()
+        };
+        let res = run_cli_mode_with_full_context(
+            &args,
+            initial_config,
+            Some(vec![bad_rule, good_rule]),
+            Some(&state_file),
+            Some(&cfg_file),
+            Some(&temp_dir),
+        );
+        assert!(res.is_err(), "Partial rule failure must return Err");
+        assert!(
+            good_out.exists(),
+            "Valid rule after failing rule must still be applied"
+        );
+
+        let after_cfg: crate::config::AppConfig =
+            toml::from_str(&std::fs::read_to_string(&cfg_file).unwrap()).unwrap();
+        assert_eq!(
+            after_cfg.tui_theme,
+            crate::config::TuiTheme::Dark,
+            "config.toml must remain untouched when apply fails partially"
+        );
+        assert!(
+            !state_file.exists(),
+            "state.toml must remain untouched when apply fails partially"
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

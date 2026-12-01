@@ -360,7 +360,14 @@ fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
             writeln!(writer, "      target_config: {target}")?;
         }
         if let Some(ref cmd) = p.reload_cmd {
-            writeln!(writer, "      WARNING reload_cmd (runs in shell): {cmd}")?;
+            if p.reload_trust == termonet::template::HookTrustLevel::Yellow {
+                writeln!(
+                    writer,
+                    "      WARNING [Yellow / non-standard] reload_cmd (runs in shell): {cmd}"
+                )?;
+            } else {
+                writeln!(writer, "      WARNING reload_cmd (runs in shell): {cmd}")?;
+            }
         }
         if p.has_local_conflict {
             writeln!(
@@ -382,7 +389,9 @@ fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
         }
     }
 
+    let prev_enabled = config.enabled_programs.clone();
     let installed_ids = service.commit_install(&prepared, force, config.create_backups)?;
+    let mut newly_added_ids = Vec::new();
     for id in &installed_ids {
         if !config
             .enabled_programs
@@ -390,9 +399,20 @@ fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
             .any(|p| p.eq_ignore_ascii_case(id))
         {
             config.enabled_programs.push(id.clone());
+            newly_added_ids.push(id.clone());
         }
     }
-    config.save_to_path(config_file)?;
+    if let Err(err) = config.save_to_path(config_file) {
+        config.enabled_programs = prev_enabled;
+        for id in &newly_added_ids {
+            let _ = service.remove_program(id);
+        }
+        return Err(TermonetError::Config(format!(
+            "Failed saving config '{}' after install (rolled back newly installed rules {:?}): {err}",
+            config_file.display(),
+            newly_added_ids
+        )));
+    }
 
     for id in &installed_ids {
         writeln!(writer, "  ✔ Installed and enabled: {id}")?;
@@ -455,6 +475,11 @@ fn handle_update_rules(force: bool, no_backup: bool, backup: bool) -> Result<()>
             "  ! Skipped locally modified '{item}' (use --update-rules --force or --reset-rules to overwrite with .bak)"
         );
     }
+    for item in &report.skipped_hook_changed {
+        eprintln!(
+            "  ! Skipped '{item}': upstream reload_cmd changed (review and pass --update-rules --force to accept)"
+        );
+    }
     for item in &report.skipped_incompatible {
         eprintln!("  ! Skipped '{item}': requires a newer Termonet version");
     }
@@ -463,6 +488,7 @@ fn handle_update_rules(force: bool, no_backup: bool, backup: bool) -> Result<()>
     }
     if report.updated.is_empty()
         && report.skipped_modified.is_empty()
+        && report.skipped_hook_changed.is_empty()
         && report.skipped_incompatible.is_empty()
     {
         println!("  All installed rules and templates are already up to date.");
@@ -530,7 +556,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                 }
             }
             "-w" | "--wallpaper" => {
-                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                if i + 1 < args.len() {
                     wallpaper_path = Some(args[i + 1].clone());
                     i += 1;
                 } else {
@@ -538,6 +564,17 @@ fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                         "Option '-w/--wallpaper' requires a valid file path argument".into(),
                     ));
                 }
+            }
+            "--" => {
+                if i + 1 < args.len() {
+                    if i + 2 < args.len() {
+                        return Err(TermonetError::Config(
+                            "Too many positional arguments after '--'".into(),
+                        ));
+                    }
+                    wallpaper_path = Some(args[i + 1].clone());
+                }
+                break;
             }
             "-i" | "--wizard" | "--init" => {
                 force_wizard = true;
@@ -607,6 +644,12 @@ fn parse_cli_args(args: &[String]) -> Result<CliAction> {
             }
         }
         i += 1;
+    }
+
+    if cli_args.backup && cli_args.no_backup {
+        return Err(TermonetError::Config(
+            "Options '--backup' and '--no-backup' cannot be combined".into(),
+        ));
     }
 
     let registry_action_count = usize::from(list_rules)
@@ -973,19 +1016,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
             wallpaper_path.as_deref(),
         )?;
 
-        // Ensure terminal restores clean screen and normal cursor on unhandled panics
-        let original_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |panic_info| {
-            let _ = crossterm::terminal::disable_raw_mode();
-            let _ = crossterm::execute!(
-                std::io::stdout(),
-                crossterm::terminal::LeaveAlternateScreen,
-                crossterm::cursor::Show
-            );
-            original_hook(panic_info);
-        }));
-
-        // Launch interactive TUI
+        // Launch interactive TUI (TerminalGuard installs and scopes the panic restore hook)
         run_tui(state)?;
         Ok(())
     }
@@ -1586,5 +1617,39 @@ mod tests {
         assert!(msg.contains("images"), "unexpected status: {msg}");
 
         let _ = std::fs::remove_file(&temp_file);
+    }
+
+    #[test]
+    fn test_parse_cli_args_rejects_conflicting_backup_flags_and_accepts_dash_wallpaper_path() {
+        let conflict: Vec<String> = ["termonet", "--backup", "--no-backup"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert!(
+            parse_cli_args(&conflict).is_err(),
+            "Conflicting --backup and --no-backup must return Err"
+        );
+
+        let dash_after_w: Vec<String> = ["termonet", "-w", "-wall.png"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        match parse_cli_args(&dash_after_w).unwrap() {
+            CliAction::Run { wallpaper_path, .. } => {
+                assert_eq!(wallpaper_path.as_deref(), Some("-wall.png"));
+            }
+            other => panic!("Expected CliAction::Run, got: {other:?}"),
+        }
+
+        let after_double_dash: Vec<String> = ["termonet", "--", "-wall.png"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        match parse_cli_args(&after_double_dash).unwrap() {
+            CliAction::Run { wallpaper_path, .. } => {
+                assert_eq!(wallpaper_path.as_deref(), Some("-wall.png"));
+            }
+            other => panic!("Expected CliAction::Run, got: {other:?}"),
+        }
     }
 }
