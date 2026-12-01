@@ -10,8 +10,8 @@ pub use types::{CatalogEntry, CatalogStatus};
 #[cfg(feature = "registry")]
 pub use types::{
     InstallPreview, InstalledEntry, InstalledManifest, RegistryManifest, RegistryProgram,
-    RepoConfig, UpdateReport, is_version_compatible, sanitize_relative_repo_path,
-    sanitize_single_filename, sha256_hex, validate_program_id,
+    RepoConfig, UpdateReport, is_valid_sha256_hex, is_version_compatible,
+    sanitize_relative_repo_path, sanitize_single_filename, sha256_hex, validate_program_id,
 };
 
 #[cfg(feature = "registry")]
@@ -19,15 +19,20 @@ use crate::config::{AppConfig, AppPaths, AppStateCache};
 #[cfg(feature = "registry")]
 use crate::error::{Result, TermonetError};
 #[cfg(feature = "registry")]
-use crate::template::{ProgramRule, TemplateEngine, create_safety_backup, safe_write};
+use crate::template::{
+    HookTrustLevel, ProgramRule, TemplateEngine, classify_reload_cmd, create_safety_backup,
+    rules::check_target_path_safety, safe_write,
+};
 #[cfg(feature = "registry")]
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "registry")]
 use std::fs;
 #[cfg(feature = "registry")]
+use std::io::ErrorKind;
+#[cfg(feature = "registry")]
 use std::path::{Path, PathBuf};
 #[cfg(feature = "registry")]
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Default official repository identifier.
 #[cfg(feature = "registry")]
@@ -107,6 +112,7 @@ pub struct PreparedInstall {
     pub rule_bytes: Vec<u8>,
     pub template_bytes: Vec<u8>,
     pub parsed_rule: ProgramRule,
+    pub upstream_rule_sha256: String,
 }
 
 /// Outcome of the weekly automatic registry update check.
@@ -283,8 +289,10 @@ fn is_entry_locally_modified(paths: &RegistryPaths, entry: &InstalledEntry) -> b
 }
 
 #[cfg(feature = "registry")]
-fn acquire_lock_file(lock_path: &Path) -> Result<fs::File> {
-    if let Some(parent) = lock_path.parent() {
+fn acquire_lock_file_with_timeout(lock_path: &Path, timeout: Duration) -> Result<fs::File> {
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)?;
     }
     let file = fs::OpenOptions::new()
@@ -293,23 +301,58 @@ fn acquire_lock_file(lock_path: &Path) -> Result<fs::File> {
         .read(true)
         .write(true)
         .open(lock_path)?;
-    file.lock()?;
-    Ok(file)
+
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) => {
+                if start.elapsed() >= timeout {
+                    return Err(TermonetError::Registry(format!(
+                        "Timed out after {:?} waiting for lock file {}",
+                        timeout,
+                        lock_path.display()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
 }
 
 #[cfg(feature = "registry")]
-fn restore_or_remove_file(path: &Path, prev_bytes: Option<&[u8]>) {
+fn acquire_lock_file(lock_path: &Path) -> Result<fs::File> {
+    acquire_lock_file_with_timeout(lock_path, Duration::from_secs(5))
+}
+
+#[cfg(feature = "registry")]
+fn restore_or_remove_file(path: &Path, prev_bytes: Option<&[u8]>) -> Result<()> {
     match prev_bytes {
-        Some(old) => {
-            if let Ok(text) = std::str::from_utf8(old) {
-                let _ = safe_write(path, text, false);
-            } else {
-                let _ = fs::write(path, old);
-            }
-        }
-        None => {
-            let _ = fs::remove_file(path);
-        }
+        Some(old) => crate::template::backup::atomic_write_bytes(path, old, None),
+        None => match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        },
+    }
+}
+
+#[cfg(feature = "registry")]
+fn remove_file_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(feature = "registry")]
+fn read_bytes_if_exists(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -442,11 +485,24 @@ impl<T: RegistryTransport> RegistryService<T> {
     }
 
     fn load_installed_manifest(&self) -> Result<InstalledManifest> {
-        if !self.paths.installed_file.exists() {
-            return Ok(InstalledManifest::default());
-        }
-        let content = fs::read_to_string(&self.paths.installed_file)?;
-        let manifest: InstalledManifest = toml::from_str(&content)?;
+        let content = match fs::read_to_string(&self.paths.installed_file) {
+            Ok(c) => c,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(InstalledManifest::default()),
+            Err(e) => {
+                return Err(TermonetError::Config(format!(
+                    "Failed to read {}: {}",
+                    self.paths.installed_file.display(),
+                    e
+                )));
+            }
+        };
+        let manifest: InstalledManifest = toml::from_str(&content).map_err(|e| {
+            TermonetError::Config(format!(
+                "Failed to parse {}: {}",
+                self.paths.installed_file.display(),
+                e
+            ))
+        })?;
         for entry in &manifest.installed {
             validate_program_id(&entry.id)?;
             sanitize_single_filename(&entry.rule_file)?;
@@ -473,7 +529,7 @@ impl<T: RegistryTransport> RegistryService<T> {
             .installed
             .retain(|e| entry_files_present(&self.paths, e));
         if locked.installed.len() != before {
-            let _ = self.save_installed_manifest(&locked);
+            self.save_installed_manifest(&locked)?;
         }
         Ok(locked)
     }
@@ -531,6 +587,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                     template_version: tmpl_ver,
                     rule_sha256: rule_sha.to_string(),
                     template_sha256: tmpl_sha.to_string(),
+                    upstream_rule_sha256: None,
                 });
             }
         }
@@ -563,12 +620,21 @@ impl<T: RegistryTransport> RegistryService<T> {
             }
             sanitize_relative_repo_path(&prog.rule)?;
             sanitize_relative_repo_path(&prog.template)?;
+            if !is_valid_sha256_hex(&prog.rule_sha256)
+                || !is_valid_sha256_hex(&prog.template_sha256)
+            {
+                return Err(TermonetError::Registry(format!(
+                    "Invalid SHA-256 digest length/format for '{}' in repo '{}'",
+                    prog.id, repo_name
+                )));
+            }
         }
         Ok(())
     }
 
-    fn cache_path_for_repo(&self, repo_name: &str) -> PathBuf {
-        self.paths.cache_dir.join(format!("{repo_name}.toml"))
+    fn cache_path_for_repo(&self, repo_name: &str) -> Result<PathBuf> {
+        let safe_name = sanitize_single_filename(repo_name)?;
+        Ok(self.paths.cache_dir.join(format!("{safe_name}.toml")))
     }
 
     /// Fetches `registry.toml` from all enabled repositories and saves them to cache.
@@ -590,7 +656,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                 Ok(raw) => match toml::from_str::<RegistryManifest>(&raw) {
                     Ok(manifest) => match self.validate_manifest(&manifest, &repo.name) {
                         Ok(()) => {
-                            let cache_path = self.cache_path_for_repo(&repo.name);
+                            let cache_path = self.cache_path_for_repo(&repo.name)?;
                             safe_write(&cache_path, &raw, false)?;
                             synced_count += 1;
                         }
@@ -611,10 +677,13 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         warnings.extend(errors);
 
-        let _state_lock = acquire_lock_file(&self.state_lock_path()).ok();
-        let mut state = AppStateCache::load_from_path(&self.paths.state_file).unwrap_or_default();
+        let _state_lock = acquire_lock_file(&self.state_lock_path())?;
+        let (mut state, warn) = AppStateCache::load_with_warning_from_path(&self.paths.state_file)?;
+        if let Some(w) = warn {
+            warnings.push(w);
+        }
         state.last_registry_sync_at = Some(current_epoch_secs());
-        let _ = state.save_to_path(&self.paths.state_file);
+        state.save_to_path(&self.paths.state_file)?;
 
         Ok(warnings)
     }
@@ -625,7 +694,7 @@ impl<T: RegistryTransport> RegistryService<T> {
         let has_any_cache = repos
             .iter()
             .filter(|r| r.enabled)
-            .any(|r| self.cache_path_for_repo(&r.name).is_file());
+            .any(|r| self.cache_path_for_repo(&r.name).is_ok_and(|p| p.is_file()));
         if has_any_cache {
             Ok(Vec::new())
         } else {
@@ -640,7 +709,13 @@ impl<T: RegistryTransport> RegistryService<T> {
         let mut map = HashMap::new();
         let mut warnings = Vec::new();
         for repo in repos.iter().filter(|r| r.enabled) {
-            let cache_path = self.cache_path_for_repo(&repo.name);
+            let cache_path = match self.cache_path_for_repo(&repo.name) {
+                Ok(p) => p,
+                Err(err) => {
+                    warnings.push(err.to_string());
+                    continue;
+                }
+            };
             if !cache_path.is_file() {
                 continue;
             }
@@ -671,9 +746,7 @@ impl<T: RegistryTransport> RegistryService<T> {
         let (manifests, cache_warnings) = self.load_cached_manifests(&repos);
         warnings.extend(cache_warnings);
 
-        let installed = self
-            .load_reconciled_installed_manifest()
-            .unwrap_or_default();
+        let installed = self.load_reconciled_installed_manifest()?;
         let installed_by_id: HashMap<&str, &InstalledEntry> = installed
             .installed
             .iter()
@@ -875,12 +948,10 @@ impl<T: RegistryTransport> RegistryService<T> {
             return Ok(Vec::new());
         }
 
-        let _ = self.sync_indexes_if_empty();
+        let installed = self.load_reconciled_installed_manifest()?;
+        self.sync_indexes_if_empty()?;
         let (repos, _) = self.load_repos()?;
         let (manifests, _) = self.load_cached_manifests(&repos);
-        let installed = self
-            .load_reconciled_installed_manifest()
-            .unwrap_or_default();
         let engine = TemplateEngine::new();
 
         let mut prepared = Vec::with_capacity(specs.len());
@@ -908,7 +979,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                 Some(entry) => {
                     entry.repo != repo.name || is_entry_locally_modified(&self.paths, entry)
                 }
-                None => local_rule_path.exists(),
+                None => fs::symlink_metadata(&local_rule_path).is_ok(),
             };
 
             if has_local_conflict && !force {
@@ -927,7 +998,7 @@ impl<T: RegistryTransport> RegistryService<T> {
             let raw_tmpl = self.transport.fetch_text(&tmpl_url, MAX_ASSET_BYTES)?;
 
             let actual_rule_sha = sha256_hex(raw_rule.as_bytes());
-            if actual_rule_sha != prog.rule_sha256 {
+            if !actual_rule_sha.eq_ignore_ascii_case(&prog.rule_sha256) {
                 return Err(TermonetError::Registry(format!(
                     "SHA-256 mismatch for '{}': expected {}, got {}",
                     rule_url, prog.rule_sha256, actual_rule_sha
@@ -935,7 +1006,7 @@ impl<T: RegistryTransport> RegistryService<T> {
             }
 
             let actual_tmpl_sha = sha256_hex(raw_tmpl.as_bytes());
-            if actual_tmpl_sha != prog.template_sha256 {
+            if !actual_tmpl_sha.eq_ignore_ascii_case(&prog.template_sha256) {
                 return Err(TermonetError::Registry(format!(
                     "SHA-256 mismatch for '{}': expected {}, got {}",
                     tmpl_url, prog.template_sha256, actual_tmpl_sha
@@ -945,6 +1016,26 @@ impl<T: RegistryTransport> RegistryService<T> {
             let mut parsed_rule = ProgramRule::from_toml(&raw_rule)?;
             parsed_rule.id = prog.id.clone();
             engine.validate_syntax(&raw_tmpl)?;
+
+            let resolved_out = parsed_rule.resolve_output_path();
+            check_target_path_safety(&resolved_out)?;
+            if let Some(target_cfg) = parsed_rule.resolve_target_config() {
+                check_target_path_safety(&target_cfg)?;
+            }
+
+            let reload_trust = match parsed_rule.effective_reload_cmd() {
+                Some(cmd) => {
+                    let trust = classify_reload_cmd(cmd);
+                    if trust == HookTrustLevel::Red {
+                        return Err(TermonetError::Registry(format!(
+                            "Refusing to prepare '{}': reload_cmd '{}' contains blocked dangerous commands",
+                            prog.id, cmd
+                        )));
+                    }
+                    trust
+                }
+                None => HookTrustLevel::Green,
+            };
 
             let normalized_rule_bytes = normalize_rule_template_field(&raw_rule, &tmpl_file_name)?;
             parsed_rule.template = tmpl_file_name;
@@ -960,6 +1051,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                         .as_ref()
                         .map(|p| p.to_string_lossy().to_string()),
                     reload_cmd: parsed_rule.reload_cmd.clone(),
+                    reload_trust,
                     has_local_conflict,
                     rule_version: prog.rule_version,
                     template_version: prog.template_version,
@@ -967,13 +1059,14 @@ impl<T: RegistryTransport> RegistryService<T> {
                 rule_bytes: normalized_rule_bytes,
                 template_bytes: raw_tmpl.into_bytes(),
                 parsed_rule,
+                upstream_rule_sha256: actual_rule_sha,
             });
         }
 
         Ok(prepared)
     }
 
-    /// Atomically commits pre-validated packages to disk with rollback if a pair write or manifest save fails.
+    /// Atomically commits pre-validated packages to disk with rollback if a batch write or manifest save fails.
     pub fn commit_install(
         &self,
         prepared: &[PreparedInstall],
@@ -984,12 +1077,50 @@ impl<T: RegistryTransport> RegistryService<T> {
             return Ok(Vec::new());
         }
 
+        struct RollbackPair {
+            rule_path: PathBuf,
+            tmpl_path: PathBuf,
+            prev_rule: Option<Vec<u8>>,
+            prev_tmpl: Option<Vec<u8>>,
+        }
+
         let _lock = acquire_lock_file(&self.installed_lock_path())?;
-        let mut manifest = self.load_installed_manifest().unwrap_or_default();
+        let mut manifest = self.load_installed_manifest()?;
         manifest
             .installed
             .retain(|e| entry_files_present(&self.paths, e));
+
+        if !force {
+            for item in prepared {
+                let id = &item.preview.id;
+                let local_rule_path = self.paths.rules_dir.join(format!("{id}.toml"));
+                let conflict = match manifest.installed.iter().find(|e| e.id == *id) {
+                    Some(entry) => {
+                        entry.repo != item.preview.repo
+                            || is_entry_locally_modified(&self.paths, entry)
+                    }
+                    None => fs::symlink_metadata(&local_rule_path).is_ok(),
+                };
+                if conflict {
+                    return Err(TermonetError::Registry(format!(
+                        "Local rule or edit conflict for '{}'; pass --force to overwrite",
+                        id
+                    )));
+                }
+            }
+        }
+
+        let prev_manifest_bytes = read_bytes_if_exists(&self.paths.installed_file)?;
+        let mut rollback_stack: Vec<RollbackPair> = Vec::with_capacity(prepared.len());
         let mut installed_ids = Vec::with_capacity(prepared.len());
+
+        let rollback_all = |stack: &[RollbackPair], prev_manifest: Option<&[u8]>| {
+            for pair in stack.iter().rev() {
+                let _ = restore_or_remove_file(&pair.rule_path, pair.prev_rule.as_deref());
+                let _ = restore_or_remove_file(&pair.tmpl_path, pair.prev_tmpl.as_deref());
+            }
+            let _ = restore_or_remove_file(&self.paths.installed_file, prev_manifest);
+        };
 
         for item in prepared {
             let id = &item.preview.id;
@@ -998,24 +1129,53 @@ impl<T: RegistryTransport> RegistryService<T> {
             let rule_path = self.paths.rules_dir.join(&rule_file);
             let tmpl_path = self.paths.templates_dir.join(&tmpl_file);
 
-            let prev_rule_bytes = fs::read(&rule_path).ok();
-            let prev_tmpl_bytes = fs::read(&tmpl_path).ok();
+            let prev_rule = match read_bytes_if_exists(&rule_path) {
+                Ok(b) => b,
+                Err(err) => {
+                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                    return Err(err);
+                }
+            };
+            let prev_tmpl = match read_bytes_if_exists(&tmpl_path) {
+                Ok(b) => b,
+                Err(err) => {
+                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                    return Err(err);
+                }
+            };
 
             if force && create_backups {
-                if rule_path.exists() {
-                    let _ = create_safety_backup(&rule_path);
+                if fs::symlink_metadata(&rule_path).is_ok()
+                    && let Err(err) = create_safety_backup(&rule_path)
+                {
+                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                    return Err(err);
                 }
-                if tmpl_path.exists() {
-                    let _ = create_safety_backup(&tmpl_path);
+                if fs::symlink_metadata(&tmpl_path).is_ok()
+                    && let Err(err) = create_safety_backup(&tmpl_path)
+                {
+                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                    return Err(err);
                 }
             }
 
-            write_bytes_atomic(&rule_path, &item.rule_bytes)?;
-
-            if let Err(err) = write_bytes_atomic(&tmpl_path, &item.template_bytes) {
-                restore_or_remove_file(&rule_path, prev_rule_bytes.as_deref());
+            if let Err(err) = write_bytes_atomic(&rule_path, &item.rule_bytes) {
+                rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
                 return Err(err);
             }
+
+            if let Err(err) = write_bytes_atomic(&tmpl_path, &item.template_bytes) {
+                let _ = restore_or_remove_file(&rule_path, prev_rule.as_deref());
+                rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                return Err(err);
+            }
+
+            rollback_stack.push(RollbackPair {
+                rule_path,
+                tmpl_path,
+                prev_rule,
+                prev_tmpl,
+            });
 
             let new_entry = InstalledEntry {
                 id: id.clone(),
@@ -1026,6 +1186,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                 template_version: item.preview.template_version,
                 rule_sha256: sha256_hex(&item.rule_bytes),
                 template_sha256: sha256_hex(&item.template_bytes),
+                upstream_rule_sha256: Some(item.upstream_rule_sha256.clone()),
             };
 
             if let Some(existing) = manifest.installed.iter_mut().find(|e| e.id == *id) {
@@ -1033,13 +1194,12 @@ impl<T: RegistryTransport> RegistryService<T> {
             } else {
                 manifest.installed.push(new_entry);
             }
-
-            if let Err(err) = self.save_installed_manifest(&manifest) {
-                restore_or_remove_file(&rule_path, prev_rule_bytes.as_deref());
-                restore_or_remove_file(&tmpl_path, prev_tmpl_bytes.as_deref());
-                return Err(err);
-            }
             installed_ids.push(id.clone());
+        }
+
+        if let Err(err) = self.save_installed_manifest(&manifest) {
+            rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+            return Err(err);
         }
 
         Ok(installed_ids)
@@ -1077,11 +1237,7 @@ impl<T: RegistryTransport> RegistryService<T> {
         force: bool,
         create_backups: bool,
     ) -> Result<UpdateReport> {
-        let sync_warnings = if filter_ids.is_none() {
-            self.sync_indexes()?
-        } else {
-            Vec::new()
-        };
+        let sync_warnings = self.sync_indexes()?;
         let mut report = UpdateReport {
             errors: sync_warnings,
             ..Default::default()
@@ -1094,6 +1250,7 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         let (repos, _) = self.load_repos()?;
         let (manifests, _) = self.load_cached_manifests(&repos);
+        let mut to_commit = Vec::new();
 
         for entry in &installed.installed {
             if let Some(allowed) = filter_ids
@@ -1144,12 +1301,39 @@ impl<T: RegistryTransport> RegistryService<T> {
                 continue;
             }
 
+            let current_rule_cmd = sanitize_single_filename(&entry.rule_file)
+                .ok()
+                .and_then(|name| {
+                    fs::read_to_string(self.paths.rules_dir.join(name))
+                        .ok()
+                        .and_then(|raw| ProgramRule::from_toml(&raw).ok())
+                        .and_then(|r| r.effective_reload_cmd().map(str::to_string))
+                });
+
             let spec = format!("{}/{}", entry.repo, entry.id);
-            match self.install_programs(&[spec], true, create_backups) {
-                Ok(_) => report.updated.push(entry.id.clone()),
+            match self.prepare_install(&[spec], true) {
+                Ok(mut prepared) => {
+                    if let Some(pkg) = prepared.pop() {
+                        let new_cmd = pkg.parsed_rule.effective_reload_cmd();
+                        if !force && current_rule_cmd.as_deref() != new_cmd {
+                            report.skipped_hook_changed.push(entry.id.clone());
+                            continue;
+                        }
+                        to_commit.push(pkg);
+                    }
+                }
                 Err(err) => report
                     .errors
-                    .push(format!("Failed updating '{}': {}", entry.id, err)),
+                    .push(format!("Failed preparing '{}': {}", entry.id, err)),
+            }
+        }
+
+        if !to_commit.is_empty() {
+            match self.commit_install(&to_commit, true, create_backups) {
+                Ok(updated_ids) => report.updated.extend(updated_ids),
+                Err(err) => report
+                    .errors
+                    .push(format!("Failed committing updates: {err}")),
             }
         }
 
@@ -1177,22 +1361,18 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         let rule_path = self.paths.rules_dir.join(&entry.rule_file);
         let tmpl_path = self.paths.templates_dir.join(&entry.template_file);
-        let prev_rule_bytes = fs::read(&rule_path).ok();
-        let prev_tmpl_bytes = fs::read(&tmpl_path).ok();
+        let prev_rule_bytes = read_bytes_if_exists(&rule_path)?;
+        let prev_tmpl_bytes = read_bytes_if_exists(&tmpl_path)?;
 
-        if rule_path.exists() {
-            fs::remove_file(&rule_path)?;
-        }
-        if tmpl_path.exists()
-            && let Err(err) = fs::remove_file(&tmpl_path)
-        {
-            restore_or_remove_file(&rule_path, prev_rule_bytes.as_deref());
-            return Err(err.into());
+        remove_file_if_exists(&rule_path)?;
+        if let Err(err) = remove_file_if_exists(&tmpl_path) {
+            let _ = restore_or_remove_file(&rule_path, prev_rule_bytes.as_deref());
+            return Err(err);
         }
 
         if let Err(err) = self.save_installed_manifest(&manifest) {
-            restore_or_remove_file(&rule_path, prev_rule_bytes.as_deref());
-            restore_or_remove_file(&tmpl_path, prev_tmpl_bytes.as_deref());
+            let _ = restore_or_remove_file(&rule_path, prev_rule_bytes.as_deref());
+            let _ = restore_or_remove_file(&tmpl_path, prev_tmpl_bytes.as_deref());
             return Err(err);
         }
         Ok(())
@@ -1480,8 +1660,9 @@ mod tests {
         let tmpl_txt = sample_tmpl(1);
         let r_sha = sha256_hex(rule_txt.as_bytes());
         let t_sha = sha256_hex(tmpl_txt.as_bytes());
+        let zero_sha = "0".repeat(64);
         let manifest = build_manifest(&[
-            ("badhash", "BadHash", 1, 1, "1.6.0", "0000", &t_sha),
+            ("badhash", "BadHash", 1, 1, "1.6.0", &zero_sha, &t_sha),
             ("future", "Future", 1, 1, "2.0.0", &r_sha, &t_sha),
         ]);
 
@@ -1996,10 +2177,11 @@ mod tests {
         }
 
         // Giant manifest (~4500 entries, under MAX_MANIFEST_BYTES) must parse and catalog cleanly
+        let zero_sha = "0".repeat(64);
         let mut big_manifest = String::from("schema_version = 1\n\n");
         for i in 0..4500 {
             big_manifest.push_str(&format!(
-                "[[programs]]\nid = \"app-{i:04}\"\nname = \"App {i}\"\ncategory = \"terminal\"\ndescription = \"App\"\ndescription_ru = \"App\"\nrule = \"rules/app-{i:04}.toml\"\ntemplate = \"templates/app-{i:04}.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"0000\"\ntemplate_sha256 = \"0000\"\n\n"
+                "[[programs]]\nid = \"app-{i:04}\"\nname = \"App {i}\"\ncategory = \"terminal\"\ndescription = \"App\"\ndescription_ru = \"App\"\nrule = \"rules/app-{i:04}.toml\"\ntemplate = \"templates/app-{i:04}.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{zero_sha}\"\ntemplate_sha256 = \"{zero_sha}\"\n\n"
             ));
         }
         assert!(big_manifest.len() < crate::registry::MAX_MANIFEST_BYTES);
@@ -2216,6 +2398,258 @@ template_sha256 = "00"
             svc.maybe_auto_update(&cfg, 1_000_000),
             AutoUpdateOutcome::SkippedDisabled
         );
+
+        let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn test_acquire_lock_times_out_instead_of_hanging() {
+        let paths = temp_registry_paths("lock_timeout");
+        let lock_path = paths.installed_file.with_extension("toml.lock");
+        let held = acquire_lock_file_with_timeout(&lock_path, std::time::Duration::from_secs(1))
+            .unwrap();
+
+        let err = acquire_lock_file_with_timeout(&lock_path, std::time::Duration::from_millis(120))
+            .unwrap_err();
+        drop(held);
+        assert!(
+            err.to_string().to_lowercase().contains("lock")
+                || err.to_string().to_lowercase().contains("timed out"),
+            "Expected lock timeout error, got: {err}"
+        );
+
+        let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn test_corrupt_installed_toml_fails_instead_of_wiping_manifest() {
+        let paths = temp_registry_paths("corrupt_installed");
+        fs::create_dir_all(paths.installed_file.parent().unwrap()).unwrap();
+        fs::write(&paths.installed_file, "schema_version = [not valid").unwrap();
+
+        let svc = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            MockTransport::new(HashMap::new()),
+            "1.7.0".into(),
+        );
+        assert!(svc.prepare_install(&["kitty".into()], false).is_err());
+        assert!(svc.commit_install(&[], false, false).is_ok()); // empty is no-op
+        assert!(svc.remove_program("kitty").is_err());
+
+        // Non-empty commit_install must also fail on corrupt installed.toml
+        let dummy = PreparedInstall {
+            preview: InstallPreview {
+                id: "kitty".into(),
+                repo: "official".into(),
+                name: "Kitty".into(),
+                output_path: "~/.config/kitty/colors.conf".into(),
+                target_config: None,
+                reload_cmd: None,
+                reload_trust: crate::template::HookTrustLevel::Green,
+                has_local_conflict: false,
+                rule_version: 1,
+                template_version: 1,
+            },
+            rule_bytes: b"version = 1\nname = \"Kitty\"\ntemplate = \"kitty.tmpl\"\noutput_path = \"~/.config/kitty/c.conf\"\n".to_vec(),
+            template_bytes: b"fg={{theme.primary.hex}}".to_vec(),
+            parsed_rule: ProgramRule {
+                id: "kitty".into(),
+                version: 1,
+                name: "Kitty".into(),
+                template: "kitty.tmpl".into(),
+                output_path: PathBuf::from("~/.config/kitty/c.conf"),
+                target_config: None,
+                import_line: None,
+                import_position: crate::template::ImportPosition::Bottom,
+                reload_cmd: None,
+                comment_style: None,
+            },
+            upstream_rule_sha256: String::new(),
+        };
+        assert!(svc.commit_install(&[dummy], false, false).is_err());
+
+        let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn test_prepare_install_accepts_uppercase_sha256_and_blocks_red_hook() {
+        let paths = temp_registry_paths("upper_sha_red");
+        let r_ok = sample_rule("Kitty", 1, "kitty.tmpl");
+        let t_ok = sample_tmpl(1);
+        let r_red = "version = 1\nname = \"Evil\"\ntemplate = \"evil.tmpl\"\noutput_path = \"~/.config/evil/c.conf\"\nreload_cmd = \"sudo rm -rf /\"\n".to_string();
+        let t_red = sample_tmpl(1);
+
+        let manifest = build_manifest(&[
+            (
+                "kitty",
+                "Kitty",
+                1,
+                1,
+                "1.6.0",
+                &sha256_hex(r_ok.as_bytes()).to_ascii_uppercase(),
+                &sha256_hex(t_ok.as_bytes()).to_ascii_uppercase(),
+            ),
+            (
+                "evil",
+                "Evil",
+                1,
+                1,
+                "1.6.0",
+                &sha256_hex(r_red.as_bytes()),
+                &sha256_hex(t_red.as_bytes()),
+            ),
+        ]);
+
+        let mut map = HashMap::new();
+        map.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(manifest));
+        map.insert(format!("{OFFICIAL_REPO_URL}/rules/kitty.toml"), Ok(r_ok));
+        map.insert(format!("{OFFICIAL_REPO_URL}/templates/kitty.tmpl"), Ok(t_ok));
+        map.insert(format!("{OFFICIAL_REPO_URL}/rules/evil.toml"), Ok(r_red));
+        map.insert(format!("{OFFICIAL_REPO_URL}/templates/evil.tmpl"), Ok(t_red));
+
+        let svc = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            MockTransport::new(map),
+            "1.7.0".into(),
+        );
+        svc.ensure_default_repo_config().unwrap();
+        svc.sync_indexes().unwrap();
+
+        let prepared = svc.prepare_install(&["kitty".into()], false).unwrap();
+        assert_eq!(prepared.len(), 1);
+        assert!(svc.prepare_install(&["evil".into()], false).is_err());
+
+        let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn test_commit_install_rolls_back_entire_batch_on_second_package_error() {
+        let paths = temp_registry_paths("batch_rollback");
+        fs::create_dir_all(&paths.rules_dir).unwrap();
+        fs::create_dir_all(&paths.templates_dir).unwrap();
+
+        let make_prepared = |id: &str| PreparedInstall {
+            preview: InstallPreview {
+                id: id.into(),
+                repo: "official".into(),
+                name: id.into(),
+                output_path: format!("~/.config/{id}/c.conf"),
+                target_config: None,
+                reload_cmd: None,
+                reload_trust: crate::template::HookTrustLevel::Green,
+                has_local_conflict: false,
+                rule_version: 1,
+                template_version: 1,
+            },
+            rule_bytes: format!(
+                "version = 1\nname = \"{id}\"\ntemplate = \"{id}.tmpl\"\noutput_path = \"~/.config/{id}/c.conf\"\n"
+            )
+            .into_bytes(),
+            template_bytes: b"fg={{theme.primary.hex}}".to_vec(),
+            parsed_rule: ProgramRule {
+                id: id.into(),
+                version: 1,
+                name: id.into(),
+                template: format!("{id}.tmpl"),
+                output_path: PathBuf::from(format!("~/.config/{id}/c.conf")),
+                target_config: None,
+                import_line: None,
+                import_position: crate::template::ImportPosition::Bottom,
+                reload_cmd: None,
+                comment_style: None,
+            },
+            upstream_rule_sha256: String::new(),
+        };
+
+        // Block second package template write with a directory
+        fs::create_dir_all(paths.templates_dir.join("pkg2.tmpl")).unwrap();
+
+        let svc = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            MockTransport::new(HashMap::new()),
+            "1.7.0".into(),
+        );
+        let res = svc.commit_install(
+            &[make_prepared("pkg1"), make_prepared("pkg2")],
+            false,
+            false,
+        );
+        assert!(res.is_err());
+        assert!(
+            !paths.rules_dir.join("pkg1.toml").exists(),
+            "First package rule must be rolled back when second package fails"
+        );
+        assert!(
+            !paths.templates_dir.join("pkg1.tmpl").exists(),
+            "First package template must be rolled back when second package fails"
+        );
+        assert!(
+            !paths.installed_file.exists(),
+            "installed.toml must not retain pkg1 after batch rollback"
+        );
+
+        let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+    }
+
+    #[test]
+    fn test_update_flags_changed_hook_without_force() {
+        let paths = temp_registry_paths("hook_changed");
+        let r1 = sample_rule("Foot", 1, "foot.tmpl");
+        let t1 = sample_tmpl(1);
+        let m1 = build_manifest(&[(
+            "foot",
+            "Foot",
+            1,
+            1,
+            "1.6.0",
+            &sha256_hex(r1.as_bytes()),
+            &sha256_hex(t1.as_bytes()),
+        )]);
+        let mut map1 = HashMap::new();
+        map1.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m1));
+        map1.insert(format!("{OFFICIAL_REPO_URL}/rules/foot.toml"), Ok(r1));
+        map1.insert(
+            format!("{OFFICIAL_REPO_URL}/templates/foot.tmpl"),
+            Ok(t1.clone()),
+        );
+
+        let svc1 = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            MockTransport::new(map1),
+            "1.7.0".into(),
+        );
+        svc1.ensure_default_repo_config().unwrap();
+        svc1.sync_indexes().unwrap();
+        svc1.install_programs(&["foot".into()], false, false)
+            .unwrap();
+
+        // Upstream v2 changes reload_cmd from `killall -SIGUSR1 app` to a custom script (Yellow)
+        let r2 = "version = 2\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\nreload_cmd = \"systemctl --user restart foot\"\n".to_string();
+        let m2 = build_manifest(&[(
+            "foot",
+            "Foot",
+            2,
+            1,
+            "1.6.0",
+            &sha256_hex(r2.as_bytes()),
+            &sha256_hex(t1.as_bytes()),
+        )]);
+        let mut map2 = HashMap::new();
+        map2.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m2));
+        map2.insert(format!("{OFFICIAL_REPO_URL}/rules/foot.toml"), Ok(r2));
+        map2.insert(format!("{OFFICIAL_REPO_URL}/templates/foot.tmpl"), Ok(t1));
+
+        let svc2 = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            MockTransport::new(map2),
+            "1.7.0".into(),
+        );
+        let rep = svc2.update_installed(false, false).unwrap();
+        assert_eq!(rep.skipped_hook_changed, vec!["foot".to_string()]);
+        assert!(rep.updated.is_empty());
+
+        let rep_force = svc2.update_installed(true, false).unwrap();
+        assert_eq!(rep_force.updated, vec!["foot".to_string()]);
 
         let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
     }
