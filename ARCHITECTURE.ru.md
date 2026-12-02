@@ -70,41 +70,64 @@ src/
 ├── process.rs                # Ограниченный запуск команд (таймаут 5с, процесс-группа SIGKILL, пул на 16 потоков)
 ├── cli/                      # Автономное CLI-применение, строгий парсер и команды реестра (компилируется всегда)
 │   ├── mod.rs                # Исполнитель headless-режима (run_cli_mode) и CliArgs (учёт флагов images/wallpaper)
-│   ├── parser.rs             # Строгий парсер CLI-флагов, справка/--version, проверка feature-флагов
-│   └── registry_cmd.rs       # [feature = "registry"] CLI-команды реестра (--install, --update-rules и др.)
+│   ├── parser.rs             # Строгий парсер CLI-флагов, проверка feature-флагов и валидация режима
+│   ├── help.rs               # Форматирование справочных текстов `--help` / `--version` (EN/RU)
+│   ├── registry_cmd.rs       # [feature = "registry"] CLI-команды реестра (--install, --update-rules и др.)
+│   └── tests.rs              # Модульные тесты парсера и headless-режима CLI
 ├── config/                   # Пути XDG и конфигурация приложения (компилируется всегда)
 │   ├── mod.rs                # Публичные реэкспорты конфигурации
 │   ├── paths.rs              # AppPaths: XDG-директории (repos/, registry_cache/, installed.toml) и ~
-│   ├── settings.rs           # Схема AppConfig (v3), enum-ы, auto_update_rules, детектор темной темы
-│   └── state.rs              # Персистентный кэш AppStateCache (~/.local/state/termonet/state.toml)
+│   ├── paths_tests.rs        # Модульные тесты XDG-путей и разворота `~`
+│   ├── settings/             # Схема AppConfig (v3), enum-ы, сериализация TOML и детектор темной темы
+│   │   ├── mod.rs            # Типы настроек, детектор темной темы, save/load
+│   │   ├── toml.rs           # Ручной парсер/мигратор TOML (v1 -> v3) и сериализатор настроек
+│   │   └── tests.rs          # Модульные тесты схемы настроек и миграций
+│   ├── state.rs              # Персистентный кэш AppStateCache (~/.local/state/termonet/state.toml)
+│   └── state_tests.rs        # Модульные тесты кэша состояния
 ├── core/                     # Чистый домен: типы цветов, квантование, палитры (компилируется всегда)
 │   ├── mod.rs                # Реэкспорты ядра (подмодуль `image` за флагом `images`)
 │   ├── image.rs              # [feature = "images"] Загрузка картинок, извлечение 1-го кадра GIF/WebP, сжатие
+│   ├── image_tests.rs        # [feature = "images"] Тесты загрузки и сжатия изображений
 │   ├── color.rs              # RgbColor (zero-alloc HEX; `to_ratatui` за флагом `tui`), MaterialScheme, TerminalPalette
-│   └── palette.rs            # GeneratedPalette (`from_seed_color` всегда; `from_image_*` за флагом `images`)
+│   ├── color_tests.rs        # Тесты цветовых пространств и контрастности WCAG
+│   ├── palette.rs            # GeneratedPalette (`from_seed_color` всегда; `from_image_*` за флагом `images`)
+│   └── palette_tests.rs      # Тесты генерации палитр Material 3 и 16 ANSI-цветов
 ├── registry/                 # [any(feature = "registry", feature = "tui")] Внешний реестр шаблонов
-│   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, установка/откат
-│   ├── ops.rs                # [feature = "registry"] Логика установки, обновления, удаления и проверки SHA-256
+│   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, 7-дневное автообновление
+│   ├── repos.rs              # Управление репозиториями и индексация каталогов (index.toml)
+│   ├── catalog.rs            # Слияние каталогов и фильтрация установленных/доступных шаблонов
+│   ├── adopt.rs              # Безопасный перехват (adoption) существующих пользовательских конфигов
+│   ├── install.rs            # Пайплайн установки шаблона с транзакционным откатом
+│   ├── update.rs             # Проверка обновлений и применение обновлений установленных шаблонов
 │   ├── storage.rs            # [feature = "registry"] Работа с `installed.toml` под `flock` и миграция v1.5
 │   ├── client.rs             # [feature = "registry"] Трейт RegistryTransport и HTTPS-клиент (ureq + rustls)
-│   └── types.rs              # CatalogEntry/CatalogStatus (registry|tui); манифесты, санитайзеры и sha2 (registry)
+│   ├── client_tests.rs       # Тесты HTTPS-транспорта и разбора ответов реестра
+│   ├── types.rs              # CatalogEntry/CatalogStatus (registry|tui); манифесты, санитайзеры и sha2 (registry)
+│   └── types_tests.rs        # Тесты типов каталога и санитайзеров манифестов
 ├── wallpaper/                # [feature = "wallpaper"] Поиск обоев, протоколы IPC и санитизация путей
 │   ├── mod.rs                # Маршрутизация get_current_wallpaper и приоритеты query_auto_monitors
+│   ├── tests.rs              # Тесты маршрутизации и автоопределения обоев
 │   ├── monitor.rs            # MonitorWallpapers и политики выбора главного монитора
+│   ├── monitor_tests.rs      # Тесты выбора главного монитора и политик разрешения конфликтов
 │   ├── path.rs               # Percent-декодирование, удаление file:// и валидация файлов на диске
-│   ├── provider/             # Трейт WallpaperProvider, feature-gated провайдеры (wayland/x11/de) и диагностика
-│   ├── wayland/              # [feature = "wayland"] Демоны Wayland: awww, swww, hyprpaper (сокет), swaybg, wpaperd
-│   └── de.rs                 # [feature = "de"] Окружения рабочего стола: GNOME (gsettings) и KDE Plasma (appletsrc)
+│   ├── path_tests.rs         # Тесты санитизации и декодирования URI путей обоев
+│   ├── provider/             # Трейт WallpaperProvider, провайдеры (`wayland.rs`, `de.rs`, `x11.rs`) и `tests.rs`
+│   ├── wayland/              # [feature = "wayland"] Демоны Wayland (`awww.rs`, `hyprpaper.rs`, `swaybg.rs`, `wpaperd.rs`, `tests.rs`)
+│   ├── de.rs                 # [feature = "de"] Окружения рабочего стола: GNOME (gsettings) и KDE Plasma (appletsrc)
+│   └── de_tests.rs           # Тесты парсинга конфигов GNOME и KDE Plasma
 ├── template/                 # Рендеринг MiniJinja, бэкапы и инъекция правил (компилируется всегда)
 │   ├── mod.rs                # Реэкспорты модуля шаблонов
 │   ├── backup.rs             # Эталонный бэкап (.original), страховочный (.bak) и safe_write
-│   ├── engine.rs             # TemplateEngine (MiniJinja с валидацией синтаксиса и фильтрами)
-│   └── rules/                # Схема ProgramRule, политики безопасности путей/хуков, стили комментариев и маркеры
+│   ├── backup_tests.rs       # Тесты создания бэкапов, атомарной записи и отката
+│   ├── engine/               # TemplateEngine (MiniJinja: `mod.rs`, `filters.rs`, `views.rs`, `tests.rs`)
+│   └── rules/                # Правила программ (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `safety.rs`, `tests.rs`)
 ├── tui/                      # [feature = "tui"] Интерактивный терминальный интерфейс на Ratatui и Crossterm
 │   ├── mod.rs                # Цикл событий run_tui, опрос 50 мс и рендер нижней панели подсказок
 │   ├── terminal.rs           # RAII-обертка TerminalGuard (raw mode и alternate screen)
+│   ├── terminal_tests.rs     # Тесты управления терминалом и восстановления состояния
 │   ├── font.rs               # Битовый 5px шрифт PixelFont на полублоках Unicode (█, ▀, ▄)
-│   ├── app/                  # Конечный автомат AppState (`mod.rs`), обработчики `registry.rs`, `wizard.rs`, `wallpaper.rs`
+│   ├── font_tests.rs         # Тесты растеризации шрифта PixelFont
+│   ├── app/                  # Конечный автомат (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `tests.rs`)
 │   └── views/                # Модульные рендереры экранов
 │       ├── mod.rs            # Реэкспорты представлений
 │       ├── header.rs         # Адаптивная шапка с логотипом, вкладками шагов и бейджем монитора
@@ -112,10 +135,11 @@ src/
 │       ├── programs.rs       # Общий список программ/реестра, бейджи и модалка подтверждения
 │       ├── hooks.rs          # Список команд перезапуска с переключением
 │       ├── apply.rs          # Подтверждение применения, сводка и статус выполнения
-│       └── wizard/           # Мастер настройки (`mod.rs` — каркас, `steps.rs` — рендереры шагов)
+│       └── wizard/           # Мастер настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
 └── i18n/                     # Интернационализация и словари локализации
     ├── mod.rs                # Диспетчер get_translations
-    └── locales.rs            # Структура Translations с английским и русским словарями
+    ├── locales/              # Словари локализации (`mod.rs` — `Translations`, `en.rs`, `ru.rs`)
+    └── tests.rs              # Тесты паритета и полноты словарей локализации
 ```
 
 ### Ответственность файлов и ключевые сущности
@@ -127,18 +151,20 @@ src/
 | `src/error.rs` | Типизированные ошибки ввода-вывода, изображений, TOML, шаблонов, реестра и IPC | `enum TermonetError` (`Io`, `Image`, `TomlDe`, `TomlSer`, `Template`, `WallpaperNotFound`, `Config`, `Registry`) |
 | `src/process.rs` | Ограниченный запуск команд (`5с` таймаут, `SIGKILL` группы процессов) и пул хуков | `run_command_with_timeout()`, фоновый запуск хуков |
 | `src/cli/mod.rs` | Автономная оркестрация (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`) | `struct CliArgs`, `run_cli_mode(&CliArgs) -> Result<bool>`, `run_cli_mode_with_context()` |
-| `src/cli/parser.rs` | Строгая проверка CLI-флагов, генерация `--help` / `--version` и feature-проверки | `parse_cli_args()`, `format_version_string()`, `format_help_string()` |
+| `src/cli/parser.rs` | Строгая проверка CLI-флагов и feature-проверки | `parse_cli_args()` |
+| `src/cli/help.rs` | Форматирование справочных текстов `--help` и `--version` (EN/RU) | `format_version_string()`, `format_help_string()`, `print_help()` |
 | `src/cli/registry_cmd.rs` | CLI-команды реестра (`--install`, `--update-rules`, `--list-rules`, `--sync-repos`) | `execute_install_with_io()`, `execute_remove_rule_with_io()` |
 | `src/config/state.rs` | Кэширование обоев, цвета, темы, отпечатка правил и `last_registry_sync_at` | `struct AppStateCache`, `is_up_to_date_with_config()`, `save()` |
 | `src/config/mod.rs` | Реэкспорты модуля конфигурации (`AppPaths`, `AppConfig`, enum-ы) | Реэкспорты модуля |
 | `src/config/paths.rs` | Канонические директории XDG (`~/.config/termonet/`, `~/.local/state/termonet/`) и `~` | `struct AppPaths`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
-| `src/config/settings.rs` | Хранение настроек, миграции (v1 -> v3), `auto_update_rules`, детектор темной темы | `struct AppConfig`, `Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend` |
+| `src/config/settings/mod.rs` | Хранение настроек, enum-ы, `auto_update_rules`, детектор темной темы | `struct AppConfig`, `Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend` |
+| `src/config/settings/toml.rs` | Парсер, миграции (v1 -> v3) и сериализатор TOML-настроек | Загрузка и сохранение TOML |
 | `src/core/mod.rs` | Реэкспорты доменного ядра (`GeneratedPalette`, `MaterialScheme`, `RgbColor`) | Реэкспорты модуля |
 | `src/core/image.rs` | Загрузка изображений, извлечение первого кадра GIF/WebP, сжатие | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
 | `src/core/color.rs` | Zero-alloc сериализация RGB, 19-ролевая схема MD3, парсер HEX, палитра ANSI | `struct RgbColor`, `from_hex()`, `struct MaterialScheme`, `struct TerminalPalette` |
 | `src/core/palette.rs` | Извлечение цветов CAM16, квантование Celebi, генерация светлой/темной схем | `struct GeneratedPalette`, `from_image_path()`, `from_seed_color()` |
-| `src/registry/mod.rs` | Координатор реестра, 7-дневное автообновление и транзакционный откат | `struct RegistryService`, `trait RegistryOps`, `prepare_install()`, `commit_install()` |
-| `src/registry/ops.rs` | Операции установки, обновления, удаления и проверки SHA-256 | Пайплайны установки, обновления и отката |
+| `src/registry/mod.rs` | Координатор реестра, 7-дневное автообновление и реэкспорты операций | `struct RegistryService`, `trait RegistryOps` |
+| `src/registry/{repos,catalog,adopt,install,update}.rs` | Репозитории, каталог, перехват конфигов, транзакционная установка и обновление SHA-256 | `prepare_install()`, `commit_install()`, пайплайны реестра |
 | `src/registry/storage.rs` | Работа с `installed.toml` под блокировкой `flock` и миграция v1.5.2 | Блокируемое чтение/запись манифестов |
 | `src/registry/client.rs` | Ограниченный HTTPS-клиент (`ureq` + `rustls`), таймауты, лимиты размера | `trait RegistryTransport`, `struct HttpTransport`, `MAX_MANIFEST_BYTES`, `MAX_ASSET_BYTES` |
 | `src/registry/types.rs` | Схемы реестра, санитайзеры ID/путей, semver-проверка и SHA-256 | `RepoConfig`, `RegistryManifest`, `InstalledManifest`, `CatalogEntry`, `sha256_hex()` |
@@ -149,23 +175,23 @@ src/
 | `src/wallpaper/wayland/mod.rs` | Интеграции `awww`/`swww`, `hyprpaper` (UNIX-сокет + конфиг), `swaybg`, `wpaperd` | `query_awww_or_swww()`, `query_hyprpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Интеграции GNOME (`gsettings`) и KDE Plasma (парсер `appletsrc` и пакетов тем) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Реэкспорты модуля шаблонов | Реэкспорты модуля |
-| `src/template/engine.rs` | Обертка над MiniJinja с валидацией синтаксиса и фильтрами цветов | `struct TemplateEngine`, `validate_syntax()`, `render_string()` |
+| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `views.rs`, `tests.rs`) | `struct TemplateEngine`, `validate_syntax()`, `render_string()` |
 | `src/template/backup.rs` | Защита конфигов: вечный `.original`, временный `.bak`, атомарная запись | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
-| `src/template/rules/mod.rs` | Правила программ, загрузка с диска, `effective_id()`, стиль комментариев, маркеры | `struct ProgramRule`, `effective_id()`, `CommentStyle`, `inject_import()` |
+| `src/template/rules/` | Правила программ (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `tests.rs`) | `struct ProgramRule`, `effective_id()`, `CommentStyle`, `inject_import()` |
 | `src/template/rules/safety.rs` | Проверки безопасности путей, блокировка опасных `reload_cmd` и классификация хуков | Политики валидации путей назначения и команд перезапуска |
 | `src/tui/mod.rs` | Драйвер цикла событий TUI (опрос 50 мс) и рендер нижней панели подсказок (`tests.rs` рядом) | `run_tui()`, `render_footer()` |
 | `src/tui/terminal.rs` | RAII-обертка для безопасного входа/выхода из raw mode и alternate screen | `struct TerminalGuard`, `struct TuiTerminal` |
 | `src/tui/font.rs` | Генератор 5px битового логотипа на полублоках Unicode (█, ▀, ▄) | `struct PixelFont`, `render()`, `termonet_banner()` |
-| `src/tui/app/mod.rs` | Главный конечный автомат TUI + обработчики (`registry.rs`, `wizard.rs`, `wallpaper.rs`) | `struct AppState`, `struct ConfirmModalState`, `enum Step`, `enum WizardStep`, `handle_key()` |
+| `src/tui/app/` | Конечный автомат (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `tests.rs`) | `struct AppState`, `struct ConfirmModalState`, `enum Step`, `enum WizardStep`, `handle_key()` |
 | `src/tui/views/mod.rs` | Реэкспорты представлений TUI | `render_apply`, `render_header`, `render_hooks`, `render_palette`, `render_programs`, `render_wizard` |
 | `src/tui/views/header.rs` | Адаптивная шапка, вкладки шагов и индикатор активного монитора | `render_header()` |
 | `src/tui/views/palette.rs` | Seed-цвет, сетка Material 3, 16 цветов ANSI и модальное окно пути/HEX | `render_palette()` |
 | `src/tui/views/programs.rs` | Общий список программ/реестра, бейджи и рендер модалки подтверждения | `render_programs()`, `render_confirm_modal()` |
 | `src/tui/views/hooks.rs` | Список команд перезапуска с чекбоксами | `render_hooks()` |
 | `src/tui/views/apply.rs` | Сводка перед записью, подтверждение и отображение статуса | `render_apply()` |
-| `src/tui/views/wizard/mod.rs` | Каркас пошагового мастера настройки (`steps.rs` отвечает за шаги мастера) | `render_wizard()` |
+| `src/tui/views/wizard/` | Пошаговый мастер настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
 | `src/i18n/mod.rs` | Диспетчер локализации | `get_translations(Language)` |
-| `src/i18n/locales.rs` | Словари строк для английского (`EN_TRANSLATIONS`) и русского (`RU_TRANSLATIONS`) языков | `struct Translations` |
+| `src/i18n/locales/` | Словари для английского (`en.rs`) и русского (`ru.rs`) языков, `mod.rs` | `struct Translations` |
 
 ### 2.1 Feature-флаги Cargo и границы условной компиляции
 
@@ -549,7 +575,7 @@ flowchart TD
 
 ### 5.2 Версионирование схемы конфигурации и миграции
 
-Конфигурация в `src/config/settings.rs` использует схему версии `CONFIG_SCHEMA_VERSION = 3`:
+Конфигурация в `src/config/settings/mod.rs` (генерация TOML — в `toml.rs`) использует схему версии `CONFIG_SCHEMA_VERSION = 3`:
 * `AppConfig` хранит поля: `language`, `tui_theme`, `font_mode`, `display_server`, `wallpaper_backend`, `primary_monitor`, `enabled_programs` (по умолчанию `[]`), `manual_wallpaper_path`, `create_backups`, `auto_update_rules` (по умолчанию `true`, раз в 7 дней).
 * Все строковые значения в `to_commented_toml()` экранируются через `toml::Value::String(...).to_string()`, исключая поломку TOML при кавычках или обратных слешах в путях.
 * Минимальные пользовательские конфиги без автогенерированного заголовка `Termonet Configuration` не перезаписываются принудительно (`needs_migration()` возвращает `false`), а при первом переходе с `v1.5.x` немодифицированные дефолтные правила автоматически «усыновляются» в `installed.toml`.
@@ -596,7 +622,7 @@ flowchart TD
 1. **Реализуйте структуру провайдера** в `src/wallpaper/provider/mod.rs` (используя внутренний `PATH`-хелпер `which()`, без вызова `Command::new("which")`) или в `src/wallpaper/wayland/mod.rs`:
    - реализуйте `id()`, `display_name()`, `is_available()`, `query()` и `query_diagnostic()`, пропуская пути через `clean_wallpaper_path()`.
 2. **Зарегистрируйте провайдер** в `all_providers()` в `src/wallpaper/provider/mod.rs`.
-3. **Добавьте вариант в enum и мастер настройки** в `src/config/settings.rs`:
+3. **Добавьте вариант в enum и мастер настройки** в `src/config/settings/mod.rs`:
    - добавьте вариант в `WallpaperBackend`,
    - включите его в `DisplayServer::supported_backends()`, чтобы он появился в мастере для Wayland и/или X11.
 4. **Подключите маршрутизацию** в `get_wallpaper_monitors()` и `get_current_wallpaper()` в `src/wallpaper/mod.rs`.
@@ -613,13 +639,13 @@ flowchart TD
 
 1. Добавьте поле в `CliArgs` (`src/cli/mod.rs`).
 2. Добавьте ветку в `parse_cli_args()` (`src/cli/parser.rs`) со строгой проверкой аргумента (поддерживая `--` и конфликт `--backup`/`--no-backup`) и возвратом `TermonetError::Config` при ошибке.
-3. Обновите `format_help_string()` в `src/cli/parser.rs`, а также `README.md` и `README.ru.md`.
+3. Обновите `format_help_string()` в `src/cli/help.rs`, а также `README.md` и `README.ru.md`.
 
 ### 7.4 Добавление нового экрана, настройки или клавиши TUI
 
-1. Обработайте клавишу в `AppState::handle_key()` (`src/tui/app/mod.rs`).
+1. Обработайте клавишу в `AppState::handle_key()` (`src/tui/app/input.rs`).
 2. При необходимости добавьте подсказку в `render_footer()` (`src/tui/mod.rs`).
-3. Добавьте переводы для обоих языков в `Translations` (`src/i18n/locales.rs`).
+3. Добавьте переводы для обоих языков в `Translations` (`src/i18n/locales/`).
 
 ---
 
