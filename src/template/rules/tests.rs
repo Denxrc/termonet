@@ -1,3 +1,8 @@
+use std::fs;
+
+use crate::core::GeneratedPalette;
+use crate::template::TemplateEngine;
+
 use super::*;
 
 #[test]
