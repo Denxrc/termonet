@@ -1,5 +1,8 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
+#[cfg(all(not(feature = "wallpaper"), feature = "images"))]
+use crate::config::WallpaperBackend;
+
 use super::*;
 
 #[test]
