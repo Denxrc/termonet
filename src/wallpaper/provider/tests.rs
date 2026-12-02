@@ -88,7 +88,7 @@ fn test_parse_nitrogen_cfg() {
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, any(feature = "wayland", feature = "de")))]
 #[test]
 fn test_which_requires_executable_bit() {
     use std::os::unix::fs::PermissionsExt;
