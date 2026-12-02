@@ -91,12 +91,5 @@ impl Drop for TerminalGuard {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_terminal_restore_helper_idempotent() {
-        restore_terminal_best_effort();
-        restore_terminal_best_effort();
-    }
-}
+#[path = "terminal_tests.rs"]
+mod tests;

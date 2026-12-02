@@ -15,8 +15,15 @@ use crate::tui::font::PixelFont;
 
 pub(super) const SPACES: &str = "                          ";
 
-mod steps;
-use steps::*;
+mod environment;
+mod finish;
+mod intro;
+mod programs;
+
+use environment::{render_step_environment, render_step_monitors};
+use finish::render_step_finish;
+use intro::{render_step_appearance, render_step_language};
+use programs::render_step_programs;
 
 pub(super) fn scroll_for_cursor(inner_height: u16, cursor_row: u16) -> u16 {
     if inner_height > 0 && cursor_row >= inner_height {
