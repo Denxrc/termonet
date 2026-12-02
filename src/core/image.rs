@@ -1,14 +1,18 @@
 //! Image loading, animation frame extraction, and in-memory downscaling.
 
 use crate::error::Result;
-use image::{DynamicImage, ImageReader};
+use image::{DynamicImage, ImageReader, Limits};
 use std::path::Path;
 
 /// Target dimension for palette extraction downscaling (128x128).
 pub const EXTRACTION_SIZE: u32 = 128;
+/// Maximum allowed decoded image width/height in pixels.
+const MAX_IMAGE_DIMENSION: u32 = 16_384;
+/// Maximum allowed memory allocation while decoding an image (256 MiB).
+const MAX_IMAGE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Loads an image file, extracts the first frame if animated (GIF, WebP),
-/// and resizes it to 128x128 in-memory for fast and accurate color quantization.
+/// enforces decoding memory/dimension limits, and resizes it proportionally to fit 128x128.
 ///
 /// # Arguments
 /// * `path` - Filesystem path to the wallpaper image.
@@ -17,14 +21,18 @@ pub const EXTRACTION_SIZE: u32 = 128;
 /// Returns `TermonetError::Image` or `TermonetError::Io` on reading or decoding failure.
 pub fn load_and_preprocess_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage> {
     let path_ref = path.as_ref();
-    let reader = ImageReader::open(path_ref)?.with_guessed_format()?;
+    let mut reader = ImageReader::open(path_ref)?.with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
+    reader.limits(limits);
 
     // Decoding via ImageReader extracts the first frame for GIF / WebP animations
     let image = reader.decode()?;
 
-    // Resize image in memory to 128x128 using thumbnail_exact for maximum performance
-    // and optimal color distribution during MCU quantization.
-    let resized = image.thumbnail_exact(EXTRACTION_SIZE, EXTRACTION_SIZE);
+    // Resize image preserving aspect ratio for accurate pixel weighting during MCU quantization.
+    let resized = image.thumbnail(EXTRACTION_SIZE, EXTRACTION_SIZE);
     Ok(resized)
 }
 
@@ -40,3 +48,7 @@ pub fn to_material_pixels(image: &DynamicImage) -> Vec<material_colors::color::R
         .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "image_tests.rs"]
+mod tests;

@@ -9,7 +9,7 @@
 **Fast, dynamic Material You system theme and palette generator for Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.7.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
+[![Release](https://img.shields.io/badge/release-v1.7.1-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
 [![Rust](https://img.shields.io/badge/rust-edition_2024-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -25,7 +25,7 @@
 
 **Termonet** extracts dominant colors from your active desktop wallpaper (or a direct HEX seed), derives harmonized **Material You (Material 3)** light/dark schemes alongside 16-color ANSI terminal palettes, and injects them safely into your application dotfiles without altering custom settings. It runs with zero root privileges and zero Python/Node runtime dependencies, exposing both an interactive `ratatui` dashboard and a sub-5ms headless CLI.
 
-> **Status (`v1.7.0`)**: Interactive 4-step TUI + onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Status (`v1.7.1`)**: Interactive 4-step TUI + onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -36,7 +36,7 @@
 Download the prebuilt static Linux archive (`x86_64` or `aarch64`, zero `glibc` version lock-in, built with all 7 default features enabled), verify `SHA256SUMS.txt`, and install to `~/.local/bin`:
 
 ```bash
-VERSION="v1.7.0" ARCH="$(uname -m)"
+VERSION="v1.7.1" ARCH="$(uname -m)"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/termonet-${VERSION}-linux-${ARCH}.tar.gz"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
@@ -85,7 +85,7 @@ cargo build --release --locked --no-default-features --features "tui,wayland"
 ### First Launch
 
 ```bash
-termonet --version       # termonet 1.7.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
+termonet --version       # termonet 1.7.1 (+tui +registry +images +wallpaper +wayland +x11 +de)
 termonet                 # Launch interactive TUI (opens onboarding wizard on first run)
 termonet --apply         # Headless: apply theme from active wallpaper and exit
 termonet --toggle-theme  # Instantly toggle dark/light theme (< 5 ms from cache)
@@ -111,7 +111,7 @@ cargo test --locked --no-default-features --features wayland
 
 ## ▸ Design & Capabilities
 
-| Pillar | Implementation (`v1.7.0`) |
+| Pillar | Implementation (`v1.7.1`) |
 | :--- | :--- |
 | **Material You Core** | `material-colors` (`Variant::Content`) preserving atmospheric tones across 19 MD3 semantic roles + light/dark ANSI 16 palettes via HCT. |
 | **Fast Image Pipeline** | In-memory 128×128 downscaling (`image`), frame-0 GIF/WebP extraction, Celebi quantization, and stack-allocated HEX/RGB serialization. |
@@ -154,15 +154,16 @@ Wallpaper Daemon / -w PATH / -c #HEX
 termonet/
 ├── Cargo.toml                  # Package manifest (Edition 2024, 7 Cargo features, LTO, strip = true, panic = "abort")
 └── src/
-    ├── main.rs                 # Entry point, strict CLI argument parser, --version feature flags, and dispatch
+    ├── main.rs                 # Entry point, CLI/registry/TUI dispatch, weekly update check
     ├── lib.rs & error.rs       # Crate root, feature-gated module exports, and typed TermonetError (thiserror)
-    ├── cli/                    # Headless runner (--apply, --toggle-theme, --theme, -c/--color)
+    ├── cli/                    # Strict CLI parser, help/version formatting, headless apply & registry commands
     ├── config/                 # XDG paths, Schema v3 config.toml, system dark detector, state.toml
     ├── core/                   # Image preprocessing (feature "images"), RgbColor HEX parser, 19-role MD3 + ANSI 16
     ├── registry/               # Remote registry client (feature "registry"; types shared with "tui")
     ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends (features "wallpaper", "wayland", "x11", "de")
-    ├── template/               # MiniJinja engine, symlink-safe safe_write(), backups, marker injection
-    ├── tui/                    # Ratatui event loop, TerminalGuard RAII, 5px PixelFont, 6 views (feature "tui")
+    ├── template/               # MiniJinja (SemiStrict), symlink-safe safe_write(), path/hook safety policies, marker injection
+    ├── process.rs              # Bounded subprocess runner (5s timeout, process-group SIGKILL, 16-slot detached pool)
+    ├── tui/                    # Event-driven Ratatui loop, TerminalGuard panic-hook RAII, non-blocking mpsc registry worker
     └── i18n/                   # English and Russian localization catalogs
 ```
 
@@ -237,11 +238,11 @@ General Options:
 | `1`, `2`, `3`, `4` | Jump directly to step 1..4 |
 | `Up` / `Down` (`k` / `j`) | Navigate lists and wizard options |
 | `Space` | Toggle program/hook or install available `[↓]` program |
-| `u` | Sync repositories and update installed rules (Step 2) |
+| `u` | Sync repositories and update installed rules (Step 2; confirms modified/changed hooks) |
 | `d` / `Delete` | Remove tracked registry program files (Step 2) |
-| `Enter` | Apply theme (Step 4) / Confirm or save (Wizard / Modal) |
+| `Enter` | Apply theme (Step 4) / Confirm or save (Wizard / Modal; Yellow hooks focus Cancel first) |
 | `Tab` / `m` | Cycle active monitor wallpapers (Step 1, multi-monitor) |
-| `w` / `o` | Open modal to enter wallpaper path or HEX color (`#385e72`, `0x...`) |
+| `w` / `o` | Open modal to enter wallpaper path or HEX color (`#385e72`, `0x...`; works even with no initial wallpaper) |
 | `r` | Re-run wallpaper auto-detection from active daemon (Step 1) |
 | `s` / `F2` | Open setup / settings wizard |
 | `Esc` | Close modal / roll back settings wizard / quit on main screen |
@@ -411,10 +412,9 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 
 ## ▸ Roadmap
 
-Released versions (`v0.1.0` – `v1.7.0`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+Released versions (`v0.1.0` – `v1.7.1`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 - [ ] **v1.7.x — Ecosystem Expansion & Stabilization**
-  - [ ] Community templates in `termonet-apps` for GTK 3/4 (`gtk.css`), terminals (`foot`, `alacritty`, `ghostty`), notifications (`mako`, `dunst`), and `fuzzel`
   - [ ] Real-world testing and stabilization on GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`)
 - [ ] **v2.0 — Advanced Color Science, Presets & Visual UX**
   - [ ] Material 3 scheme variant customization (`vibrant`, `expressive`, `tonal-spot`, `content`, `fidelity`, `monochrome`) via config & `--variant`

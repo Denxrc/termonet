@@ -1,0 +1,317 @@
+//! Repository configuration loading, manifest caching, and installed state persistence.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+
+use crate::config::AppStateCache;
+use crate::error::{Result, TermonetError};
+use crate::template::safe_write;
+
+use super::storage::{acquire_lock_file, current_epoch_secs, entry_files_present, join_repo_url};
+use super::{
+    InstalledManifest, MAX_MANIFEST_BYTES, OFFICIAL_REPO_NAME, OFFICIAL_REPO_URL, RegistryManifest,
+    RegistryService, RegistryTransport, RepoConfig, is_valid_sha256_hex,
+    sanitize_relative_repo_path, sanitize_single_filename, validate_program_id,
+};
+
+impl<T: RegistryTransport> RegistryService<T> {
+    /// Writes `official.toml` in `repos_dir` once if it does not already exist.
+    pub fn ensure_default_repo_config(&self) -> Result<()> {
+        let official_path = self.paths.repos_dir.join("official.toml");
+        if official_path.exists() {
+            return Ok(());
+        }
+
+        if let Err(err) = fs::create_dir_all(&self.paths.repos_dir) {
+            if err.kind() == std::io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(30)
+            {
+                return Ok(());
+            }
+            return Err(err.into());
+        }
+
+        let default_toml = format!(
+            "# Termonet Official Apps Registry\nname = \"{OFFICIAL_REPO_NAME}\"\nurl = \"{OFFICIAL_REPO_URL}\"\npriority = 0\nenabled = true\n"
+        );
+        if let Err(err) = safe_write(&official_path, &default_toml, false) {
+            if let TermonetError::Io(ref io_err) = err
+                && (io_err.kind() == std::io::ErrorKind::PermissionDenied
+                    || io_err.raw_os_error() == Some(30))
+            {
+                return Ok(());
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Loads repository source configs from `repos_dir`, sorting by descending priority.
+    pub fn load_repos(&self) -> Result<(Vec<RepoConfig>, Vec<String>)> {
+        let mut repos = Vec::new();
+        let mut warnings = Vec::new();
+
+        if !self.paths.repos_dir.is_dir() {
+            return Ok((repos, warnings));
+        }
+
+        let mut files: Vec<PathBuf> = fs::read_dir(&self.paths.repos_dir)?
+            .filter_map(std::result::Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "toml"))
+            .collect();
+        files.sort();
+
+        let mut seen_names = HashSet::new();
+        for file in files {
+            let content = match fs::read_to_string(&file) {
+                Ok(c) => c,
+                Err(err) => {
+                    warnings.push(format!("Failed to read repo {}: {}", file.display(), err));
+                    continue;
+                }
+            };
+            let mut repo: RepoConfig = match toml::from_str(&content) {
+                Ok(r) => r,
+                Err(err) => {
+                    warnings.push(format!("Failed to parse repo {}: {}", file.display(), err));
+                    continue;
+                }
+            };
+
+            repo.name = repo.name.trim().to_string();
+            repo.url = repo.url.trim().trim_end_matches('/').to_string();
+
+            if let Err(err) = validate_program_id(&repo.name) {
+                warnings.push(format!("Invalid repo name in {}: {}", file.display(), err));
+                continue;
+            }
+            if repo.url.is_empty() {
+                warnings.push(format!("Empty repo url in {}", file.display()));
+                continue;
+            }
+            if !seen_names.insert(repo.name.clone()) {
+                warnings.push(format!(
+                    "Duplicate repo name '{}' in {}; ignoring duplicate",
+                    repo.name,
+                    file.display()
+                ));
+                continue;
+            }
+
+            repos.push(repo);
+        }
+
+        repos.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Ok((repos, warnings))
+    }
+
+    pub(super) fn load_installed_manifest(&self) -> Result<InstalledManifest> {
+        let content = match fs::read_to_string(&self.paths.installed_file) {
+            Ok(c) => c,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(InstalledManifest::default()),
+            Err(e) => {
+                return Err(TermonetError::Config(format!(
+                    "Failed to read {}: {}",
+                    self.paths.installed_file.display(),
+                    e
+                )));
+            }
+        };
+        let manifest: InstalledManifest = toml::from_str(&content).map_err(|e| {
+            TermonetError::Config(format!(
+                "Failed to parse {}: {}",
+                self.paths.installed_file.display(),
+                e
+            ))
+        })?;
+        for entry in &manifest.installed {
+            validate_program_id(&entry.id)?;
+            sanitize_single_filename(&entry.rule_file)?;
+            sanitize_single_filename(&entry.template_file)?;
+        }
+        Ok(manifest)
+    }
+
+    /// Loads `installed.toml` and automatically prunes ghost entries whose local files were deleted.
+    pub(super) fn load_reconciled_installed_manifest(&self) -> Result<InstalledManifest> {
+        let manifest = self.load_installed_manifest()?;
+        if manifest
+            .installed
+            .iter()
+            .all(|e| entry_files_present(&self.paths, e))
+        {
+            return Ok(manifest);
+        }
+
+        let _lock = acquire_lock_file(&self.installed_lock_path())?;
+        let mut locked = self.load_installed_manifest()?;
+        let before = locked.installed.len();
+        locked
+            .installed
+            .retain(|e| entry_files_present(&self.paths, e));
+        if locked.installed.len() != before {
+            self.save_installed_manifest(&locked)?;
+        }
+        Ok(locked)
+    }
+
+    pub(super) fn installed_lock_path(&self) -> PathBuf {
+        self.paths.installed_file.with_extension("toml.lock")
+    }
+
+    fn state_lock_path(&self) -> PathBuf {
+        self.paths.state_file.with_extension("toml.lock")
+    }
+
+    pub(super) fn save_installed_manifest(&self, manifest: &InstalledManifest) -> Result<()> {
+        let mut sorted = manifest.clone();
+        sorted.schema_version = 1;
+        sorted.installed.sort_by(|a, b| a.id.cmp(&b.id));
+        let serialized = toml::to_string_pretty(&sorted)?;
+        safe_write(&self.paths.installed_file, &serialized, false)
+    }
+
+    fn validate_manifest(&self, manifest: &RegistryManifest, repo_name: &str) -> Result<()> {
+        if manifest.schema_version != 1 {
+            return Err(TermonetError::Registry(format!(
+                "Unsupported registry schema_version {} in repo '{}'",
+                manifest.schema_version, repo_name
+            )));
+        }
+        let mut seen_ids = HashSet::new();
+        for prog in &manifest.programs {
+            validate_program_id(&prog.id)?;
+            if !seen_ids.insert(prog.id.as_str()) {
+                return Err(TermonetError::Registry(format!(
+                    "Duplicate program id '{}' in repo '{}'",
+                    prog.id, repo_name
+                )));
+            }
+            sanitize_relative_repo_path(&prog.rule)?;
+            sanitize_relative_repo_path(&prog.template)?;
+            if !is_valid_sha256_hex(&prog.rule_sha256)
+                || !is_valid_sha256_hex(&prog.template_sha256)
+            {
+                return Err(TermonetError::Registry(format!(
+                    "Invalid SHA-256 digest length/format for '{}' in repo '{}'",
+                    prog.id, repo_name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn cache_path_for_repo(&self, repo_name: &str) -> Result<PathBuf> {
+        let safe_name = sanitize_single_filename(repo_name)?;
+        Ok(self.paths.cache_dir.join(format!("{safe_name}.toml")))
+    }
+
+    /// Fetches `registry.toml` from all enabled repositories and saves them to cache.
+    pub fn sync_indexes(&self) -> Result<Vec<String>> {
+        let (repos, mut warnings) = self.load_repos()?;
+        let enabled_repos: Vec<RepoConfig> = repos.into_iter().filter(|r| r.enabled).collect();
+        if enabled_repos.is_empty() {
+            return Err(TermonetError::Registry(
+                "No enabled template repositories configured".into(),
+            ));
+        }
+
+        let mut synced_count = 0usize;
+        let mut errors = Vec::new();
+
+        for repo in &enabled_repos {
+            let url = join_repo_url(&repo.url, "registry.toml");
+            match self.transport.fetch_text(&url, MAX_MANIFEST_BYTES) {
+                Ok(raw) => match toml::from_str::<RegistryManifest>(&raw) {
+                    Ok(manifest) => match self.validate_manifest(&manifest, &repo.name) {
+                        Ok(()) => {
+                            let cache_path = self.cache_path_for_repo(&repo.name)?;
+                            safe_write(&cache_path, &raw, false)?;
+                            synced_count += 1;
+                        }
+                        Err(err) => errors.push(err.to_string()),
+                    },
+                    Err(err) => errors.push(format!(
+                        "Invalid registry.toml from '{}': {}",
+                        repo.name, err
+                    )),
+                },
+                Err(err) => errors.push(format!("Failed to sync repo '{}': {}", repo.name, err)),
+            }
+        }
+
+        if synced_count == 0 {
+            return Err(TermonetError::Registry(errors.join("; ")));
+        }
+
+        warnings.extend(errors);
+
+        let _state_lock = acquire_lock_file(&self.state_lock_path())?;
+        let (mut state, warn) = AppStateCache::load_with_warning_from_path(&self.paths.state_file)?;
+        if let Some(w) = warn {
+            warnings.push(w);
+        }
+        state.last_registry_sync_at = Some(current_epoch_secs());
+        state.save_to_path(&self.paths.state_file)?;
+
+        Ok(warnings)
+    }
+
+    /// Syncs indexes only if no cached manifest exists yet for enabled repositories.
+    pub fn sync_indexes_if_empty(&self) -> Result<Vec<String>> {
+        let (repos, _) = self.load_repos()?;
+        let has_any_cache = repos
+            .iter()
+            .filter(|r| r.enabled)
+            .any(|r| self.cache_path_for_repo(&r.name).is_ok_and(|p| p.is_file()));
+        if has_any_cache {
+            Ok(Vec::new())
+        } else {
+            self.sync_indexes()
+        }
+    }
+
+    pub(super) fn load_cached_manifests(
+        &self,
+        repos: &[RepoConfig],
+    ) -> (HashMap<String, RegistryManifest>, Vec<String>) {
+        let mut map = HashMap::new();
+        let mut warnings = Vec::new();
+        for repo in repos.iter().filter(|r| r.enabled) {
+            let cache_path = match self.cache_path_for_repo(&repo.name) {
+                Ok(p) => p,
+                Err(err) => {
+                    warnings.push(err.to_string());
+                    continue;
+                }
+            };
+            if !cache_path.is_file() {
+                continue;
+            }
+            match fs::read_to_string(&cache_path)
+                .map_err(TermonetError::from)
+                .and_then(|s| toml::from_str::<RegistryManifest>(&s).map_err(TermonetError::from))
+                .and_then(|m| {
+                    self.validate_manifest(&m, &repo.name)?;
+                    Ok(m)
+                }) {
+                Ok(manifest) => {
+                    map.insert(repo.name.clone(), manifest);
+                }
+                Err(err) => {
+                    warnings.push(format!(
+                        "Ignored corrupted cache for '{}': {}",
+                        repo.name, err
+                    ));
+                }
+            }
+        }
+        (map, warnings)
+    }
+}

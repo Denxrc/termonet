@@ -1,0 +1,333 @@
+//! TUI state machine and main interaction loop.
+
+use std::path::PathBuf;
+#[cfg(feature = "registry")]
+use std::sync::Arc;
+#[cfg(feature = "registry")]
+use std::sync::mpsc::Receiver;
+
+use crate::config::{AppConfig, Language};
+use crate::core::GeneratedPalette;
+use crate::error::Result;
+use crate::i18n::get_translations;
+use crate::registry::CatalogStatus;
+#[cfg(feature = "registry")]
+use crate::registry::RegistryOps;
+use crate::template::ProgramRule;
+
+mod input;
+mod registry;
+#[cfg(test)]
+mod tests;
+mod types;
+mod wallpaper;
+mod wizard;
+
+#[cfg(feature = "registry")]
+pub use types::{ConfirmAction, ConfirmModalState, RegistryTaskResult};
+pub use types::{EnvSubStep, ProgramItem, Step, WallpaperInputState, WizardState, WizardStep};
+
+/// TUI application state.
+pub struct AppState {
+    pub current_step: Step,
+    pub is_running: bool,
+    pub config: AppConfig,
+    pub resolved_is_dark: bool,
+    pub palette: Option<GeneratedPalette>,
+    pub wallpaper_path: Option<String>,
+    pub custom_seed_color: Option<crate::core::RgbColor>,
+    pub status_message: Option<String>,
+    pub status_is_error: bool,
+
+    // Step 2: Programs interactive state
+    pub programs: Vec<ProgramItem>,
+    pub selected_program_idx: usize,
+
+    // Step 3: Hooks interactive state (pointer into active hooks)
+    pub selected_hook_idx: usize,
+
+    // First-run setup wizard state
+    pub is_wizard: bool,
+    pub wizard_state: Option<WizardState>,
+
+    // Interactive wallpaper path input modal state
+    pub wallpaper_input: Option<WallpaperInputState>,
+
+    // Registry confirmation / warning modal state
+    #[cfg(feature = "registry")]
+    pub confirm_modal: Option<ConfirmModalState>,
+
+    // Multi-monitor active displays and cycling
+    pub active_monitors: Vec<(String, PathBuf)>,
+    pub current_monitor_idx: usize,
+
+    // Registry service and non-fatal status notice
+    #[cfg(feature = "registry")]
+    pub registry: Option<Arc<dyn RegistryOps>>,
+    #[cfg(feature = "registry")]
+    pub registry_notice: Option<String>,
+
+    // Optional isolated config path override (used in tests)
+    pub custom_config_path: Option<PathBuf>,
+    // Optional isolated rules directory override (used in tests)
+    pub custom_rules_dir: Option<PathBuf>,
+    // Optional isolated templates directory override (used in tests)
+    pub custom_templates_dir: Option<PathBuf>,
+    // Optional isolated state cache file override (used in tests)
+    pub custom_state_path: Option<PathBuf>,
+    // Scroll offset for Step 4 summary
+    pub apply_scroll: u16,
+    // Enables non-blocking background threads for registry actions (enabled in `run_tui`)
+    pub async_registry: bool,
+    // Pending background registry worker receiver
+    #[cfg(feature = "registry")]
+    pub pending_registry_task: Option<Receiver<RegistryTaskResult>>,
+}
+
+impl AppState {
+    pub(super) fn build_program_item_from_rule(
+        rule: ProgramRule,
+        enabled_list: &[String],
+        catalog_status: Option<CatalogStatus>,
+        language: Language,
+    ) -> ProgramItem {
+        let t = get_translations(language);
+        let id = rule.effective_id();
+        let name_lower = rule.name.to_lowercase();
+        let is_enabled = rule.matches_enabled_list(enabled_list);
+
+        let eff_cmd = rule.effective_reload_cmd().map(str::to_string);
+        let reload_desc = if eff_cmd.is_some() {
+            let desc = match name_lower.as_str() {
+                "kitty" => t.hook_desc_kitty,
+                "waybar" => t.hook_desc_waybar,
+                "hyprland" => t.hook_desc_hyprland,
+                "dunst" => t.hook_desc_dunst,
+                "sway" => t.hook_desc_sway,
+                _ => t.hook_desc_generic,
+            };
+            Some(desc.to_string())
+        } else {
+            None
+        };
+
+        let hook_default = eff_cmd.is_some();
+
+        ProgramItem {
+            id,
+            name: rule.name.clone(),
+            output_path: rule.output_path.to_string_lossy().to_string(),
+            enabled: is_enabled,
+            reload_cmd: eff_cmd,
+            reload_desc,
+            hook_enabled: hook_default,
+            rule: Some(rule),
+            catalog_status,
+        }
+    }
+
+    /// Creates program items dynamically from discovered rules on disk.
+    fn create_default_programs(enabled_list: &[String], language: Language) -> Vec<ProgramItem> {
+        Self::create_default_programs_from(enabled_list, None, language)
+    }
+
+    pub(super) fn create_default_programs_from(
+        enabled_list: &[String],
+        rules_dir: Option<&std::path::Path>,
+        language: Language,
+    ) -> Vec<ProgramItem> {
+        let rules = match rules_dir {
+            Some(dir) => ProgramRule::load_all_with_warnings_from(Some(dir))
+                .map(|(rules, _)| rules)
+                .unwrap_or_default(),
+            None => ProgramRule::load_all().unwrap_or_default(),
+        };
+        #[cfg(not(feature = "registry"))]
+        let default_status = Some(CatalogStatus::LocalCustom);
+        #[cfg(feature = "registry")]
+        let default_status = None;
+
+        rules
+            .into_iter()
+            .map(|rule| {
+                Self::build_program_item_from_rule(
+                    rule,
+                    enabled_list,
+                    default_status.clone(),
+                    language,
+                )
+            })
+            .collect()
+    }
+
+    /// Creates a new TUI application state with given configuration.
+    #[must_use]
+    pub fn new(config: AppConfig) -> Self {
+        let programs = Self::create_default_programs(&config.enabled_programs, config.language);
+        let resolved_is_dark = config.tui_theme.is_dark();
+
+        Self {
+            current_step: Step::Palette,
+            is_running: true,
+            config,
+            resolved_is_dark,
+            palette: None,
+            wallpaper_path: None,
+            custom_seed_color: None,
+            status_message: None,
+            status_is_error: false,
+            programs,
+            selected_program_idx: 0,
+            selected_hook_idx: 0,
+            is_wizard: false,
+            wizard_state: None,
+            wallpaper_input: None,
+            #[cfg(feature = "registry")]
+            confirm_modal: None,
+            active_monitors: Vec::new(),
+            current_monitor_idx: 0,
+            #[cfg(feature = "registry")]
+            registry: None,
+            #[cfg(feature = "registry")]
+            registry_notice: None,
+            custom_config_path: None,
+            custom_rules_dir: None,
+            custom_templates_dir: None,
+            custom_state_path: None,
+            apply_scroll: 0,
+            async_registry: false,
+            #[cfg(feature = "registry")]
+            pending_registry_task: None,
+        }
+    }
+
+    /// Creates a new TUI application state started directly in First-Run Wizard mode.
+    #[must_use]
+    pub fn new_wizard(config: AppConfig) -> Self {
+        let programs = Self::create_default_programs(&config.enabled_programs, config.language);
+        let resolved_is_dark = config.tui_theme.is_dark();
+        let wizard_state = WizardState::new(config.clone());
+
+        Self {
+            current_step: Step::Palette,
+            is_running: true,
+            config,
+            resolved_is_dark,
+            palette: None,
+            wallpaper_path: None,
+            custom_seed_color: None,
+            status_message: None,
+            status_is_error: false,
+            programs,
+            selected_program_idx: 0,
+            selected_hook_idx: 0,
+            is_wizard: true,
+            wizard_state: Some(wizard_state),
+            wallpaper_input: None,
+            #[cfg(feature = "registry")]
+            confirm_modal: None,
+            active_monitors: Vec::new(),
+            current_monitor_idx: 0,
+            #[cfg(feature = "registry")]
+            registry: None,
+            #[cfg(feature = "registry")]
+            registry_notice: None,
+            custom_config_path: None,
+            custom_rules_dir: None,
+            custom_templates_dir: None,
+            custom_state_path: None,
+            apply_scroll: 0,
+            async_registry: false,
+            #[cfg(feature = "registry")]
+            pending_registry_task: None,
+        }
+    }
+
+    /// Re-evaluates cached dark/light state from the current `tui_theme` setting.
+    pub fn refresh_theme_mode(&mut self) {
+        self.resolved_is_dark = self.config.tui_theme.is_dark();
+    }
+
+    pub(super) fn set_status(&mut self, msg: String, is_error: bool) {
+        self.status_message = Some(msg);
+        self.status_is_error = is_error;
+    }
+
+    pub(super) fn save_config_target(&self, cfg: &AppConfig) -> Result<()> {
+        if let Some(ref custom_path) = self.custom_config_path {
+            cfg.save_to_path(custom_path)
+        } else {
+            cfg.save().map(|_| ())
+        }
+    }
+
+    /// Returns true if the active theme mode resolves to Dark (cached in `AppState`).
+    #[must_use]
+    pub const fn is_dark_mode(&self) -> bool {
+        self.resolved_is_dark
+    }
+
+    /// Returns the active MaterialScheme based on configuration and system settings.
+    #[must_use]
+    pub fn active_scheme(&self) -> Option<&crate::core::MaterialScheme> {
+        self.palette
+            .as_ref()
+            .map(|p| p.scheme_for(self.is_dark_mode()))
+    }
+
+    /// Returns the active TerminalPalette based on configuration and system settings.
+    #[must_use]
+    pub fn active_terminal(&self) -> Option<&crate::core::TerminalPalette> {
+        self.palette
+            .as_ref()
+            .map(|p| p.terminal_for(self.is_dark_mode()))
+    }
+
+    /// Primary and secondary UI accent colors for TUI rendering.
+    #[must_use]
+    pub fn ui_colors(&self) -> (ratatui::style::Color, ratatui::style::Color) {
+        if let Some(scheme) = self.active_scheme() {
+            (
+                ratatui::style::Color::from(scheme.primary),
+                ratatui::style::Color::from(scheme.secondary),
+            )
+        } else {
+            (
+                ratatui::style::Color::Rgb(173, 198, 255),
+                ratatui::style::Color::Rgb(191, 198, 220),
+            )
+        }
+    }
+
+    /// Primary text color (high contrast against active theme background).
+    #[must_use]
+    pub fn text_color(&self) -> ratatui::style::Color {
+        if self.is_dark_mode() {
+            ratatui::style::Color::White
+        } else if let Some(scheme) = self.active_scheme() {
+            ratatui::style::Color::from(scheme.on_surface)
+        } else {
+            ratatui::style::Color::Rgb(25, 28, 32)
+        }
+    }
+
+    /// Secondary / muted text color (medium contrast).
+    #[must_use]
+    pub fn text_muted(&self) -> ratatui::style::Color {
+        if self.is_dark_mode() {
+            ratatui::style::Color::Gray
+        } else {
+            ratatui::style::Color::Rgb(70, 75, 80)
+        }
+    }
+
+    /// Dim / disabled text color (low contrast).
+    #[must_use]
+    pub fn text_dim(&self) -> ratatui::style::Color {
+        if self.is_dark_mode() {
+            ratatui::style::Color::DarkGray
+        } else {
+            ratatui::style::Color::Rgb(115, 120, 125)
+        }
+    }
+}

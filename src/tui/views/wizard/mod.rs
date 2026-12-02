@@ -1,0 +1,400 @@
+//! First-run interactive setup wizard view.
+
+use ratatui::{
+    Frame,
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+
+use crate::config::FontMode;
+use crate::i18n::get_translations;
+use crate::tui::app::{AppState, EnvSubStep, WizardStep};
+use crate::tui::font::PixelFont;
+
+pub(super) const SPACES: &str = "                          ";
+
+mod environment;
+mod finish;
+mod intro;
+mod programs;
+
+use environment::{render_step_environment, render_step_monitors};
+use finish::render_step_finish;
+use intro::{render_step_appearance, render_step_language};
+use programs::render_step_programs;
+
+pub(super) fn scroll_for_cursor(inner_height: u16, cursor_row: u16) -> u16 {
+    if inner_height > 0 && cursor_row >= inner_height {
+        cursor_row.saturating_add(1).saturating_sub(inner_height)
+    } else {
+        0
+    }
+}
+
+pub(super) fn summary_item_line<'a>(
+    label: &'static str,
+    val: &'a str,
+    val_style: Style,
+    text_muted: Color,
+) -> Line<'a> {
+    let pad_len = 26usize
+        .saturating_sub(label.chars().count())
+        .min(SPACES.len());
+    Line::from(vec![
+        Span::styled("      • ", Style::default().fg(text_muted)),
+        Span::styled(label, Style::default().fg(text_muted)),
+        Span::raw(&SPACES[..pad_len]),
+        Span::styled(val, val_style),
+    ])
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn radio_option_line<'a>(
+    label: &'a str,
+    extra_spans: Vec<Span<'a>>,
+    is_current_cursor: bool,
+    is_selected: bool,
+    primary_color: Color,
+    text_color: Color,
+    text_muted: Color,
+    text_dim: Color,
+) -> Line<'a> {
+    let cursor_span = if is_current_cursor {
+        Span::styled(
+            "   ➔  ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled("      ", Style::default())
+    };
+
+    let radio_span = if is_selected {
+        Span::styled(
+            "[●] ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled("[ ] ", Style::default().fg(text_dim))
+    };
+
+    let label_style = if is_current_cursor {
+        Style::default()
+            .fg(text_color)
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+    } else if is_selected {
+        Style::default().fg(text_color).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(text_muted)
+    };
+
+    let mut spans = vec![cursor_span, radio_span, Span::styled(label, label_style)];
+    for extra in extra_spans {
+        spans.push(Span::styled(extra.content, label_style));
+    }
+    Line::from(spans)
+}
+
+/// Renders the complete First-Run Wizard interface.
+pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
+    let t = get_translations(state.config.language);
+
+    let (primary_color, secondary_color) = state.ui_colors();
+    let text_muted = state.text_muted();
+
+    let use_pixel =
+        area.height >= 24 && area.width >= 50 && state.config.font_mode == FontMode::Pixel;
+    let header_height = if use_pixel { 6 } else { 3 };
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(header_height), // Header with logo & wizard steps
+            Constraint::Min(12),               // Active wizard step content
+            Constraint::Length(1),             // Bottom footer with key hints
+        ])
+        .split(area);
+
+    // 1. Header (Logo + Wizard Step Navigation)
+    render_wizard_header(frame, chunks[0], state, use_pixel);
+
+    // 2. Main Step Card
+    render_wizard_body(frame, chunks[1], state, primary_color, secondary_color);
+
+    // 3. Footer Bar
+    let is_opened_from_main = state
+        .wizard_state
+        .as_ref()
+        .map(|w| w.opened_from_main)
+        .unwrap_or(false);
+
+    let mut footer_spans = vec![
+        Span::styled(
+            " [← / →] ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(t.hint_steps_nav, Style::default().fg(text_muted)),
+        Span::raw("  "),
+        Span::styled(
+            " [1-5] ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(t.hint_jump, Style::default().fg(text_muted)),
+        Span::raw("  "),
+        Span::styled(
+            " [↑/↓] ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(t.hint_select, Style::default().fg(text_muted)),
+        Span::raw("  "),
+        Span::styled(
+            " [Space/Enter] ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(t.hint_choose, Style::default().fg(text_muted)),
+        Span::raw("  "),
+    ];
+
+    if is_opened_from_main {
+        footer_spans.push(Span::styled(
+            " [Esc] ",
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+        footer_spans.push(Span::styled(t.hint_cancel, Style::default().fg(text_muted)));
+        footer_spans.push(Span::raw("  "));
+        footer_spans.push(Span::styled(
+            " [q] ",
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+        footer_spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
+    } else {
+        footer_spans.push(Span::styled(
+            " [q/Esc] ",
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+        footer_spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
+    }
+
+    frame.render_widget(
+        Paragraph::new(Line::from(footer_spans)).alignment(Alignment::Center),
+        chunks[2],
+    );
+
+    // 4. Render wallpaper input modal or install confirm modal over wizard if active
+    if state.wallpaper_input.is_some() {
+        crate::tui::views::palette::render_wallpaper_input_modal(frame, area, state);
+    }
+    #[cfg(feature = "registry")]
+    if state.confirm_modal.is_some() {
+        crate::tui::views::programs::render_confirm_modal(frame, area, state);
+    }
+}
+
+fn render_wizard_header(frame: &mut Frame, area: Rect, state: &AppState, use_pixel: bool) {
+    let t = get_translations(state.config.language);
+    let active_step = state
+        .wizard_state
+        .as_ref()
+        .map(|w| w.step)
+        .unwrap_or_default();
+    let (primary_color, secondary_color) = state.ui_colors();
+    let text_color = state.text_color();
+
+    if use_pixel {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3), // Pixel Logo
+                Constraint::Length(1), // Subtitle
+                Constraint::Length(2), // Step breadcrumbs
+            ])
+            .split(area);
+
+        let pixel_lines = PixelFont::termonet_banner(
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        );
+        frame.render_widget(
+            Paragraph::new(pixel_lines.as_slice()).alignment(Alignment::Center),
+            chunks[0],
+        );
+
+        let subtitle = Line::from(vec![Span::styled(
+            t.wizard_title,
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
+        )]);
+        frame.render_widget(
+            Paragraph::new(subtitle).alignment(Alignment::Center),
+            chunks[1],
+        );
+
+        render_step_pills(frame, chunks[2], active_step, state);
+    } else {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1), // Title line
+                Constraint::Length(2), // Step breadcrumbs
+            ])
+            .split(area);
+
+        let title = Line::from(vec![
+            Span::styled(
+                "TERMONET ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("• ", Style::default().fg(secondary_color)),
+            Span::styled(t.wizard_title, Style::default().fg(text_color)),
+        ]);
+        frame.render_widget(
+            Paragraph::new(title).alignment(Alignment::Center),
+            chunks[0],
+        );
+
+        render_step_pills(frame, chunks[1], active_step, state);
+    }
+}
+
+fn render_step_pills(frame: &mut Frame, area: Rect, active_step: WizardStep, state: &AppState) {
+    let t = get_translations(state.config.language);
+    let (primary_color, _) = state.ui_colors();
+    let text_muted = state.text_muted();
+    let text_dim = state.text_dim();
+
+    let is_monitors_substep = state.wizard_state.as_ref().is_some_and(|w| {
+        w.step == WizardStep::Environment && w.env_substep == EnvSubStep::Monitors
+    });
+
+    let env_label = if is_monitors_substep {
+        format!("{}{}", t.wizard_step_env, t.wizard_step_monitors_tag)
+    } else {
+        t.wizard_step_env.to_string()
+    };
+
+    let steps = [
+        (WizardStep::Language, t.wizard_step_lang.to_string()),
+        (WizardStep::Appearance, t.wizard_step_appearance.to_string()),
+        (WizardStep::Environment, env_label),
+        (WizardStep::Programs, t.wizard_step_programs.to_string()),
+        (WizardStep::Finish, t.wizard_step_finish.to_string()),
+    ];
+
+    let mut spans = Vec::new();
+    for (i, (step, label)) in steps.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled("  ➔  ", Style::default().fg(text_dim)));
+        }
+
+        if step == active_step {
+            spans.push(Span::styled(
+                label,
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            ));
+        } else {
+            spans.push(Span::styled(label, Style::default().fg(text_muted)));
+        }
+    }
+
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
+        area,
+    );
+}
+
+fn render_wizard_body(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    primary_color: Color,
+    secondary_color: Color,
+) {
+    let Some(wizard) = &state.wizard_state else {
+        return;
+    };
+    let t = get_translations(state.config.language);
+
+    match wizard.step {
+        WizardStep::Language => render_step_language(
+            frame,
+            area,
+            wizard,
+            t,
+            state,
+            primary_color,
+            secondary_color,
+        ),
+        WizardStep::Appearance => render_step_appearance(
+            frame,
+            area,
+            wizard,
+            t,
+            state,
+            primary_color,
+            secondary_color,
+        ),
+        WizardStep::Environment => match wizard.env_substep {
+            EnvSubStep::ServerAndBackend => render_step_environment(
+                frame,
+                area,
+                wizard,
+                t,
+                state,
+                primary_color,
+                secondary_color,
+            ),
+            EnvSubStep::Monitors => render_step_monitors(
+                frame,
+                area,
+                wizard,
+                t,
+                state,
+                primary_color,
+                secondary_color,
+            ),
+        },
+        WizardStep::Programs => render_step_programs(
+            frame,
+            area,
+            wizard,
+            t,
+            state,
+            primary_color,
+            secondary_color,
+        ),
+        WizardStep::Finish => render_step_finish(
+            frame,
+            area,
+            wizard,
+            t,
+            state,
+            primary_color,
+            secondary_color,
+        ),
+    }
+}

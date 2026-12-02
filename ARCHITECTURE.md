@@ -64,15 +64,19 @@ The codebase is organized into 8 modular domain packages:
 
 ```
 src/
-├── main.rs                   # Binary entry point, CLI flag parsing, --version feature flags, registry dispatch
+├── main.rs                   # Binary entry point, CLI/registry/TUI dispatch, weekly update guard
 ├── lib.rs                    # Crate root, feature-gated module re-exports, and global Result/TermonetError
 ├── error.rs                  # Strongly-typed error enum (TermonetError; Image variant gated on `images`)
-├── cli/                      # Headless execution and apply automation (always compiled)
-│   └── mod.rs                # Headless apply runner (run_cli_mode) and CliArgs (gates image/wallpaper paths)
+├── process.rs                # Bounded subprocess runner (5s timeout, process-group SIGKILL, 16-slot detached pool)
+├── cli/                      # Headless execution, strict CLI parser, help/version, and registry commands
+│   ├── mod.rs                # Headless apply runner (run_cli_mode) and CliArgs (gates image/wallpaper paths)
+│   ├── parser.rs             # Strict CLI argument parsing and validation
+│   ├── help.rs               # Feature-aware --help and --version formatters
+│   └── registry_cmd.rs       # [feature = "registry"] CLI registry commands (--install, --update-rules, etc.)
 ├── config/                   # XDG filesystem paths and application configuration (always compiled)
 │   ├── mod.rs                # Public config re-exports
 │   ├── paths.rs              # AppPaths: XDG dirs (repos/, registry_cache/, installed.toml) and ~ expansion
-│   ├── settings.rs           # AppConfig schema (v3), enums, auto_update_rules, dark-mode detector
+│   ├── settings/             # AppConfig schema (v3), migrations (`mod.rs`), commented TOML (`toml.rs`)
 │   └── state.rs              # AppStateCache persistence (~/.local/state/termonet/state.toml)
 ├── core/                     # Pure domain: color types, quantization, and palette math (always compiled)
 │   ├── mod.rs                # Core module re-exports (gates `image` on `images`)
@@ -80,26 +84,32 @@ src/
 │   ├── color.rs              # RgbColor (zero-alloc hex; `to_ratatui` gated on `tui`), MaterialScheme, TerminalPalette
 │   └── palette.rs            # GeneratedPalette (`from_seed_color` always; `from_image_*` gated on `images`)
 ├── registry/                 # [any(feature = "registry", feature = "tui")] External apps registry
-│   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, transactional install/rollback
+│   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, RegistryPaths
+│   ├── repos.rs              # [feature = "registry"] Repo configs, index sync, manifest cache, installed state
+│   ├── catalog.rs            # [feature = "registry"] Unified installed/local/available catalog builder
+│   ├── install.rs            # [feature = "registry"] Package preparation, validation, and atomic commit/rollback
+│   ├── update.rs             # [feature = "registry"] Updates, weekly auto-update guard, and removal
+│   ├── adopt.rs              # [feature = "registry"] v1.5 -> v1.6+ unmodified asset adoption
+│   ├── storage.rs            # [feature = "registry"] Flock-locked file I/O helpers
 │   ├── client.rs             # [feature = "registry"] RegistryTransport trait + bounded HTTPS client (ureq + rustls)
 │   └── types.rs              # CatalogEntry/CatalogStatus (registry|tui); manifests, guards & sha2 (registry)
 ├── wallpaper/                # [feature = "wallpaper"] Wallpaper discovery, IPC protocols, and path sanitization
 │   ├── mod.rs                # get_current_wallpaper routing and query_auto_monitors priority sequence
 │   ├── monitor.rs            # MonitorWallpapers and multi-monitor resolution policies
 │   ├── path.rs               # Percent-decoding, URL stripping, and disk file validation
-│   ├── provider.rs           # WallpaperProvider trait, feature-gated providers (wayland/x11/de), diagnostics
-│   ├── wayland.rs            # [feature = "wayland"] Wayland daemons: awww, swww, hyprpaper (socket), swaybg, wpaperd
+│   ├── provider/             # WallpaperProvider trait (`mod.rs`), `wayland.rs`, `de.rs`, `x11.rs`
+│   ├── wayland/              # [feature = "wayland"] Wayland daemons (`mod.rs`, `awww.rs`, `hyprpaper.rs`, `swaybg.rs`, `wpaperd.rs`)
 │   └── de.rs                 # [feature = "de"] Desktop environments: GNOME (gsettings) and KDE Plasma (appletsrc)
 ├── template/                 # MiniJinja template rendering, backups, and rule injection (always compiled)
 │   ├── mod.rs                # Template module re-exports
 │   ├── backup.rs             # Master backup (.original), safety backup (.bak), and safe_write
-│   ├── engine.rs             # TemplateEngine (MiniJinja wrapper with syntax validation and filters)
-│   └── rules.rs              # ProgramRule schema, disk-only loading, comment styles, marker injection
+│   ├── engine/               # TemplateEngine (`mod.rs`), `filters.rs`, and serialization `views.rs`
+│   └── rules/                # ProgramRule (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `safety.rs`
 ├── tui/                      # [feature = "tui"] Interactive terminal interface built with Ratatui & Crossterm
 │   ├── mod.rs                # run_tui event loop driver, 50ms polling, and footer rendering
 │   ├── terminal.rs           # TerminalGuard RAII wrapper (raw mode and alternate screen)
 │   ├── font.rs               # PixelFont bitmap font rendered using Unicode half-blocks (█, ▀, ▄)
-│   ├── app.rs                # AppState machine, ConfirmModalState, Step/WizardStep, key router
+│   ├── app/                  # AppState (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`)
 │   └── views/                # Modular view renderers
 │       ├── mod.rs            # Views re-exports
 │       ├── header.rs         # Responsive header logo, navigation tabs, and monitor badge
@@ -107,54 +117,62 @@ src/
 │       ├── programs.rs       # Unified installed/remote/local program list & confirmation modals
 │       ├── hooks.rs          # Checkable reload hook commands
 │       ├── apply.rs          # Apply confirmation, execution summary, and live status
-│       └── wizard.rs         # Onboarding wizard (Language, Theme, Server, Catalog Programs, Finish)
+│       └── wizard/           # Onboarding wizard (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
 └── i18n/                     # Internationalization and localization catalogs
     ├── mod.rs                # get_translations lookup function
-    └── locales.rs            # Translations struct with Russian and English string catalogs
+    └── locales/              # Translations struct (`mod.rs`) with `en.rs` and `ru.rs` string catalogs
 ```
 
 ### File-by-File Responsibilities & Key Types
 
 | File Path | Primary Responsibilities | Key Structures / Functions |
 | :--- | :--- | :--- |
-| `src/main.rs` | CLI argument parsing (`parse_cli_args()`), registry commands (`--install`, `--update-rules`), weekly guard, routing to CLI or TUI | `main()`, `parse_cli_args()`, `execute_install_with_io()`, `should_run_weekly_auto_update()` |
+| `src/main.rs` | Binary entry point, routing to CLI flags, registry commands, weekly guard, or TUI | `main()`, `should_run_weekly_auto_update()` |
 | `src/lib.rs` | Root crate definitions and re-exports of modules and global error types | `Result<T>`, `TermonetError` |
 | `src/error.rs` | Strongly-typed operational errors across I/O, parsing, imaging, templates, registry, and IPC | `enum TermonetError` (`Io`, `Image`, `TomlDe`, `TomlSer`, `Template`, `WallpaperNotFound`, `Config`, `Registry`) |
+| `src/process.rs` | Bounded subprocess execution (`5s` timeout, process-group `SIGKILL`) and detached hook pool | `run_command_with_timeout()`, detached background runner |
 | `src/cli/mod.rs` | Headless batch orchestration (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`) | `struct CliArgs`, `run_cli_mode(&CliArgs) -> Result<bool>`, `run_cli_mode_with_context()` |
+| `src/cli/parser.rs` | Strict CLI flag validation and dispatch action construction | `parse_cli_args()`, `enum CliAction` |
+| `src/cli/help.rs` | Feature-aware `--help` and `--version` formatting | `format_version_string()`, `format_help_string()`, `print_help()` |
+| `src/cli/registry_cmd.rs` | CLI registry command execution (`--install`, `--update-rules`, `--list-rules`, `--sync-repos`) | `execute_install_with_io()`, `execute_remove_rule_with_io()` |
 | `src/config/state.rs` | Tracks last-applied wallpaper, config fingerprint, and `last_registry_sync_at` | `struct AppStateCache`, `is_up_to_date_with_config()`, `save()` |
 | `src/config/mod.rs` | Config module re-exports (`AppPaths`, `AppConfig`, enums) | Module re-exports |
 | `src/config/paths.rs` | Canonical XDG directories (`~/.config/termonet/`, `~/.local/state/termonet/`) and tilde expansion | `struct AppPaths`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
-| `src/config/settings.rs` | Full schema configuration persistence, schema migrations (v1 -> v3), system dark theme detection | `struct AppConfig`, `auto_update_rules`, `Language`, `TuiTheme`, `DisplayServer`, `WallpaperBackend` |
+| `src/config/settings/mod.rs` | Configuration schema (`v3`), migrations, load/save (`toml.rs` renders commented TOML) | `struct AppConfig`, `auto_update_rules`, `Language`, `TuiTheme`, `DisplayServer`, `WallpaperBackend` |
 | `src/core/mod.rs` | Core module re-exports (`GeneratedPalette`, `MaterialScheme`, `RgbColor`) | Module re-exports |
 | `src/core/image.rs` | High-performance image loading, animated first-frame extraction (GIF/WebP), downscaling | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
 | `src/core/color.rs` | Zero-allocation RGB serialization, 19-role MD3 semantic scheme, ANSI terminal palette | `struct RgbColor`, `struct MaterialScheme` (19 roles), `struct TerminalPalette` |
 | `src/core/palette.rs` | Material You CAM16 extraction, Celebi quantization, light/dark scheme resolution | `struct GeneratedPalette`, `from_image_path()`, `from_seed_color()` |
-| `src/registry/mod.rs` | Transactional install/update/remove, v1.5.2 adoption, 7-day auto-update, rollback | `struct RegistryService`, `trait RegistryOps`, `prepare_install()`, `commit_install()` |
+| `src/registry/mod.rs` | Transactional install/update/remove coordinator (`repos.rs`, `catalog.rs`, `adopt.rs`) | `struct RegistryService`, `trait RegistryOps`, `RegistryPaths` |
+| `src/registry/install.rs` | Package preparation, SHA-256/safety validation, atomic commit, and full rollback | `prepare_install()`, `commit_install()`, `install_programs()` |
+| `src/registry/update.rs` | Installed package updates, weekly auto-update guard, and removal | `update_installed()`, `update_specific_ids()`, `remove_program()`, `maybe_auto_update()` |
+| `src/registry/storage.rs` | Flock-serialized atomic file helpers and modification checks | Locked manifest load/save & rollback helpers |
 | `src/registry/client.rs` | Bounded HTTPS client (`ureq` + `rustls`), timeouts, local HTTP test guard | `trait RegistryTransport`, `struct HttpTransport`, `MAX_MANIFEST_BYTES`, `MAX_ASSET_BYTES` |
 | `src/registry/types.rs` | Registry schemas, ID/path sanitizers, semver gating, SHA-256 helper | `RepoConfig`, `RegistryManifest`, `InstalledManifest`, `CatalogEntry`, `sha256_hex()` |
 | `src/wallpaper/mod.rs` | Resolves active wallpaper path based on backend settings and multi-monitor policy | `get_current_wallpaper()`, `get_wallpaper_monitors()`, `query_auto_monitors()` |
 | `src/wallpaper/monitor.rs` | Multi-monitor output storage and deduplication / primary monitor arbitration | `struct MonitorWallpapers`, `resolve_primary()` |
 | `src/wallpaper/path.rs` | Percent-decoding, URL stripping, geometry/crop flag cleaning, filesystem verification | `clean_wallpaper_path()`, `sanitize_wallpaper_path()`, `percent_decode()` |
-| `src/wallpaper/provider.rs` | Abstract wallpaper daemon interface and diagnostic reporting | `trait WallpaperProvider`, `struct ProviderDiagnostic`, `run_all_diagnostics()` |
-| `src/wallpaper/wayland.rs` | Implementations for `awww`/`swww`, `hyprpaper` (UNIX domain socket), `swaybg`, `wpaperd` | `query_awww_or_swww()`, `query_hyprpaper()`, `query_swaybg()`, `query_wpaperd()` |
+| `src/wallpaper/provider/mod.rs` | Abstract wallpaper daemon interface (`wayland.rs`, `de.rs`, `x11.rs` providers) | `trait WallpaperProvider`, `struct ProviderDiagnostic`, `run_all_diagnostics()` |
+| `src/wallpaper/wayland/mod.rs` | Wayland backend coordinator (`awww.rs`, `hyprpaper.rs`, `swaybg.rs`, `wpaperd.rs`) | `query_awww_or_swww()`, `query_hyprpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Implementations for GNOME (`gsettings`) and KDE Plasma (appletsrc config parser & theme resolution) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Template module re-exports | Module re-exports |
-| `src/template/engine.rs` | MiniJinja wrapper with syntax validation, custom color filters, and context injection | `struct TemplateEngine`, `validate_syntax()`, `render_string()` |
+| `src/template/engine/mod.rs` | MiniJinja engine (`mod.rs`), color formatting `filters.rs`, and context `views.rs` | `struct TemplateEngine`, `validate_syntax()`, `render_string()` |
 | `src/template/backup.rs` | Non-destructive file protection: immutable master `.original`, temporary `.bak`, atomic write | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
-| `src/template/rules.rs` | Disk-only application rules, `id` normalization, comment syntax selection, marker injection | `struct ProgramRule`, `effective_id()`, `enum CommentStyle`, `inject_import()` |
-| `src/tui/mod.rs` | Terminal UI event loop driver, 50ms polling, and footer status rendering | `run_tui()`, `render_footer()` |
+| `src/template/rules/mod.rs` | Program rules (`mod.rs`), disk `loader.rs`, rendering `apply.rs`, marker `inject.rs` | `struct ProgramRule`, `effective_id()`, `enum CommentStyle`, `inject_import()` |
+| `src/template/rules/safety.rs` | Path safety checks, dangerous `reload_cmd` blocker, non-standard hook warning classification | Hook & destination path safety validation |
+| `src/tui/mod.rs` | Terminal UI event loop driver, 50ms polling, and footer status rendering (`tests.rs` alongside) | `run_tui()`, `render_footer()` |
 | `src/tui/terminal.rs` | RAII lifecycle guard managing alternate screen buffer and raw mode enter/exit | `struct TerminalGuard`, `struct TuiTerminal` |
 | `src/tui/font.rs` | 5px bitmap header logo generator rendered via Unicode half-blocks (█, ▀, ▄) | `struct PixelFont`, `render()`, `termonet_banner()` |
-| `src/tui/app.rs` | Central TUI state machine, registry modal actions, navigation step tracking, key routing | `struct AppState`, `struct ConfirmModalState`, `enum Step`, `enum WizardStep`, `handle_key()` |
+| `src/tui/app/mod.rs` | Central TUI state machine (`types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`) | `struct AppState`, `struct ConfirmModalState`, `enum Step`, `enum WizardStep`, `handle_key()` |
 | `src/tui/views/mod.rs` | View re-exports | `render_apply`, `render_header`, `render_hooks`, `render_palette`, `render_programs`, `render_wizard` |
 | `src/tui/views/header.rs` | Responsive header logo, navigation tabs, and monitor badge | `render_header()` |
 | `src/tui/views/palette.rs` | Seed color, Material 3 role grid, ANSI 16 palette, manual path dialog | `render_palette()` |
 | `src/tui/views/programs.rs` | Unified installed/remote/local program list, badges, and confirmation modal renderer | `render_programs()`, `render_confirm_modal()` |
 | `src/tui/views/hooks.rs` | Checkable reload hook commands list | `render_hooks()` |
 | `src/tui/views/apply.rs` | Apply confirmation, execution summary, and live status feedback | `render_apply()` |
-| `src/tui/views/wizard.rs` | First-run onboarding wizard (Language, Theme, Server, Catalog Programs, Finish) | `render_wizard()` |
+| `src/tui/views/wizard/mod.rs` | Onboarding wizard shell (`intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
 | `src/i18n/mod.rs` | Translation catalog dispatcher | `get_translations(Language)` |
-| `src/i18n/locales.rs` | Localization catalogs for English (`EN_TRANSLATIONS`) and Russian (`RU_TRANSLATIONS`) | `struct Translations` |
+| `src/i18n/locales/mod.rs` | Localization schema (`mod.rs`) with English (`en.rs`) and Russian (`ru.rs`) catalogs | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
 
 ### 2.1 Cargo Feature Flags & Conditional Compilation Boundaries
 
@@ -187,10 +205,10 @@ flowchart LR
 | Subsystem | Compile-Time Gate | Behavior When Disabled |
 | :--- | :--- | :--- |
 | **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, and `GeneratedPalette::from_image_*` are gated on `images`; `RgbColor::to_ratatui()` is gated on `tui`. | `RgbColor::from_hex()`, `GeneratedPalette::from_seed_color()`, `MaterialScheme`, and `TerminalPalette` remain always available. |
-| **`wallpaper`** (`src/wallpaper/`) | Whole module in `src/lib.rs` is gated on `wallpaper`; `wayland.rs` on `wayland`; `de.rs` on `de`; `FehProvider`/`NitrogenProvider` on `x11`. | `get_wallpaper_monitors()` returns `disabled_backend_error()` naming the missing feature when a gated backend is requested; `query_auto_monitors()` fails cleanly if none of `wayland`/`x11`/`de` are compiled. |
+| **`wallpaper`** (`src/wallpaper/`) | Whole module in `src/lib.rs` is gated on `wallpaper`; `wayland/` on `wayland`; `de.rs` on `de`; `FehProvider`/`NitrogenProvider` on `x11`. | `get_wallpaper_monitors()` returns `disabled_backend_error()` naming the missing feature when a gated backend is requested; `query_auto_monitors()` fails cleanly if none of `wayland`/`x11`/`de` are compiled. |
 | **`registry`** (`src/registry/`) | Module in `src/lib.rs` is gated on `any(feature = "registry", feature = "tui")`; `client`, `RegistryService`, `sha256_hex`, and CLI subcommands require `registry`. | When only `tui` is enabled without `registry`, `registry::types::{CatalogEntry, CatalogStatus}` compile so `AppState` renders local/installed programs without pulling `ureq` or `sha2`. |
 | **`tui`** (`src/tui/`) | Whole module in `src/lib.rs` is gated on `tui`; inside `tui`, registry actions/catalog sync are gated on `registry`, image decoding on `images`, and daemon probing on `wallpaper`. | Running `termonet` without `-a`/`--toggle-theme`/`--theme` returns `tui_disabled_error()` (`TermonetError::Config`). Inside `tui`, missing optional features surface localized status errors instead of failing to compile. |
-| **`cli`** (`src/cli/` & `src/main.rs`) | Always compiled (`cli`, `config`, `template`, `i18n`, `error`). `resolve_configured_wallpaper()` and `-w/--wallpaper` require `images`; `--debug-wallpaper` requires `wallpaper`; `--list-rules`/`--install`/`--remove-rule`/`--update-rules`/`--reset-rules`/`--sync-repos` require `registry`; `-i/--wizard` requires `tui`. | `format_version_string()` renders `termonet 1.7.0 (+tui +registry ...)` using `+`/`-` prefixes per flag; `format_help_string()` hides disabled option sections; invoking a disabled option returns an explicit `TermonetError::Config` naming the required Cargo feature. |
+| **`cli`** (`src/cli/` & `src/main.rs`) | Always compiled (`cli`, `config`, `template`, `i18n`, `error`). `resolve_configured_wallpaper()` and `-w/--wallpaper` require `images`; `--debug-wallpaper` requires `wallpaper`; `--list-rules`/`--install`/`--remove-rule`/`--update-rules`/`--reset-rules`/`--sync-repos` require `registry`; `-i/--wizard` requires `tui`. | `format_version_string()` renders `termonet 1.7.1 (+tui +registry ...)` using `+`/`-` prefixes per flag; `format_help_string()` hides disabled option sections; invoking a disabled option returns an explicit `TermonetError::Config` naming the required Cargo feature. |
 
 ---
 
@@ -232,21 +250,20 @@ flowchart TD
 ```
 
 #### Pipeline Steps:
-1. **Pre-flight & Config Resolution**: Parses flags strictly (rejecting unknown options), loads `~/.config/termonet/config.toml` once, and applies `--backup` / `--no-backup` overrides.
+1. **Pre-flight & Config Resolution**: Parses flags strictly (rejecting unknown options and conflicting `--backup` + `--no-backup`, supporting `--` and leading `-` after `-w`), loads `~/.config/termonet/config.toml` once, and applies `--backup` / `--no-backup` overrides.
 2. **Theme Mode & Palette Source**:
    - `--theme <dark|light>` or `--toggle-theme` determines target `is_dark` in memory without mutating `config.toml` yet.
    - `-c/--color <HEX>` validates the seed color and skips all wallpaper backend queries.
    - `--toggle-theme` / `--theme` without `-w` reuses `last_seed_color` from `state.toml` (when `last_wallpaper_path` still exists or was a standalone color) to switch themes in milliseconds without re-decoding images.
-   - Otherwise, `-w` (tilde-expanded and verified) or the configured `WallpaperBackend` resolves the active wallpaper.
-3. **Idempotency Guard**: Compares the resolved source (`CacheSource::Wallpaper` or `CacheSource::Color`), target `is_dark`, and `config_fingerprint` against `~/.local/state/termonet/state.toml`. If unchanged and `--force` is absent, execution finishes immediately without image decoding or disk writes.
-4. **Color Derivation**: Either derives directly from the HEX seed (`from_seed_color`), or loads the image into memory, extracts frame 0 (for animated GIF/WebP), resizes to 128x128, extracts the seed via Celebi quantization, and builds full Material You (CAM16) light/dark and ANSI terminal palettes.
+   - Otherwise, `-w` (tilde-expanded without blind double-slash stripping) or the configured `WallpaperBackend` resolves the active wallpaper.
+3. **Idempotency Guard**: Compares the resolved source (`CacheSource::Wallpaper` or `CacheSource::Color`), target `is_dark`, and `config_fingerprint` against `~/.local/state/termonet/state.toml`. If unchanged and `--force` is absent, persists `config.toml` when `--theme` / `--toggle-theme` changed `tui_theme`, then exits immediately without image decoding or rule re-renders.
+4. **Color Derivation**: Either derives directly from the HEX seed (`from_seed_color`), or decodes the image within explicit safety limits (`16384x16384` / `256 MiB`), extracts frame 0 (for animated GIF/WebP), builds a `128x128` thumbnail, extracts the seed via Celebi quantization, and constructs full Material You (CAM16) light/dark and ANSI terminal palettes.
 5. **Rule Rendering & Atomic Injection**:
-   - For every program in `config.enabled_programs`, loads rule definition (`.toml`) and template (`.tmpl`).
-   - Renders color palette with MiniJinja.
+   - Attempts every matching rule in `config.enabled_programs` (collecting failures into a `Vec` rather than aborting on the first error), validates paths via `resolve_template_path_in()` and `check_target_path_safety()`, and renders MiniJinja in `SemiStrict` mode.
    - Writes rendered output file atomically via `safe_write()`.
-   - If `target_config` is configured: creates `.original` master backup when `create_backups = true`, locates existing marker block or injects a new block, and writes updated target config.
-6. **Hook Invocation**: Executes non-empty `reload_cmd` hooks (e.g. `killall -SIGUSR2 waybar` or `hyprctl reload`) with detached null stdio.
-7. **Transactional Persistence**: If `--theme` / `--toggle-theme` succeeded, saves updated `config.toml`, then writes updated state and `last_config_fingerprint` to `state.toml`.
+   - If `target_config` is configured: creates `.original` master backup when `create_backups = true`, locates existing marker block or injects a new block cleanly via `inject_import()` (failing on unclosed markers and preserving CRLF line endings), and writes updated target config.
+6. **Hook Invocation**: Classifies non-empty `reload_cmd` via `classify_reload_cmd()` (hard-blocking `HookTrustLevel::Red` commands globally) and runs permitted hooks inside an isolated process group with bounded 5s timeout and `Stdio::null()`.
+7. **Transactional Persistence**: Only if zero rule errors occurred, persists updated `config.toml` (for `--theme` / `--toggle-theme`) and writes updated state and `last_config_fingerprint` under `state.toml.lock`. If any rule failed, returns `Err` without mutating `config.toml` or `state.toml`.
 
 ---
 
@@ -266,16 +283,16 @@ flowchart TD
     E --> G["Main Event Loop (run_tui)"]
     F --> G
     
-    subgraph EventLoop ["50ms Polling Event Loop"]
-        G --> H["Render Frame via TerminalGuard::draw"]
+    subgraph EventLoop ["Event-Driven Render & Poll Loop"]
+        G --> H["Poll background mpsc registry worker & draw only when needs_redraw"]
         H --> I{"is_wizard active?"}
         I -- Yes --> J["render_wizard (Language, Appearance, Server, Programs)"]
         I -- No --> K["render_header + render_active_step + render_footer"]
         
-        J --> L["crossterm::event::poll(50ms)"]
+        J --> L["crossterm::event::poll(250ms idle / 80ms worker)"]
         K --> L
         
-        L --> M{"Key Event Received?"}
+        L --> M{"Key (Press/Repeat) or Resize?"}
         M -- No --> G
         M -- Yes --> N["AppState::handle_key(KeyEvent)"]
         
@@ -309,7 +326,7 @@ flowchart TD
   - `WizardStep::Environment`: Select Wayland vs X11 and wallpaper backend daemon (`EnvSubStep::ServerAndBackend`). When multiple connected outputs have divergent active wallpapers, contextually inserts `EnvSubStep::Monitors` (Step 3.1) to pick the primary display.
   - `WizardStep::Programs`: Select default programs to theme.
   - `WizardStep::Finish`: Review settings and write initial `config.toml`.
-- **`TerminalGuard` (RAII Safety)**: Implements `Drop` to ensure terminal state (raw mode disable, cursor show, alternate screen leave) is **always** restored, even in the event of an early return or unhandled panic.
+- **`TerminalGuard` (RAII & Panic Safety)**: `TerminalGuard::new()` installs a process-wide panic hook scoped by `TERMINAL_ACTIVE` (`AtomicBool`) and `Drop` invokes the same `restore_terminal_best_effort()` teardown (raw mode disable, cursor show, alternate screen leave) on early returns or panics.
 
 ---
 
@@ -433,7 +450,7 @@ The wallpaper discovery subsystem (`src/wallpaper/`) is the most platform-sensit
 
 ### 4.1 The `WallpaperProvider` Trait Contract
 
-All backend integrations implement the `WallpaperProvider` trait (`src/wallpaper/provider.rs`):
+All backend integrations implement the `WallpaperProvider` trait (`src/wallpaper/provider/mod.rs`):
 
 ```rust
 pub trait WallpaperProvider: Send + Sync {
@@ -460,7 +477,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
 
 ### 4.2 Backend Implementations & Query Mechanics
 
-#### 1. `awww` / `swww` Daemon (`src/wallpaper/wayland.rs`)
+#### 1. `awww` / `swww` Daemon (`src/wallpaper/wayland/mod.rs`)
 - **Query Strategy**:
   1. CLI query with `--all` flag: executes `awww query --all` (captures custom and default namespaces).
   2. Fallback CLI: executes `swww query`.
@@ -470,7 +487,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
   - Rejects solid color layers (e.g. `currently displaying: color: 000000`).
   - Distinguishes namespaces: lines starting with `: DP-1` belong to the default namespace; prefixed namespaces (e.g. `overlay: DP-1`) are segregated.
 
-#### 2. `hyprpaper` Daemon (`src/wallpaper/wayland.rs`)
+#### 2. `hyprpaper` Daemon (`src/wallpaper/wayland/mod.rs`)
 - **Query Strategy**:
   1. **Direct UNIX Domain Socket IPC**:
      - Connects directly to `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.hyprpaper.sock`.
@@ -489,7 +506,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
     ```
   - Discards `preload = ...` statements and `#` inline comments.
 
-#### 3. `swaybg` Daemon (`src/wallpaper/wayland.rs`)
+#### 3. `swaybg` Daemon (`src/wallpaper/wayland/mod.rs`)
 - **Query Strategy**:
   - Because `swaybg` does not expose an IPC socket or query command, Termonet scans the Linux `/proc` filesystem on the fly.
   - Iterates `/proc/[0-9]*/cmdline`.
@@ -497,7 +514,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
   - Extracts `-i` / `--image` (wallpaper path) and `-o` / `--output` (monitor name).
   - If `-o` is omitted, the wallpaper is assigned to all monitors under the `"default"` key.
 
-#### 4. `wpaperd` Daemon (`src/wallpaper/wayland.rs`)
+#### 4. `wpaperd` Daemon (`src/wallpaper/wayland/mod.rs`)
 - **Query Strategy**:
   - Invokes CLI tool `wpaperctl all-wallpapers` and parses output formatted as `<monitor>: <path>`.
   - Fallback: Inspects state directory symlinks in `$XDG_STATE_HOME/wpaperd/wallpapers`, `~/.local/state/wpaperd/wallpapers`, and `~/.cache/wpaperd` to resolve active monitor wallpaper paths.
@@ -522,7 +539,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
      - Analyzes resolution filenames (e.g. `3840x2160.png`, `2560x1440.jpg`, `1920x1080.png`) and automatically picks the image with the highest pixel area.
   3. Validates that the resolved candidate is a regular file on disk and maps it to the respective monitor.
 
-#### 7. X11 Tools (`feh` and `nitrogen`) (`src/wallpaper/provider.rs`)
+#### 7. X11 Tools (`feh` and `nitrogen`) (`src/wallpaper/provider/mod.rs`)
 - **`feh`**: Parses the shell script at `~/.fehbg` for `feh --bg-scale /path/to/image`.
 - **`nitrogen`**: Parses INI configuration at `~/.config/nitrogen/bg-saved.cfg` for `file=/path/to/image` under monitor headers (`[xin_0]`, `[xin_1]`).
 
@@ -647,7 +664,7 @@ Paths starting with `~/` or bare `~` are expanded against the user's `$HOME` env
 
 ### 5.2 Configuration Schema Versioning & Migrations
 
-Configuration persistence is managed in `src/config/settings.rs` under schema version:
+Configuration persistence is managed in `src/config/settings/mod.rs` (with TOML rendering in `toml.rs`) under schema version:
 
 ```rust
 const CONFIG_SCHEMA_VERSION: u32 = 3;
@@ -722,26 +739,26 @@ Every modification to the Termonet codebase must preserve these 8 core invariant
   ```
 - **Contract**: Content outside of these markers must never be touched, reordered, or deleted.
 
-### 4. Safe Atomic File Operations
-- **Rule**: File writes must be atomic and conservative.
-- **Contract**: `safe_write()` resolves symlinks via `fs::symlink_metadata()` + `fs::canonicalize()` (refusing dangling symlinks and directories) so symlinks themselves are never overwritten. It preserves existing POSIX file permissions, skips disk writes entirely when existing content is byte-identical (avoiding unnecessary `mtime` watcher reloads), creates parent directories via `fs::create_dir_all()`, and writes atomically via a collision-safe temporary file (`.{name}.tmp.{pid}.{seq}`) + `fs::rename()`.
+### 4. Safe Atomic File Operations & Target Path Policy
+- **Rule**: File writes must be atomic, collision-safe, and constrained to safe user configuration locations.
+- **Contract**: `atomic_write_bytes()` creates temporary files exclusively (`O_CREAT | O_EXCL`), applies original POSIX permissions prior to writing, calls `sync_all()` + atomic `rename()`, and uses an RAII cleanup guard on failure. `safe_write()` resolves symlinks via `fs::symlink_metadata()` + `fs::canonicalize()` (refusing dangling symlinks and directories) so symlinks themselves are never overwritten, skips writes when content matches byte-for-byte, and enforces `check_target_path_safety()` on rule targets (confining writes inside `$HOME` while blocking sensitive files/dirs such as `~/.ssh`, `~/.gnupg`, shell profiles, autostart, systemd, and Termonet's own config/state).
 
 ### 5. Path Sanitization & Validation
 - **Rule**: No wallpaper path from external daemons or user input may be passed to the image processing engine without full sanitization.
-- **Contract**: All paths must pass through `clean_wallpaper_path()` / `validate_wallpaper_path()` (quote removal, percent-decoding, URL stripping, and physical disk verification) before being returned by providers. Non-existent files must be filtered out or return `TermonetError::WallpaperNotFound`.
+- **Contract**: All paths must pass through `clean_wallpaper_path()` / `validate_wallpaper_path()` (quote removal, byte-level percent-decoding preserving non-UTF-8 Unix paths via `OsString::from_vec`, URL stripping, `$HOME` / strict `~/` expansion, and physical disk verification) before being returned by providers. Non-existent files must be filtered out or return `TermonetError::WallpaperNotFound`.
 
 ### 6. Subprocess Decoupling & Non-Blocking IPC
-- **Rule**: Probing external daemons, sockets, or reload hooks must never stall the application.
-- **Contract**: UNIX domain sockets must use strict timeouts (<= 150 ms). Subprocesses (`sh -c`) must redirect `stdin`, `stdout`, and `stderr` to `Stdio::null()` unless capturing output, preventing zombie processes or buffer deadlocks.
+- **Rule**: Probing external daemons, sockets, or reload hooks must never stall or hang the application.
+- **Contract**: UNIX domain sockets enforce strict `150 ms` I/O timeouts and stop on line delimiters rather than waiting for EOF. Subprocesses (`sh -c`, `gsettings`, `dbus-send`, wallpaper CLI queries) run via `src/process.rs` with bounded stdout/stderr caps (`1 MiB`), strict timeouts (`2s`–`5s`), isolated process groups (`process_group(0)`), and `libc::kill(-pgid, SIGKILL)` reaping on timeout. TUI background hooks use a bounded 16-slot worker cap, and TUI registry network operations execute on background `std::thread` workers reporting over `mpsc::Receiver`.
 
 ### 7. Registry Transport, Pre-Flight Integrity & Universal Install Guard
-- **Rule**: No remote repository asset may touch disk or mutate tracked state without passing transport security, sanitization, cryptographic integrity, and user confirmation checks.
+- **Rule**: No remote repository asset or external rule hook may execute arbitrary payloads or corrupt local state.
 - **Contract**:
-  - **Transport & SSRF Bounds**: Remote repositories require HTTPS (`https_only(true)`). Plaintext HTTP is allowed solely for loopback hosts (`localhost`, `127.0.0.1`, `[::1]` with valid `u16` port) via `is_allowed_local_http()` (rejecting `@` userinfo bypasses and disabling HTTP redirects). Payloads are capped at `2 MiB` for `registry.toml` and `512 KiB` per `.toml`/`.tmpl` asset with 5s connect / 10s read timeouts.
-  - **Identifier & Path Sanitization**: All program IDs and file references pass `validate_program_id()`, `sanitize_relative_repo_path()`, and `sanitize_single_filename()` (rejecting empty values, `.`, `..`, `/`, `\`, and NUL bytes).
-  - **In-Memory Pre-Flight Verification**: `prepare_install()` verifies `min_termonet_version` (`is_version_compatible()`), downloads assets into memory, checks exact `sha256_hex()` digests, parses `ProgramRule::from_toml()`, and compiles MiniJinja syntax (`TemplateEngine::validate_syntax()`) before touching disk.
-  - **Concurrency & Transactional Rollback**: Mutations to `installed.toml` and `state.toml` are serialized with OS file locks (`acquire_lock_file()` on `.lock` sidecars). Any partial write or manifest failure restores or removes both rule and template files atomically (`restore_or_remove_file()`).
-  - **Universal Install Guard**: CLI (`--install`), TUI `Step::Programs`, and `WizardStep::Finish` (`ConfirmAction::WizardInstall`) all present explicit `output_path`, `target_config`, `reload_cmd`, and local modification conflict warnings and wait for explicit user confirmation prior to `commit_install()`.
+  - **Transport & SSRF Bounds**: Remote repositories require case-insensitive HTTPS (`https_only(true)`). Plaintext HTTP is allowed solely for loopback hosts (`localhost`, `127.0.0.1`, `[::1]` with port `> 0`) via `is_allowed_local_http()` (rejecting `@` userinfo bypasses). Redirects are validated manually up to 3 hops (preventing HTTPS-to-HTTP downgrades). Payloads are capped at `2 MiB` (`registry.toml`) and `512 KiB` (assets), reject empty/whitespace bodies, enforce 5s connect / 10s read / 30s overall timeouts, and redact userinfo/queries/fragments in errors (`sanitize_url_for_error`).
+  - **Identifier & Path Sanitization**: All program IDs, rule IDs, and file references pass `validate_program_id()`, `sanitize_relative_repo_path()`, and `sanitize_single_filename()` (rejecting empty names, `.`, `..`, `/`, `\`, NUL, `%`, `?`, `#`, and control characters).
+  - **In-Memory Pre-Flight & Hook Classification**: `prepare_install()` verifies `min_termonet_version` (`is_version_compatible()` with SemVer pre-release/build support), downloads assets into memory, verifies case-insensitive `sha256_hex()` digests, validates MiniJinja syntax in `SemiStrict` mode, checks `check_target_path_safety()`, and classifies `reload_cmd` via `classify_reload_cmd()` — hard-blocking `HookTrustLevel::Red` commands globally across both registry and local rules (`execute_hook_command` / `spawn_hook_detached`).
+  - **Concurrency & Transactional Rollback**: Mutations to `installed.toml` and `state.toml` serialize on `.toml.lock` `flock` sidecars (`5s` timeout); corrupt `installed.toml` fails explicitly instead of resetting to default. `commit_install()` re-checks local conflicts under lock and maintains a rollback journal across the whole batch (plus `config.save_to_path` rollback on CLI `--install` failure).
+  - **Universal Install Guard & Visual Yellow Warnings**: CLI (`--install`, `--update-rules` reporting `skipped_hook_changed`), TUI `Step::Programs`, and `WizardStep::Finish` display explicit `output_path`, `target_config`, `reload_cmd`, and conflict warnings; non-standard `HookTrustLevel::Yellow` hooks and modified/`skipped_hook_changed` updates default TUI modal focus to **Cancel**.
 
 ### 8. Configuration Schema & Feature-Matrix Stability
 - **Rule**: Toggling any subset of Cargo `[features]` must never break `config.toml` / `state.toml` compatibility or cause silent misbehavior.
@@ -761,7 +778,7 @@ This playbook provides step-by-step implementation instructions for common agent
 
 #### Steps:
 1. **Define the Provider Struct**:
-   In `src/wallpaper/provider.rs` (using the internal `which()` `PATH` helper) or `src/wallpaper/wayland.rs` (checking runtime socket/binary via `PATH` lookup without spawning `Command::new("which")`), create the provider:
+   In `src/wallpaper/provider/mod.rs` (using the internal `which()` `PATH` helper) or `src/wallpaper/wayland/mod.rs` (checking runtime socket/binary via `PATH` lookup without spawning `Command::new("which")`), create the provider:
    ```rust
    use crate::wallpaper::provider::{WallpaperProvider, ProviderDiagnostic};
    use crate::wallpaper::monitor::MonitorWallpapers;
@@ -773,7 +790,7 @@ This playbook provides step-by-step implementation instructions for common agent
        fn id(&self) -> &'static str { "mpvpaper" }
        fn display_name(&self) -> &'static str { "mpvpaper" }
        fn is_available(&self) -> bool {
-           which("mpvpaper") // pure-Rust PATH lookup in src/wallpaper/provider.rs
+           which("mpvpaper") // pure-Rust PATH lookup in src/wallpaper/provider/mod.rs
        }
        fn query(&self) -> Result<MonitorWallpapers> {
            // Implement socket IPC or CLI output parsing
@@ -783,7 +800,7 @@ This playbook provides step-by-step implementation instructions for common agent
    }
    ```
 2. **Register in Provider Registry**:
-   In `src/wallpaper/provider.rs`, add the provider to `all_providers()`:
+   In `src/wallpaper/provider/mod.rs`, add the provider to `all_providers()`:
    ```rust
    pub fn all_providers() -> Vec<Box<dyn WallpaperProvider>> {
        vec![
@@ -795,7 +812,7 @@ This playbook provides step-by-step implementation instructions for common agent
    }
    ```
 3. **Add Backend Enum Variant & Wizard Mapping**:
-   In `src/config/settings.rs`, add the variant to `WallpaperBackend` and include it in `DisplayServer::supported_backends()` so it appears in the setup wizard:
+   In `src/config/settings/mod.rs`, add the variant to `WallpaperBackend` and include it in `DisplayServer::supported_backends()` so it appears in the setup wizard:
    ```rust
    pub enum WallpaperBackend {
        Auto,
@@ -869,8 +886,8 @@ Default and community application configs are no longer embedded in the `termone
        pub contrast: Option<f64>,
    }
    ```
-2. **Update Argument Parsing in `src/main.rs`**:
-   In `src/main.rs`, update `parse_cli_args()` with strict argument validation (rejecting missing values or flags passed as values):
+2. **Update Argument Parsing in `src/cli/parser.rs`**:
+   In `src/cli/parser.rs`, update `parse_cli_args()` with strict argument validation (rejecting missing values or flags passed as values):
    ```rust
    "--contrast" => {
        if i + 1 < args.len() && !args[i + 1].starts_with('-') {
@@ -889,7 +906,7 @@ Default and community application configs are no longer embedded in the `termone
    }
    ```
 3. **Update `--help` Text**:
-   Add documentation to the `-h` / `--help` branch in `src/main.rs`.
+   Add documentation to `format_help_string()` in `src/cli/help.rs`.
 
 ---
 
@@ -899,7 +916,7 @@ Default and community application configs are no longer embedded in the `termone
 
 #### Steps:
 1. **Handle Key in State Machine**:
-   In `src/tui/app.rs`, add a branch to `AppState::handle_key`:
+   In `src/tui/app/input.rs`, add a branch to `AppState::handle_key`:
    ```rust
    KeyCode::Char('c') => {
        self.toggle_high_contrast();
@@ -912,7 +929,7 @@ Default and community application configs are no longer embedded in the `termone
    footer_spans.push(Span::styled("Contrast  ", Style::default().fg(text_muted)));
    ```
 3. **Update Translations**:
-   In `src/i18n/locales.rs`, add corresponding string fields to `Translations` for English and Russian catalogs.
+   In `src/i18n/locales/mod.rs` (plus `en.rs` and `ru.rs`), add corresponding string fields to `Translations` for English and Russian catalogs.
 
 ---
 

@@ -5,60 +5,11 @@ use serde::{Deserialize, Serialize};
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// Represents an sRGB color with 8-bit channels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RgbColor {
     pub r: u8,
     pub g: u8,
     pub b: u8,
-}
-
-impl Serialize for RgbColor {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("RgbColor", 6)?;
-        state.serialize_field("r", &self.r)?;
-        state.serialize_field("g", &self.g)?;
-        state.serialize_field("b", &self.b)?;
-
-        // Zero-allocation HEX string slice
-        let hex_bytes = [
-            b'#',
-            HEX_DIGITS[(self.r >> 4) as usize],
-            HEX_DIGITS[(self.r & 0xf) as usize],
-            HEX_DIGITS[(self.g >> 4) as usize],
-            HEX_DIGITS[(self.g & 0xf) as usize],
-            HEX_DIGITS[(self.b >> 4) as usize],
-            HEX_DIGITS[(self.b & 0xf) as usize],
-        ];
-        let hex_str = std::str::from_utf8(&hex_bytes).unwrap_or("");
-        state.serialize_field("hex", hex_str)?;
-
-        // Zero-allocation stripped HEX string slice
-        let strip_bytes = [
-            HEX_DIGITS[(self.r >> 4) as usize],
-            HEX_DIGITS[(self.r & 0xf) as usize],
-            HEX_DIGITS[(self.g >> 4) as usize],
-            HEX_DIGITS[(self.g & 0xf) as usize],
-            HEX_DIGITS[(self.b >> 4) as usize],
-            HEX_DIGITS[(self.b & 0xf) as usize],
-        ];
-        let strip_str = std::str::from_utf8(&strip_bytes).unwrap_or("");
-        state.serialize_field("strip", strip_str)?;
-
-        // Zero-allocation RGB comma-separated string slice via stack cursor
-        use std::io::Write;
-        let mut rgb_buf = [0u8; 16];
-        let mut cursor = std::io::Cursor::new(&mut rgb_buf[..]);
-        let _ = write!(cursor, "{}, {}, {}", self.r, self.g, self.b);
-        let len = cursor.position() as usize;
-        let rgb_str = std::str::from_utf8(&rgb_buf[..len]).unwrap_or("");
-        state.serialize_field("rgb", rgb_str)?;
-
-        state.end()
-    }
 }
 
 impl RgbColor {
@@ -252,76 +203,5 @@ impl From<material_colors::scheme::Scheme> for MaterialScheme {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_rgb_color_formatting_and_lut() {
-        let color = RgbColor::new(0x1a, 0x2b, 0x3c);
-        assert_eq!(color.to_hex(), "#1a2b3c");
-
-        let black = RgbColor::new(0, 0, 0);
-        assert_eq!(black.to_hex(), "#000000");
-
-        let white = RgbColor::new(255, 255, 255);
-        assert_eq!(white.to_hex(), "#ffffff");
-    }
-
-    #[test]
-    fn test_rgb_color_serialization_roundtrip() {
-        let color = RgbColor::new(0x21, 0x96, 0xf3);
-        let serialized = toml::to_string(&color).expect("serialize color");
-        assert!(serialized.contains("hex = \"#2196f3\""));
-        assert!(serialized.contains("strip = \"2196f3\""));
-        assert!(serialized.contains("rgb = \"33, 150, 243\""));
-        assert!(serialized.contains("r = 33"));
-        assert!(serialized.contains("g = 150"));
-        assert!(serialized.contains("b = 243"));
-    }
-
-    #[test]
-    fn test_rgb_color_from_hex_valid() {
-        assert_eq!(
-            RgbColor::from_hex("#ffffff").unwrap(),
-            RgbColor::new(255, 255, 255)
-        );
-        assert_eq!(
-            RgbColor::from_hex("000000").unwrap(),
-            RgbColor::new(0, 0, 0)
-        );
-        assert_eq!(
-            RgbColor::from_hex("#385E72").unwrap(),
-            RgbColor::new(0x38, 0x5e, 0x72)
-        );
-        assert_eq!(
-            RgbColor::from_hex("#abc").unwrap(),
-            RgbColor::new(0xaa, 0xbb, 0xcc)
-        );
-        assert_eq!(
-            RgbColor::from_hex("f0a").unwrap(),
-            RgbColor::new(0xff, 0x00, 0xaa)
-        );
-        assert_eq!(
-            RgbColor::from_hex("0x123456").unwrap(),
-            RgbColor::new(0x12, 0x34, 0x56)
-        );
-
-        let mat_rgb: material_colors::color::Rgb = RgbColor::new(10, 20, 30).into();
-        assert_eq!(mat_rgb.red, 10);
-        assert_eq!(mat_rgb.green, 20);
-        assert_eq!(mat_rgb.blue, 30);
-    }
-
-    #[test]
-    fn test_rgb_color_from_hex_invalid() {
-        assert!(RgbColor::from_hex("").is_err());
-        assert!(RgbColor::from_hex("#").is_err());
-        assert!(RgbColor::from_hex("#12").is_err());
-        assert!(RgbColor::from_hex("#1234").is_err());
-        assert!(RgbColor::from_hex("#1234567").is_err());
-        assert!(RgbColor::from_hex("#12g456").is_err());
-        assert!(RgbColor::from_hex("€€").is_err());
-        assert!(RgbColor::from_hex("#😀a").is_err());
-        assert!(RgbColor::from_hex("красный").is_err());
-    }
-}
+#[path = "color_tests.rs"]
+mod tests;

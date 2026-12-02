@@ -1,0 +1,426 @@
+use super::*;
+
+#[test]
+fn test_cli_mode_skips_when_apply_false() {
+    let args = CliArgs {
+        apply: false,
+        force: false,
+        wallpaper: None,
+        ..Default::default()
+    };
+    let res = run_cli_mode(&args);
+    assert!(!res.unwrap());
+}
+
+#[test]
+fn test_cli_mode_fails_on_missing_wallpaper() {
+    let args = CliArgs {
+        apply: true,
+        wallpaper: Some("/non_existent_wall_xyz_12345.png".to_string()),
+        ..Default::default()
+    };
+    let res = run_cli_mode(&args);
+    assert!(res.is_err());
+}
+
+#[test]
+fn test_cli_color_apply_succeeds_without_wallpaper_daemon() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_cli_color_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&temp_dir);
+    let state_file = temp_dir.join("state.toml");
+
+    let args = CliArgs {
+        apply: true,
+        force: true,
+        color: Some("#385e72".to_string()),
+        ..Default::default()
+    };
+
+    let config = crate::config::AppConfig {
+        enabled_programs: Vec::new(), // isolate from real filesystem dotfiles
+        ..Default::default()
+    };
+
+    let res = run_cli_mode_with_context(&args, config, Some(Vec::new()), Some(&state_file), None);
+    assert!(res.is_ok());
+    assert!(res.unwrap());
+
+    let cache = AppStateCache::load_from_path(&state_file).unwrap();
+    assert_eq!(cache.last_seed_color.as_deref(), Some("#385e72"));
+    assert_eq!(cache.last_wallpaper_path, None);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_theme_explicit_and_toggle() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_cli_theme_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&temp_dir);
+    let state_file = temp_dir.join("state.toml");
+    let config_file = temp_dir.join("config.toml");
+
+    let args_light = CliArgs {
+        apply: true,
+        force: true,
+        color: Some("#385e72".to_string()),
+        theme: Some("light".to_string()),
+        ..Default::default()
+    };
+
+    let config = crate::config::AppConfig {
+        enabled_programs: Vec::new(),
+        ..Default::default()
+    };
+
+    run_cli_mode_with_context(
+        &args_light,
+        config.clone(),
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&config_file),
+    )
+    .unwrap();
+
+    let cfg = crate::config::AppConfig::load_from_path(&config_file).unwrap();
+    assert_eq!(cfg.tui_theme, crate::config::TuiTheme::Light);
+    let cache = AppStateCache::load_from_path(&state_file).unwrap();
+    assert_eq!(cache.last_is_dark, Some(false));
+
+    // Toggle theme
+    let args_toggle = CliArgs {
+        toggle_theme: true,
+        ..Default::default()
+    };
+    run_cli_mode_with_context(
+        &args_toggle,
+        cfg,
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&config_file),
+    )
+    .unwrap();
+
+    let cfg2 = crate::config::AppConfig::load_from_path(&config_file).unwrap();
+    assert_eq!(cfg2.tui_theme, crate::config::TuiTheme::Dark);
+    let cache2 = AppStateCache::load_from_path(&state_file).unwrap();
+    assert_eq!(cache2.last_is_dark, Some(true));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_theme_does_not_mutate_config_on_apply_failure() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_transactional_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let state_file = temp_dir.join("state.toml");
+    let config_file = temp_dir.join("config.toml");
+
+    let initial_config = crate::config::AppConfig {
+        tui_theme: crate::config::TuiTheme::Dark,
+        enabled_programs: vec!["Broken".into()],
+        ..Default::default()
+    };
+    initial_config.save_to_path(&config_file).unwrap();
+
+    let failing_rule = crate::template::ProgramRule {
+        id: String::new(),
+        version: 1,
+        name: "Broken".into(),
+        template: "missing_nonexistent_template_xyz.tmpl".into(),
+        output_path: temp_dir.join("out.conf"),
+        target_config: None,
+        import_line: None,
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: None,
+    };
+
+    let args = CliArgs {
+        theme: Some("light".into()),
+        color: Some("#385e72".into()),
+        apply: true,
+        ..Default::default()
+    };
+
+    let res = run_cli_mode_with_context(
+        &args,
+        initial_config,
+        Some(vec![failing_rule]),
+        Some(&state_file),
+        Some(&config_file),
+    );
+    assert!(res.is_err());
+
+    // config_file must still have Dark theme because apply failed
+    let persisted = crate::config::AppConfig::load_from_path(&config_file).unwrap();
+    assert_eq!(persisted.tui_theme, crate::config::TuiTheme::Dark);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_color_mode_works_without_images_or_wallpaper() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_color_headless_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let state_file = temp_dir.join("state.toml");
+
+    let args = CliArgs {
+        apply: true,
+        force: true,
+        color: Some("#385e72".to_string()),
+        ..Default::default()
+    };
+
+    let config = crate::config::AppConfig {
+        enabled_programs: Vec::new(),
+        ..Default::default()
+    };
+
+    let res = run_cli_mode_with_context(&args, config, Some(Vec::new()), Some(&state_file), None);
+    assert!(res.unwrap());
+
+    let cache = AppStateCache::load_from_path(&state_file).unwrap();
+    assert_eq!(cache.last_seed_color.as_deref(), Some("#385e72"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(all(feature = "images", not(feature = "wallpaper")))]
+#[test]
+fn test_cli_manual_backend_works_without_wallpaper_feature() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_manual_no_wp_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let state_file = temp_dir.join("state.toml");
+    let img_path = temp_dir.join("wall.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([0x38, 0x5e, 0x72, 0xff]))
+        .save(&img_path)
+        .unwrap();
+
+    let args = CliArgs {
+        apply: true,
+        force: true,
+        ..Default::default()
+    };
+
+    let config = crate::config::AppConfig {
+        enabled_programs: Vec::new(),
+        wallpaper_backend: crate::config::WallpaperBackend::Manual,
+        manual_wallpaper_path: Some(img_path.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+
+    let res = run_cli_mode_with_context(&args, config, Some(Vec::new()), Some(&state_file), None);
+    assert!(
+        res.is_ok(),
+        "Manual backend should succeed without wallpaper feature: {:?}",
+        res
+    );
+    assert!(res.unwrap());
+
+    let auto_config = crate::config::AppConfig {
+        enabled_programs: Vec::new(),
+        wallpaper_backend: crate::config::WallpaperBackend::Auto,
+        ..Default::default()
+    };
+    let auto_err = run_cli_mode_with_context(
+        &args,
+        auto_config,
+        Some(Vec::new()),
+        Some(&state_file),
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        auto_err.to_string().contains("wallpaper"),
+        "Expected error mentioning wallpaper, got: {auto_err}"
+    );
+
+    let missing_manual_config = crate::config::AppConfig {
+        enabled_programs: Vec::new(),
+        wallpaper_backend: crate::config::WallpaperBackend::Manual,
+        manual_wallpaper_path: Some(temp_dir.join("missing.png").to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let missing_err = run_cli_mode_with_context(
+        &args,
+        missing_manual_config,
+        Some(Vec::new()),
+        Some(&state_file),
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        missing_err,
+        crate::error::TermonetError::WallpaperNotFound(_)
+    ));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(not(feature = "images"))]
+#[test]
+fn test_cli_wallpaper_flag_errors_without_images_feature() {
+    let args = CliArgs {
+        apply: true,
+        wallpaper: Some("wall.png".to_string()),
+        ..Default::default()
+    };
+    let config = crate::config::AppConfig {
+        enabled_programs: Vec::new(),
+        ..Default::default()
+    };
+    let err = run_cli_mode_with_context(&args, config, Some(Vec::new()), None, None).unwrap_err();
+    assert!(
+        err.to_string().contains("images"),
+        "Expected error mentioning images, got: {err}"
+    );
+}
+
+#[test]
+fn test_cli_theme_persists_even_on_cache_hit() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_cli_theme_hit_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let state_file = temp_dir.join("state.toml");
+    let cfg_file = temp_dir.join("config.toml");
+
+    let config = crate::config::AppConfig {
+        tui_theme: crate::config::TuiTheme::Dark,
+        enabled_programs: vec!["kitty".to_string()],
+        ..Default::default()
+    };
+    config.save_to_path(&cfg_file).unwrap();
+
+    let rgb = crate::core::RgbColor::new(0x11, 0x22, 0x33);
+    let fp = AppStateCache::compute_config_fingerprint(&config.enabled_programs, None, None);
+    let mut cache = AppStateCache::default();
+    cache.update_source_with_fingerprint(
+        &crate::config::CacheSource::Color(rgb),
+        false,
+        &rgb,
+        Some(fp),
+    );
+    cache.save_to_path(&state_file).unwrap();
+
+    let args = CliArgs {
+        apply: true,
+        theme: Some("light".to_string()),
+        color: Some("#112233".to_string()),
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_context(
+        &args,
+        config,
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&cfg_file),
+    )
+    .unwrap();
+    assert!(handled);
+
+    let saved_raw = std::fs::read_to_string(&cfg_file).unwrap();
+    let saved: crate::config::AppConfig = toml::from_str(&saved_raw).unwrap();
+    assert_eq!(
+        saved.tui_theme,
+        crate::config::TuiTheme::Light,
+        "--theme light must persist to config.toml even on cache hit"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_partial_rule_failure_attempts_all_and_preserves_config_and_state() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_cli_partial_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let cfg_file = temp_dir.join("config.toml");
+    let state_file = temp_dir.join("state.toml");
+    let good_tmpl = temp_dir.join("good.tmpl");
+    let good_out = temp_dir.join("good-out.conf");
+    std::fs::write(&good_tmpl, "fg = {{ active.primary.hex }}\n").unwrap();
+
+    let initial_config = crate::config::AppConfig {
+        tui_theme: crate::config::TuiTheme::Dark,
+        enabled_programs: vec!["bad".to_string(), "good".to_string()],
+        ..Default::default()
+    };
+    initial_config.save_to_path(&cfg_file).unwrap();
+
+    let bad_rule = crate::template::ProgramRule {
+        id: "bad".to_string(),
+        version: 1,
+        name: "Bad".to_string(),
+        template: "missing.tmpl".to_string(),
+        output_path: temp_dir.join("bad-out.conf"),
+        target_config: None,
+        import_line: None,
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: None,
+    };
+    let good_rule = crate::template::ProgramRule {
+        id: "good".to_string(),
+        version: 1,
+        name: "Good".to_string(),
+        template: "good.tmpl".to_string(),
+        output_path: good_out.clone(),
+        target_config: None,
+        import_line: None,
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: None,
+    };
+
+    let args = CliArgs {
+        apply: true,
+        theme: Some("light".to_string()),
+        color: Some("#336699".to_string()),
+        ..Default::default()
+    };
+    let res = run_cli_mode_with_full_context(
+        &args,
+        initial_config,
+        Some(vec![bad_rule, good_rule]),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&temp_dir),
+    );
+    assert!(res.is_err(), "Partial rule failure must return Err");
+    assert!(
+        good_out.exists(),
+        "Valid rule after failing rule must still be applied"
+    );
+
+    let after_cfg: crate::config::AppConfig =
+        toml::from_str(&std::fs::read_to_string(&cfg_file).unwrap()).unwrap();
+    assert_eq!(
+        after_cfg.tui_theme,
+        crate::config::TuiTheme::Dark,
+        "config.toml must remain untouched when apply fails partially"
+    );
+    assert!(
+        !state_file.exists(),
+        "state.toml must remain untouched when apply fails partially"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

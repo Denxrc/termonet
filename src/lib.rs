@@ -5,6 +5,7 @@ pub mod config;
 pub mod core;
 pub mod error;
 pub mod i18n;
+pub mod process;
 #[cfg(any(feature = "registry", feature = "tui"))]
 pub mod registry;
 pub mod template;

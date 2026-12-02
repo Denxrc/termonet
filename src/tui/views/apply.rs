@@ -157,12 +157,18 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
         }
     }
 
+    let inner_height = chunks[1].height.saturating_sub(2);
+    let max_scroll = (summary_lines.len() as u16).saturating_sub(inner_height);
+    let scroll_y = state.apply_scroll.min(max_scroll);
+
     let summary_block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(text_dim))
         .title(t.apply_summary);
     frame.render_widget(
-        Paragraph::new(summary_lines).block(summary_block),
+        Paragraph::new(summary_lines)
+            .block(summary_block)
+            .scroll((scroll_y, 0)),
         chunks[1],
     );
 }

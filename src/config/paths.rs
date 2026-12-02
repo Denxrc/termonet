@@ -1,17 +1,35 @@
 //! Standard filesystem and XDG path resolutions for Termonet.
 
 use crate::error::{Result, TermonetError};
-use directories::ProjectDirs;
-use std::path::PathBuf;
+use directories::{ProjectDirs, UserDirs};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+
+static PROJECT_DIRS: OnceLock<Option<ProjectDirs>> = OnceLock::new();
 
 /// Resolves standard XDG paths for configuration, state, and data.
 pub struct AppPaths;
 
 impl AppPaths {
-    fn project_dirs() -> Result<ProjectDirs> {
-        ProjectDirs::from("", "", "termonet").ok_or_else(|| {
-            TermonetError::Config("Unable to determine user home or XDG directories".into())
-        })
+    fn project_dirs() -> Result<&'static ProjectDirs> {
+        PROJECT_DIRS
+            .get_or_init(|| ProjectDirs::from("", "", "termonet"))
+            .as_ref()
+            .ok_or_else(|| {
+                TermonetError::Config("Unable to determine user home or XDG directories".into())
+            })
+    }
+
+    /// Resolves the current user's home directory, checking non-empty `HOME` first
+    /// and falling back to XDG/passwd `UserDirs`.
+    #[must_use]
+    pub fn home_dir() -> Option<PathBuf> {
+        if let Some(home) = std::env::var_os("HOME")
+            && !home.is_empty()
+        {
+            return Some(PathBuf::from(home));
+        }
+        UserDirs::new().map(|u| u.home_dir().to_path_buf())
     }
 
     /// Returns the path to the configuration directory (`~/.config/termonet/`).
@@ -61,38 +79,38 @@ impl AppPaths {
         Ok(Self::state_dir()?.join("state.toml"))
     }
 
-    /// Expands `~` prefix to the current user's home directory.
+    /// Expands `~` prefix to the current user's home directory without trimming whitespace.
     #[must_use]
     pub fn expand_tilde(path: &str) -> PathBuf {
-        let trimmed = path.trim();
-        if let Some(stripped) = trimmed.strip_prefix("~/") {
-            if let Ok(home) = std::env::var("HOME") {
-                return PathBuf::from(home).join(stripped);
+        if let Some(stripped) = path.strip_prefix("~/") {
+            let rel = stripped.trim_start_matches('/');
+            if let Some(home) = Self::home_dir() {
+                if rel.is_empty() {
+                    return home;
+                }
+                if Path::new(rel)
+                    .components()
+                    .all(|c| !matches!(c, Component::RootDir | Component::Prefix(_)))
+                {
+                    return home.join(rel);
+                }
+                return home;
             }
-        } else if trimmed == "~"
-            && let Ok(home) = std::env::var("HOME")
+        } else if path == "~"
+            && let Some(home) = Self::home_dir()
         {
-            return PathBuf::from(home);
+            return home;
         }
-        PathBuf::from(trimmed)
+        PathBuf::from(path)
+    }
+
+    /// Trims outer whitespace and expands `~` prefix for interactive/CLI user paths.
+    #[must_use]
+    pub fn expand_tilde_trimmed(path: &str) -> PathBuf {
+        Self::expand_tilde(path.trim())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_expand_tilde() {
-        let regular = AppPaths::expand_tilde("/usr/share/backgrounds/default.png");
-        assert_eq!(regular, PathBuf::from("/usr/share/backgrounds/default.png"));
-
-        if let Ok(home) = std::env::var("HOME") {
-            let tilde = AppPaths::expand_tilde("~/wallpapers/nature.jpg");
-            assert_eq!(tilde, PathBuf::from(&home).join("wallpapers/nature.jpg"));
-
-            let bare_tilde = AppPaths::expand_tilde("~");
-            assert_eq!(bare_tilde, PathBuf::from(&home));
-        }
-    }
-}
+#[path = "paths_tests.rs"]
+mod tests;

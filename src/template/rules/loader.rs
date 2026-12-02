@@ -1,0 +1,201 @@
+//! Disk rule discovery, template path containment validation, and version header parsing.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+
+use crate::config::AppPaths;
+use crate::error::{Result, TermonetError};
+
+use super::ProgramRule;
+use super::safety::sanitize_rule_id;
+
+impl ProgramRule {
+    /// Loads all available program rules from the user rules directory on disk.
+    pub fn load_all() -> Result<Vec<Self>> {
+        let (rules, _warnings) = Self::load_all_with_warnings()?;
+        Ok(rules)
+    }
+
+    /// Loads all available program rules and collects non-fatal warnings for any malformed user rule files.
+    pub fn load_all_with_warnings() -> Result<(Vec<Self>, Vec<String>)> {
+        match AppPaths::rules_dir() {
+            Ok(rules_dir) => Self::load_all_with_warnings_from(Some(rules_dir.as_path())),
+            Err(e) => Ok((
+                Vec::new(),
+                vec![format!("Failed to resolve rules directory: {e}")],
+            )),
+        }
+    }
+
+    /// Loads rules from an explicit user rules directory on disk,
+    /// returning non-fatal warnings for any malformed `.toml` files or directory read errors.
+    pub fn load_all_with_warnings_from(
+        rules_dir: Option<&Path>,
+    ) -> Result<(Vec<Self>, Vec<String>)> {
+        let mut rules_map: std::collections::HashMap<String, Self> =
+            std::collections::HashMap::new();
+        let mut warnings = Vec::new();
+
+        // Scan user's rules directory
+        if let Some(rules_dir) = rules_dir {
+            match fs::read_dir(rules_dir) {
+                Ok(entries) => {
+                    let mut paths = Vec::new();
+                    for entry_res in entries {
+                        match entry_res {
+                            Ok(entry) => {
+                                let p = entry.path();
+                                if p.extension().is_some_and(|ext| ext == "toml") {
+                                    paths.push(p);
+                                }
+                            }
+                            Err(e) => warnings.push(format!(
+                                "Failed to inspect entry in {}: {}",
+                                rules_dir.display(),
+                                e
+                            )),
+                        }
+                    }
+                    paths.sort();
+
+                    for path in paths {
+                        let stem_id = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .map(sanitize_rule_id)
+                            .unwrap_or_default();
+                        match fs::read_to_string(&path) {
+                            Ok(content) => match Self::from_toml(&content) {
+                                Ok(mut user_rule) => {
+                                    if !stem_id.is_empty() {
+                                        user_rule.id = stem_id;
+                                    }
+                                    let key = user_rule.effective_id();
+                                    if rules_map.contains_key(&key) {
+                                        warnings.push(format!(
+                                            "Rule ID collision for '{}' from {}: overriding earlier rule",
+                                            key,
+                                            path.display()
+                                        ));
+                                    }
+                                    rules_map.insert(key, user_rule);
+                                }
+                                Err(e) => warnings.push(format!(
+                                    "Failed to parse rule {}: {}",
+                                    path.display(),
+                                    e
+                                )),
+                            },
+                            Err(e) => warnings.push(format!(
+                                "Failed to read rule {}: {}",
+                                path.display(),
+                                e
+                            )),
+                        }
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => warnings.push(format!(
+                    "Failed to read rules directory {}: {}",
+                    rules_dir.display(),
+                    e
+                )),
+            }
+        }
+
+        let mut rules: Vec<_> = rules_map.into_values().collect();
+        rules.sort_by(|a, b| {
+            a.name
+                .cmp(&b.name)
+                .then_with(|| a.effective_id().cmp(&b.effective_id()))
+        });
+        Ok((rules, warnings))
+    }
+
+    /// Validates and resolves `self.template` strictly inside `templates_dir`, rejecting
+    /// absolute paths, parent traversal (`..`), and symlinks escaping `templates_dir`.
+    pub fn resolve_template_path_in(&self, templates_dir: &Path) -> Result<PathBuf> {
+        let rel = Path::new(&self.template);
+        if self.template.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(TermonetError::Template(format!(
+                "Unsafe template path '{}' in rule '{}': must be a relative path without '..' or root prefix",
+                self.template,
+                self.effective_id()
+            )));
+        }
+
+        let file_path = templates_dir.join(rel);
+        let meta = fs::symlink_metadata(&file_path).map_err(|e| {
+            if e.kind() == ErrorKind::NotFound {
+                TermonetError::Template(format!(
+                    "Template file '{}' not found on disk (try reinstalling via 'termonet --install {}')",
+                    self.template,
+                    self.effective_id()
+                ))
+            } else {
+                TermonetError::Io(e)
+            }
+        })?;
+
+        if meta.file_type().is_symlink() {
+            return Err(TermonetError::Template(format!(
+                "Refusing symlink template '{}' in rule '{}'",
+                self.template,
+                self.effective_id()
+            )));
+        }
+        if !meta.is_file() {
+            return Err(TermonetError::Template(format!(
+                "Template path '{}' is not a regular file",
+                file_path.display()
+            )));
+        }
+
+        let canon_dir = fs::canonicalize(templates_dir)?;
+        let canon_file = fs::canonicalize(&file_path)?;
+        if !canon_file.starts_with(&canon_dir) {
+            return Err(TermonetError::Template(format!(
+                "Template path '{}' escapes templates directory",
+                self.template
+            )));
+        }
+
+        Ok(canon_file)
+    }
+
+    /// Retrieves the raw template content for this rule from the user templates directory.
+    pub fn load_template_content(&self) -> Result<String> {
+        let templates_dir = AppPaths::templates_dir().ok();
+        self.load_template_content_from(templates_dir.as_deref())
+    }
+
+    /// Retrieves template content strictly from an explicit templates directory on disk.
+    pub fn load_template_content_from(&self, templates_dir: Option<&Path>) -> Result<String> {
+        let Some(dir) = templates_dir else {
+            return Err(TermonetError::Template(format!(
+                "Template file '{}' not found on disk (try reinstalling via 'termonet --install {}')",
+                self.template,
+                self.effective_id()
+            )));
+        };
+        let file_path = self.resolve_template_path_in(dir)?;
+        fs::read_to_string(&file_path).map_err(TermonetError::from)
+    }
+}
+
+/// Extracts template version integer from comment headers (e.g. `termonet-version: 2`).
+/// Defaults to 1 if not found.
+#[must_use]
+pub fn extract_template_version(content: &str) -> u32 {
+    for line in content.lines().take(10) {
+        if let Some(idx) = line.find("termonet-version:") {
+            let rest = line[idx + "termonet-version:".len()..].trim();
+            if let Ok(ver) = rest.split_whitespace().next().unwrap_or("").parse::<u32>() {
+                return ver;
+            }
+        }
+    }
+    1
+}
