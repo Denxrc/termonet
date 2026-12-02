@@ -93,10 +93,16 @@ pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
     }
 
     // Reject solid color definitions or keywords
-    if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("color:")
+    if trimmed
+        .get(..6)
+        .is_some_and(|p| p.eq_ignore_ascii_case("color:"))
         || trimmed.starts_with('#')
-        || trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("0x")
-        || trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("rgb:")
+        || trimmed
+            .get(..2)
+            .is_some_and(|p| p.eq_ignore_ascii_case("0x"))
+        || trimmed
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case("rgb:"))
         || trimmed.eq_ignore_ascii_case("none")
     {
         return None;

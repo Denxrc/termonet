@@ -121,8 +121,12 @@ pub fn parse_hyprpaper_active_output(raw: &str) -> HashMap<String, PathBuf> {
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty()
-            || (trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("error"))
-            || (trimmed.len() >= 2 && trimmed[..2].eq_ignore_ascii_case("ok"))
+            || trimmed
+                .get(..5)
+                .is_some_and(|p| p.eq_ignore_ascii_case("error"))
+            || trimmed
+                .get(..2)
+                .is_some_and(|p| p.eq_ignore_ascii_case("ok"))
         {
             continue;
         }

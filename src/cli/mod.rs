@@ -238,8 +238,16 @@ pub fn run_cli_mode_with_full_context(
     #[cfg(feature = "images")]
     let mut wallpaper_path_buf: Option<PathBuf> = None;
     let fallback_wall_buf: Option<PathBuf> = cache.last_wallpaper_path.as_ref().map(PathBuf::from);
-    let cached_wallpaper_still_exists = fallback_wall_buf.as_deref().is_none_or(|p| p.exists());
-
+    let cached_wallpaper_unchanged = match (
+        fallback_wall_buf.as_deref(),
+        cache.last_wallpaper_hash.as_deref(),
+    ) {
+        (Some(p), Some(saved_hash)) => {
+            AppStateCache::compute_hash(p).as_deref() == Some(saved_hash)
+        }
+        (None, _) => true,
+        (Some(_), None) => false,
+    };
     // 2. Resolve Palette and CacheSource (checking cache before expensive image decoding)
     let (palette, source) = if let Some(ref hex_str) = args.color {
         let rgb = crate::core::RgbColor::from_hex(hex_str)?;
@@ -253,7 +261,7 @@ pub fn run_cli_mode_with_full_context(
         (palette, src)
     } else if (args.toggle_theme || args.theme.is_some())
         && args.wallpaper.is_none()
-        && cached_wallpaper_still_exists
+        && cached_wallpaper_unchanged
         && let Some(ref cached_hex) = cache.last_seed_color
         && let Ok(rgb) = crate::core::RgbColor::from_hex(cached_hex)
     {
@@ -370,7 +378,7 @@ pub fn run_cli_mode_with_full_context(
     persist_cli_config(theme_modified, &config, custom_config_file)?;
 
     let _state_lock = lock_state_file(&state_path_owned)?;
-    let mut new_cache = cache;
+    let mut new_cache = AppStateCache::load_from_path(&state_path_owned).unwrap_or_default();
     new_cache.update_source_with_fingerprint(&source, is_dark, &palette.seed_color, config_fp);
     new_cache.save_to_path(&state_path_owned)?;
 

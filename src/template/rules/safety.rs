@@ -4,7 +4,6 @@ use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
 use std::fs;
 use std::io::ErrorKind;
-#[cfg(test)]
 use std::path::Component;
 use std::path::{Path, PathBuf};
 
@@ -60,59 +59,51 @@ pub(super) fn sanitize_rule_id(raw: &str) -> String {
 }
 
 fn resolve_canonical_destination(path: &Path) -> Result<PathBuf> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => fs::canonicalize(path).map_err(|e| {
-            TermonetError::Io(std::io::Error::new(
-                e.kind(),
-                format!("Cannot resolve destination {}: {}", path.display(), e),
-            ))
-        }),
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            let mut tail: Vec<std::ffi::OsString> = Vec::new();
-            let mut cur = path;
-            loop {
-                match fs::symlink_metadata(cur) {
+    let mut resolved = if path.is_absolute() {
+        PathBuf::from("/")
+    } else {
+        std::env::current_dir()?
+    };
+
+    for comp in path.components() {
+        match comp {
+            Component::RootDir => resolved = PathBuf::from("/"),
+            Component::Prefix(p) => resolved.push(p.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                match fs::symlink_metadata(&resolved) {
                     Ok(_) => {
-                        let mut resolved = fs::canonicalize(cur)?;
-                        for comp in tail.into_iter().rev() {
-                            if comp == ".." {
-                                resolved.pop();
-                            } else if comp != "." {
-                                resolved.push(comp);
-                            }
-                        }
-                        return Ok(resolved);
+                        resolved = fs::canonicalize(&resolved).map_err(|e| {
+                            TermonetError::Io(std::io::Error::new(
+                                e.kind(),
+                                format!("Cannot resolve destination {}: {}", path.display(), e),
+                            ))
+                        })?;
                     }
-                    Err(err) if err.kind() == ErrorKind::NotFound => {
-                        if let Some(name) = cur.file_name() {
-                            tail.push(name.to_os_string());
-                            cur = cur.parent().unwrap_or_else(|| Path::new(""));
-                            if cur.as_os_str().is_empty() {
-                                let base = if path.is_absolute() {
-                                    PathBuf::from("/")
-                                } else {
-                                    std::env::current_dir()?
-                                };
-                                let mut resolved = fs::canonicalize(base)?;
-                                for comp in tail.into_iter().rev() {
-                                    if comp == ".." {
-                                        resolved.pop();
-                                    } else if comp != "." {
-                                        resolved.push(comp);
-                                    }
-                                }
-                                return Ok(resolved);
-                            }
-                        } else {
-                            return Ok(path.to_path_buf());
-                        }
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+                resolved.pop();
+            }
+            Component::Normal(part) => {
+                resolved.push(part);
+                match fs::symlink_metadata(&resolved) {
+                    Ok(_) => {
+                        resolved = fs::canonicalize(&resolved).map_err(|e| {
+                            TermonetError::Io(std::io::Error::new(
+                                e.kind(),
+                                format!("Cannot resolve destination {}: {}", path.display(), e),
+                            ))
+                        })?;
                     }
-                    Err(err) => return Err(err.into()),
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
                 }
             }
         }
-        Err(e) => Err(e.into()),
     }
+
+    Ok(resolved)
 }
 
 #[cfg(test)]
@@ -268,6 +259,8 @@ pub fn classify_reload_cmd(cmd: &str) -> HookTrustLevel {
             Some((2usize, false))
         } else if bytes[i] == b'|' {
             Some((1usize, true))
+        } else if bytes[i] == b'&' {
+            Some((1usize, false))
         } else {
             None
         };

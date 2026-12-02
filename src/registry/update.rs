@@ -145,7 +145,7 @@ impl<T: RegistryTransport> RegistryService<T> {
     pub fn remove_program(&self, id: &str) -> Result<()> {
         validate_program_id(id)?;
         let _lock = acquire_lock_file(&self.installed_lock_path())?;
-        let mut manifest = self.load_reconciled_installed_manifest()?;
+        let mut manifest = self.load_installed_manifest()?;
         let pos = manifest
             .installed
             .iter()
