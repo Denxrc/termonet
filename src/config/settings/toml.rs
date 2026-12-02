@@ -1,0 +1,150 @@
+//! Commented TOML serialization template for `AppConfig`.
+
+use super::{
+    AppConfig, CONFIG_SCHEMA_VERSION, DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend,
+};
+
+impl AppConfig {
+    /// Generates a well-documented, commented TOML configuration string.
+    #[must_use]
+    pub fn to_commented_toml(&self) -> String {
+        let lang = match self.language {
+            Language::Ru => "ru",
+            Language::En => "en",
+        };
+        let theme = match self.tui_theme {
+            TuiTheme::Dark => "dark",
+            TuiTheme::Light => "light",
+            TuiTheme::System => "system",
+        };
+        let font = match self.font_mode {
+            FontMode::Pixel => "pixel",
+            FontMode::Standard => "standard",
+        };
+        let server = match self.display_server {
+            DisplayServer::Wayland => "wayland",
+            DisplayServer::X11 => "x11",
+        };
+        let backend = match self.wallpaper_backend {
+            WallpaperBackend::Auto => "auto",
+            WallpaperBackend::Swww => "swww",
+            WallpaperBackend::Hyprpaper => "hyprpaper",
+            WallpaperBackend::Awww => "awww",
+            WallpaperBackend::Wpaperd => "wpaperd",
+            WallpaperBackend::Swaybg => "swaybg",
+            WallpaperBackend::Gnome => "gnome",
+            WallpaperBackend::Kde => "kde",
+            WallpaperBackend::Feh => "feh",
+            WallpaperBackend::Nitrogen => "nitrogen",
+            WallpaperBackend::Manual => "manual",
+        };
+
+        let escape_toml_str = |s: &str| ::toml::Value::String(s.to_string()).to_string();
+
+        let primary_mon_line = match &self.primary_monitor {
+            Some(mon) => format!("primary_monitor = {}", escape_toml_str(mon)),
+            None => "# primary_monitor = \"eDP-1\"".to_string(),
+        };
+
+        let manual_path_line = match &self.manual_wallpaper_path {
+            Some(p) => format!("manual_wallpaper_path = {}", escape_toml_str(p)),
+            None => "# manual_wallpaper_path = \"/path/to/wallpaper.png\"".to_string(),
+        };
+
+        let programs_formatted = if self.enabled_programs.is_empty() {
+            String::new()
+        } else {
+            let items: Vec<String> = self
+                .enabled_programs
+                .iter()
+                .map(|p| format!("    {}", escape_toml_str(p)))
+                .collect();
+            format!("{}\n", items.join(",\n"))
+        };
+
+        let create_backups = self.create_backups;
+        let auto_update_rules = self.auto_update_rules;
+
+        format!(
+            r#"# ==============================================================================
+# Termonet Configuration
+# Fast, Dynamic Material You System Theme & Palette Generator for Linux
+# Path: ~/.config/termonet/config.toml
+# Schema Version: {CONFIG_SCHEMA_VERSION}
+# ==============================================================================
+
+# [General & Interface]
+# Interface language.
+# Allowed options:
+#   "ru" - Russian (Русский)
+#   "en" - English
+language = "{lang}"
+
+# [TUI Appearance]
+# Visual color theme variant for the TUI interface.
+# Allowed options:
+#   "dark"   - Dark theme (recommended for terminal emulators)
+#   "light"  - Light theme
+#   "system" - Follow desktop color-scheme (gsettings / XDG Desktop Portal)
+tui_theme = "{theme}"
+
+# Header logo rendering mode.
+# Allowed options:
+#   "pixel"    - 5px bitmap pixel font rendered via Unicode half-blocks (█, ▀, ▄)
+#   "standard" - Compact single-line text header for smaller terminal windows
+font_mode = "{font}"
+
+# [Desktop Environment]
+# Display server protocol running on your system.
+# Allowed options:
+#   "wayland" - Modern Wayland compositors (Hyprland, Sway, wlroots, GNOME Wayland)
+#   "x11"     - Classic X11 window managers (i3, bspwm, XFCE, classic desktop)
+display_server = "{server}"
+
+# [Wallpaper Engine]
+# Active wallpaper backend engine used to detect the current wallpaper.
+# Allowed options:
+#   "auto"      - Automatic detection based on running desktop / compositor
+#   "awww"      - Modern Wayland animated wallpaper daemon (successor to swww)
+#   "swww"      - Wayland animated wallpaper daemon (compatible with awww)
+#   "hyprpaper" - Hyprland native IPC wallpaper utility
+#   "wpaperd"   - Wayland wallpaper daemon (via wpaperctl CLI and symlinks)
+#   "swaybg"    - Sway / wlroots wallpaper background process
+#   "gnome"     - GNOME desktop (gsettings org.gnome.desktop.background)
+#   "kde"       - KDE Plasma desktop (plasma-org.kde.plasma.desktop-appletsrc)
+#   "feh"       - X11 ~/.fehbg script parsing
+#   "nitrogen"  - X11 ~/.config/nitrogen/bg-saved.cfg parsing
+#   "manual"    - Explicit file path (uses manual_wallpaper_path below)
+wallpaper_backend = "{backend}"
+
+# Primary monitor name.
+# Used when different monitors display different wallpapers to select the master screen.
+# Uncomment to specify a dedicated display (e.g. "eDP-1", "DP-1", "HDMI-A-1").
+{primary_mon_line}
+
+# Manual path to a wallpaper image file.
+# Used when wallpaper_backend = "manual", or as fallback when auto-detection is unavailable.
+# Supports PNG, JPG, GIF (first frame extracted), and WebP.
+{manual_path_line}
+
+# [Target Applications]
+# List of installed application IDs for which Termonet will generate Material You themes.
+# Manage repository apps via `termonet --list-rules` / `--install <id>` or inside the TUI.
+# Custom repositories can be added by placing `.toml` files in ~/.config/termonet/repos/.
+# Local custom rules can be authored in ~/.config/termonet/rules/ and ~/.config/termonet/templates/.
+enabled_programs = [
+{programs_formatted}]
+
+# [Template Registry & Updates]
+# Automatically check connected repositories once every 7 days on TUI startup or `--apply`
+# to update unmodified installed rules/templates (never runs on `--toggle-theme` or `--theme`).
+auto_update_rules = {auto_update_rules}
+
+# [Safety & Backups]
+# Create backup copies (.bak, .original) before modifying target configurations and templates.
+# When set to false, files are updated directly without littering your config directories with old versions.
+create_backups = {create_backups}
+"#
+        )
+    }
+}

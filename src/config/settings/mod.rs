@@ -1,0 +1,326 @@
+//! Application configuration schemas and persistence.
+
+#[cfg(test)]
+mod tests;
+mod toml;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::AppPaths;
+use crate::error::{Result, TermonetError};
+
+/// Supported interface languages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Ru,
+    En,
+}
+
+/// TUI visual theme variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TuiTheme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+impl TuiTheme {
+    /// Resolves whether this theme setting effectively corresponds to Dark mode.
+    #[must_use]
+    pub fn is_dark(&self) -> bool {
+        match self {
+            Self::Dark => true,
+            Self::Light => false,
+            Self::System => is_system_dark(),
+        }
+    }
+}
+
+/// Parses `dbus-send` stdout for XDG portal `color-scheme` via exact whitespace tokens.
+/// Returns `Some(true)` for `uint32 1` (`prefer-dark`), `Some(false)` for `uint32 2` (`prefer-light`).
+#[cfg(any(all(feature = "de", target_os = "linux"), test))]
+pub(crate) fn parse_dbus_color_scheme(raw: &str) -> Option<bool> {
+    let mut tokens = raw.split_whitespace();
+    while let Some(tok) = tokens.next() {
+        if tok == "uint32" {
+            return match tokens.next() {
+                Some("2") => Some(false),
+                Some("1") => Some(true),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+/// Detects if dark mode is preferred in the desktop environment (GNOME/Wayland portal).
+#[must_use]
+pub fn is_system_dark() -> bool {
+    #[cfg(all(feature = "de", target_os = "linux"))]
+    {
+        let timeout = std::time::Duration::from_millis(1500);
+
+        // 1. Check GNOME / Freedesktop gsettings interface
+        let mut gs_cmd = std::process::Command::new("gsettings");
+        gs_cmd.args(["get", "org.gnome.desktop.interface", "color-scheme"]);
+        if let Ok(out) = crate::process::run_command_with_timeout(&mut gs_cmd, timeout)
+            && out.status.success()
+        {
+            let s = String::from_utf8_lossy(&out.stdout);
+            let trimmed = s.trim().trim_matches('\'');
+            if trimmed == "prefer-light" {
+                return false;
+            }
+            if trimmed == "prefer-dark" {
+                return true;
+            }
+        }
+
+        // 2. Check XDG Desktop Portal via dbus-send
+        let mut dbus_cmd = std::process::Command::new("dbus-send");
+        dbus_cmd.args([
+            "--session",
+            "--print-reply=literal",
+            "--dest=org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings.Read",
+            "string:org.freedesktop.appearance",
+            "string:color-scheme",
+        ]);
+        if let Ok(out) = crate::process::run_command_with_timeout(&mut dbus_cmd, timeout)
+            && out.status.success()
+        {
+            let s = String::from_utf8_lossy(&out.stdout);
+            if let Some(is_dark) = parse_dbus_color_scheme(&s) {
+                return is_dark;
+            }
+        }
+    }
+
+    // Default to dark theme for terminal environments
+    true
+}
+
+/// Header font rendering mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FontMode {
+    /// 5px bitmap pixel font rendered with half-blocks.
+    #[default]
+    Pixel,
+    /// Standard single-line terminal text.
+    Standard,
+}
+
+/// Display server type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayServer {
+    #[default]
+    Wayland,
+    X11,
+}
+
+impl DisplayServer {
+    /// Returns the list of wallpaper backends supported by this display server
+    /// and enabled by the active compile-time feature flags.
+    #[must_use]
+    pub fn supported_backends(&self) -> Vec<WallpaperBackend> {
+        #[allow(unused_mut)]
+        let mut backends = Vec::new();
+
+        #[cfg(feature = "wallpaper")]
+        backends.push(WallpaperBackend::Auto);
+
+        match self {
+            Self::Wayland => {
+                #[cfg(feature = "wayland")]
+                backends.extend_from_slice(&[
+                    WallpaperBackend::Swww,
+                    WallpaperBackend::Hyprpaper,
+                    WallpaperBackend::Awww,
+                    WallpaperBackend::Wpaperd,
+                    WallpaperBackend::Swaybg,
+                ]);
+            }
+            Self::X11 => {
+                #[cfg(feature = "x11")]
+                backends.extend_from_slice(&[WallpaperBackend::Feh, WallpaperBackend::Nitrogen]);
+            }
+        }
+
+        #[cfg(feature = "de")]
+        backends.extend_from_slice(&[WallpaperBackend::Gnome, WallpaperBackend::Kde]);
+
+        #[cfg(feature = "images")]
+        backends.push(WallpaperBackend::Manual);
+
+        backends
+    }
+}
+
+/// Known wallpaper backends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WallpaperBackend {
+    #[default]
+    Auto,
+    Swww,
+    Awww,
+    Hyprpaper,
+    Wpaperd,
+    Swaybg,
+    Gnome,
+    Kde,
+    Feh,
+    Nitrogen,
+    Manual,
+}
+
+/// Current configuration schema version.
+pub(super) const CONFIG_SCHEMA_VERSION: u32 = 3;
+
+fn default_auto_update_rules() -> bool {
+    true
+}
+
+/// Global Termonet configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppConfig {
+    #[serde(default)]
+    pub language: Language,
+    #[serde(default)]
+    pub tui_theme: TuiTheme,
+    #[serde(default)]
+    pub font_mode: FontMode,
+    #[serde(default)]
+    pub display_server: DisplayServer,
+    #[serde(default)]
+    pub wallpaper_backend: WallpaperBackend,
+    #[serde(default)]
+    pub primary_monitor: Option<String>,
+    #[serde(default)]
+    pub enabled_programs: Vec<String>,
+    #[serde(default)]
+    pub manual_wallpaper_path: Option<String>,
+    #[serde(default)]
+    pub create_backups: bool,
+    #[serde(default = "default_auto_update_rules")]
+    pub auto_update_rules: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            language: Language::Ru,
+            tui_theme: TuiTheme::Dark,
+            font_mode: FontMode::Pixel,
+            display_server: DisplayServer::Wayland,
+            wallpaper_backend: WallpaperBackend::Auto,
+            primary_monitor: None,
+            enabled_programs: Vec::new(),
+            manual_wallpaper_path: None,
+            create_backups: false,
+            auto_update_rules: default_auto_update_rules(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// Checks whether an auto-generated configuration file on disk needs an automatic migration/sync.
+    /// Custom minimal user configs without Termonet's generated header are left untouched.
+    #[must_use]
+    pub fn needs_migration(content: &str) -> bool {
+        let header_lines: Vec<&str> = content
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .take(5)
+            .collect();
+        let is_generated = header_lines.contains(&"# Termonet Configuration");
+        let schema_marker = format!("# Schema Version: {CONFIG_SCHEMA_VERSION}");
+        let has_current_schema = header_lines.contains(&schema_marker.as_str());
+        is_generated && !has_current_schema
+    }
+
+    /// Loads configuration from an explicit file path.
+    pub fn load_from_path(path: &std::path::Path) -> Result<Self> {
+        let content = std::fs::read_to_string(path).map_err(|e| {
+            TermonetError::Config(format!("Failed to read {}: {}", path.display(), e))
+        })?;
+
+        let config: AppConfig = ::toml::from_str(&content).map_err(|e| {
+            TermonetError::Config(format!("Failed to parse {}: {}", path.display(), e))
+        })?;
+
+        Ok(config)
+    }
+
+    /// Saves configuration atomically to an explicit file path, creating parent directories if needed.
+    pub fn save_to_path(&self, path: &std::path::Path) -> Result<()> {
+        let toml_string = self.to_commented_toml();
+        crate::template::backup::atomic_write_bytes(path, toml_string.as_bytes(), None).map_err(
+            |e| TermonetError::Config(format!("Failed to write {}: {}", path.display(), e)),
+        )
+    }
+
+    /// Loads the configuration from standard XDG path (`~/.config/termonet/config.toml`).
+    /// Returns `Ok(None)` if the configuration file does not exist yet.
+    /// If an older configuration schema is detected, automatically migrates and syncs it in-place
+    /// with the latest parameters and documentation while preserving all user customizations.
+    pub fn load() -> Result<Option<Self>> {
+        let path = AppPaths::config_file()?;
+        let content = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(TermonetError::Config(format!(
+                    "Failed to read {}: {}",
+                    path.display(),
+                    e
+                )));
+            }
+        };
+
+        let config: AppConfig = ::toml::from_str(&content).map_err(|e| {
+            TermonetError::Config(format!("Failed to parse {}: {}", path.display(), e))
+        })?;
+
+        // Automatic config evolution: migrate outdated config files seamlessly
+        if Self::needs_migration(&content) {
+            config.save_to_path(&path)?;
+        }
+
+        Ok(Some(config))
+    }
+
+    /// Saves the configuration to standard XDG path (`~/.config/termonet/config.toml`).
+    /// Automatically creates parent directories (`templates/`, `rules/`, `repos/`) if missing.
+    pub fn save(&self) -> Result<PathBuf> {
+        let path = AppPaths::config_file()?;
+
+        // Initialize templates, rules, and repos subdirectories
+        for dir in [
+            AppPaths::templates_dir()?,
+            AppPaths::rules_dir()?,
+            AppPaths::repos_dir()?,
+        ] {
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                TermonetError::Config(format!(
+                    "Failed to create directory {}: {}",
+                    dir.display(),
+                    e
+                ))
+            })?;
+        }
+
+        self.save_to_path(&path)?;
+        Ok(path)
+    }
+}

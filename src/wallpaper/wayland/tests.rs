@@ -1,3 +1,8 @@
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+
+use crate::wallpaper::path::sanitize_wallpaper_path;
+
 use super::*;
 
 #[test]

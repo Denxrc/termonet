@@ -1,0 +1,322 @@
+use super::*;
+
+#[test]
+fn test_config_serialization_roundtrip() {
+    let config = AppConfig::default();
+    let serialized = ::toml::to_string_pretty(&config).expect("Serialize to TOML");
+    let parsed: AppConfig = ::toml::from_str(&serialized).expect("Deserialize from TOML");
+    assert_eq!(config, parsed);
+}
+
+#[test]
+fn test_commented_toml_roundtrip() {
+    let config = AppConfig {
+        language: Language::En,
+        tui_theme: TuiTheme::Dark,
+        font_mode: FontMode::Pixel,
+        display_server: DisplayServer::Wayland,
+        wallpaper_backend: WallpaperBackend::Swww,
+        primary_monitor: Some("DP-1".to_string()),
+        manual_wallpaper_path: Some("/home/user/bg.png".to_string()),
+        enabled_programs: vec!["kitty".into(), "rofi".into()],
+        create_backups: false,
+        auto_update_rules: true,
+    };
+
+    let commented = config.to_commented_toml();
+    assert!(commented.contains("# [General & Interface]"));
+    assert!(commented.contains("# [Wallpaper Engine]"));
+    assert!(commented.contains("primary_monitor = \"DP-1\""));
+
+    let parsed: AppConfig = ::toml::from_str(&commented).expect("Deserialize commented TOML");
+    assert_eq!(config, parsed);
+}
+
+#[test]
+fn test_config_save_and_load_from_path() {
+    let temp_dir = std::env::temp_dir().join("termonet_test_cfg");
+    let test_file = temp_dir.join("sub").join("test_config.toml");
+
+    let config = AppConfig {
+        language: Language::En,
+        tui_theme: TuiTheme::Light,
+        font_mode: FontMode::Standard,
+        wallpaper_backend: WallpaperBackend::Hyprpaper,
+        enabled_programs: vec!["kitty".into(), "waybar".into()],
+        ..Default::default()
+    };
+
+    config.save_to_path(&test_file).expect("Save to test path");
+    assert!(test_file.exists());
+
+    let loaded = AppConfig::load_from_path(&test_file).expect("Load from test path");
+    assert_eq!(loaded, config);
+
+    // Cleanup
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_partial_config_fallback() {
+    let minimal_toml = r#"
+        language = "en"
+        tui_theme = "light"
+    "#;
+    let parsed: AppConfig = ::toml::from_str(minimal_toml).expect("Deserialize partial");
+    assert_eq!(parsed.language, Language::En);
+    assert_eq!(parsed.tui_theme, TuiTheme::Light);
+    assert_eq!(parsed.font_mode, FontMode::Pixel);
+    assert_eq!(parsed.display_server, DisplayServer::Wayland);
+    assert!(!parsed.create_backups);
+}
+
+#[test]
+fn test_config_migration_on_outdated_schema() {
+    let legacy_v1_toml = r#"
+# Termonet Configuration
+language = "en"
+tui_theme = "light"
+font_mode = "standard"
+display_server = "wayland"
+wallpaper_backend = "hyprpaper"
+# Available built-in targets:
+#   "alacritty" - Alacritty terminal
+enabled_programs = [
+    "kitty",
+    "waybar"
+]
+"#;
+    assert!(AppConfig::needs_migration(legacy_v1_toml));
+
+    let parsed: AppConfig = ::toml::from_str(legacy_v1_toml).expect("parse legacy config");
+    assert_eq!(parsed.language, Language::En);
+    assert_eq!(parsed.tui_theme, TuiTheme::Light);
+    assert!(!parsed.create_backups);
+
+    let upgraded = parsed.to_commented_toml();
+    assert!(upgraded.contains("Schema Version: 3"));
+    assert!(upgraded.contains("create_backups = false"));
+    assert!(upgraded.contains("auto_update_rules = true"));
+    assert!(!upgraded.contains("alacritty"));
+    assert!(!AppConfig::needs_migration(&upgraded));
+}
+
+#[test]
+fn test_stress_corrupted_config_parsing() {
+    let massive_garbage = "[termonet]\n".repeat(1_000);
+    let strictly_invalid_configs: Vec<&str> = vec![
+        "This is totally invalid TOML ][ ][ #$@!",
+        "language = \"klingon\"\ntui_theme = 99999",
+        "wallpaper_backend = \"hyper-quantum-daemon\"",
+        "enabled_programs = 42",
+        "display_server = true",
+        &massive_garbage,
+    ];
+
+    for cfg_str in strictly_invalid_configs {
+        let res = ::toml::from_str::<AppConfig>(cfg_str);
+        assert!(
+            res.is_err(),
+            "Corrupted configuration must fail deserialization: {cfg_str}"
+        );
+    }
+
+    // An empty config string must safely parse and provide default values for missing fields
+    let empty_res = ::toml::from_str::<AppConfig>("");
+    assert!(empty_res.is_ok());
+    let empty_config = empty_res.unwrap();
+    assert_eq!(empty_config.language, Language::default());
+    assert_eq!(empty_config.tui_theme, TuiTheme::default());
+    assert_eq!(
+        empty_config.enabled_programs,
+        AppConfig::default().enabled_programs
+    );
+
+    // Explicit empty enabled_programs = [] must remain empty
+    let explicit_empty: AppConfig = ::toml::from_str("enabled_programs = []").unwrap();
+    assert!(explicit_empty.enabled_programs.is_empty());
+}
+
+#[test]
+fn test_commented_toml_escapes_special_chars() {
+    let config = AppConfig {
+        primary_monitor: Some(r#"DP-"1"\main"#.to_string()),
+        manual_wallpaper_path: Some(r#"/home/user/My "Walls"\bg.png"#.to_string()),
+        enabled_programs: vec![r#"my"app"#.to_string(), r#"path\app"#.to_string()],
+        ..Default::default()
+    };
+
+    let commented = config.to_commented_toml();
+    let parsed: AppConfig =
+        ::toml::from_str(&commented).expect("Escaped commented TOML must parse cleanly");
+    assert_eq!(parsed, config);
+}
+
+#[test]
+fn test_custom_minimal_config_not_overwritten_by_migration() {
+    let minimal_custom = "language = \"en\"\ntui_theme = \"light\"\n";
+    assert!(!AppConfig::needs_migration(minimal_custom));
+}
+
+#[test]
+fn test_config_v3_defaults_have_empty_programs_and_auto_update_enabled() {
+    let config = AppConfig::default();
+    assert!(config.enabled_programs.is_empty());
+    assert!(config.auto_update_rules);
+    let commented = config.to_commented_toml();
+    assert!(commented.contains("Schema Version: 3"));
+    assert!(commented.contains("auto_update_rules = true"));
+}
+
+#[test]
+fn test_config_v2_migration_preserves_enabled_programs_and_adds_auto_update() {
+    let v2_toml = r#"
+# Termonet Configuration
+# Schema Version: 2
+language = "ru"
+tui_theme = "dark"
+font_mode = "pixel"
+display_server = "wayland"
+wallpaper_backend = "auto"
+enabled_programs = [
+    "kitty",
+    "waybar"
+]
+create_backups = true
+"#;
+    assert!(AppConfig::needs_migration(v2_toml));
+    let parsed: AppConfig = ::toml::from_str(v2_toml).expect("parse v2 config");
+    assert_eq!(parsed.enabled_programs, vec!["kitty", "waybar"]);
+    assert!(parsed.auto_update_rules);
+    assert!(parsed.create_backups);
+
+    let upgraded = parsed.to_commented_toml();
+    assert!(upgraded.contains("Schema Version: 3"));
+    assert!(upgraded.contains("auto_update_rules = true"));
+    assert!(!AppConfig::needs_migration(&upgraded));
+
+    let temp_path = std::env::temp_dir().join(format!(
+        "termonet_cfg_v2_migrated_{}.toml",
+        std::process::id()
+    ));
+    parsed.save_to_path(&temp_path).unwrap();
+    let saved_text = std::fs::read_to_string(&temp_path).unwrap();
+    assert!(!AppConfig::needs_migration(&saved_text));
+    let _ = std::fs::remove_file(&temp_path);
+}
+
+#[test]
+fn test_config_parses_all_backends_under_any_features() {
+    for (backend_str, expected) in [
+        ("swww", WallpaperBackend::Swww),
+        ("kde", WallpaperBackend::Kde),
+        ("feh", WallpaperBackend::Feh),
+        ("auto", WallpaperBackend::Auto),
+        ("manual", WallpaperBackend::Manual),
+    ] {
+        let raw = format!("display_server = \"x11\"\nwallpaper_backend = \"{backend_str}\"\n");
+        let parsed: Result<AppConfig> = ::toml::from_str(&raw).map_err(TermonetError::from);
+        assert!(
+            parsed.is_ok(),
+            "Expected config with wallpaper_backend = {backend_str} to parse"
+        );
+        let cfg = parsed.unwrap();
+        assert_eq!(cfg.display_server, DisplayServer::X11);
+        assert_eq!(cfg.wallpaper_backend, expected);
+    }
+}
+
+#[test]
+fn test_supported_backends_matches_compiled_features() {
+    let backends = DisplayServer::Wayland.supported_backends();
+    assert_eq!(
+        backends.contains(&WallpaperBackend::Swww),
+        cfg!(feature = "wayland")
+    );
+    assert_eq!(
+        backends.contains(&WallpaperBackend::Gnome),
+        cfg!(feature = "de")
+    );
+    assert_eq!(
+        backends.contains(&WallpaperBackend::Kde),
+        cfg!(feature = "de")
+    );
+    assert_eq!(
+        backends.contains(&WallpaperBackend::Auto),
+        cfg!(feature = "wallpaper")
+    );
+    assert_eq!(
+        backends.contains(&WallpaperBackend::Manual),
+        cfg!(feature = "images")
+    );
+
+    let x11_backends = DisplayServer::X11.supported_backends();
+    assert_eq!(
+        x11_backends.contains(&WallpaperBackend::Feh),
+        cfg!(feature = "x11")
+    );
+    assert_eq!(
+        x11_backends.contains(&WallpaperBackend::Nitrogen),
+        cfg!(feature = "x11")
+    );
+    assert_eq!(
+        x11_backends.contains(&WallpaperBackend::Gnome),
+        cfg!(feature = "de")
+    );
+    assert_eq!(
+        x11_backends.contains(&WallpaperBackend::Kde),
+        cfg!(feature = "de")
+    );
+    assert_eq!(
+        x11_backends.contains(&WallpaperBackend::Auto),
+        cfg!(feature = "wallpaper")
+    );
+    assert_eq!(
+        x11_backends.contains(&WallpaperBackend::Manual),
+        cfg!(feature = "images")
+    );
+    for wayland_only in [
+        WallpaperBackend::Swww,
+        WallpaperBackend::Hyprpaper,
+        WallpaperBackend::Awww,
+        WallpaperBackend::Wpaperd,
+        WallpaperBackend::Swaybg,
+    ] {
+        assert!(
+            !x11_backends.contains(&wayland_only),
+            "X11 backends should not include Wayland backend {wayland_only:?}"
+        );
+    }
+}
+
+#[test]
+fn test_needs_migration_checks_only_header_and_preserves_minimal_config() {
+    let minimal_with_body_comment =
+        "language = \"en\"\n# Termonet Configuration mentioned in body\n";
+    assert!(!AppConfig::needs_migration(minimal_with_body_comment));
+
+    let minimal_with_legacy_text = "language = \"en\"\n# \"alacritty\" - Alacritty terminal note\n";
+    assert!(!AppConfig::needs_migration(minimal_with_legacy_text));
+
+    let v3_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 3\n# ==============================================================================\nlanguage = \"en\"\n";
+    assert!(!AppConfig::needs_migration(v3_header));
+
+    let v2_header = "# ==============================================================================\n# Termonet Configuration\n# Schema Version: 2\n";
+    assert!(AppConfig::needs_migration(v2_header));
+}
+
+#[test]
+fn test_parse_dbus_color_scheme_tokens() {
+    assert_eq!(parse_dbus_color_scheme("  variant       uint32 10\n"), None);
+    assert_eq!(parse_dbus_color_scheme("  variant       uint32 20\n"), None);
+    assert_eq!(
+        parse_dbus_color_scheme("  variant       uint32 2\n"),
+        Some(false)
+    );
+    assert_eq!(
+        parse_dbus_color_scheme("  variant       uint32 1\n"),
+        Some(true)
+    );
+    assert_eq!(parse_dbus_color_scheme("uint32 1"), Some(true));
+    assert_eq!(parse_dbus_color_scheme("uint32"), None);
+}

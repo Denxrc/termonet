@@ -1,6 +1,8 @@
 //! Internationalization and multi-language support.
 
 pub mod locales;
+#[cfg(test)]
+mod tests;
 
 use crate::config::Language;
 pub use locales::{EN_TRANSLATIONS, RU_TRANSLATIONS, Translations};
