@@ -84,8 +84,7 @@ impl AppStateCache {
         crate::template::safe_write(path, &serialized, false)
     }
 
-    fn metadata_parts<P: AsRef<Path>>(path: P) -> Option<(u64, u128, u64)> {
-        let meta = fs::metadata(path.as_ref()).ok()?;
+    fn metadata_parts_from_meta(meta: &fs::Metadata) -> (u64, u128, u64) {
         let len = meta.len();
         let mtime = meta
             .modified()
@@ -100,7 +99,12 @@ impl AppStateCache {
         };
         #[cfg(not(unix))]
         let ino = 0u64;
-        Some((len, mtime, ino))
+        (len, mtime, ino)
+    }
+
+    fn metadata_parts<P: AsRef<Path>>(path: P) -> Option<(u64, u128, u64)> {
+        let meta = fs::metadata(path.as_ref()).ok()?;
+        Some(Self::metadata_parts_from_meta(&meta))
     }
 
     /// Computes a lightweight file fingerprint based on size, modification time, and inode.
@@ -164,29 +168,32 @@ impl AppStateCache {
         fn hash_dir_recursive(dir: &Path, h: &mut u64, mix: &dyn Fn(&mut u64, &[u8])) {
             match fs::read_dir(dir) {
                 Ok(entries) => {
-                    let mut items: Vec<(Vec<u8>, std::path::PathBuf)> = Vec::new();
+                    let mut items: Vec<(std::ffi::OsString, std::path::PathBuf)> = Vec::new();
                     for entry_res in entries {
                         match entry_res {
                             Ok(entry) => {
-                                let name_bytes = entry.file_name().as_encoded_bytes().to_vec();
-                                items.push((name_bytes, entry.path()));
+                                items.push((entry.file_name(), entry.path()));
                             }
                             Err(_) => mix(h, b"read_entry_err"),
                         }
                     }
-                    items.sort_by(|a, b| a.0.cmp(&b.0));
+                    items.sort_by(|a, b| a.0.as_encoded_bytes().cmp(b.0.as_encoded_bytes()));
 
-                    for (name_bytes, p) in items {
-                        mix(h, &name_bytes);
-                        if p.is_dir() {
-                            mix(h, b"dir");
-                            hash_dir_recursive(&p, h, mix);
-                        } else if let Some((len, mtime, ino)) = AppStateCache::metadata_parts(&p) {
-                            mix(h, &len.to_le_bytes());
-                            mix(h, &mtime.to_le_bytes());
-                            mix(h, &ino.to_le_bytes());
-                        } else {
-                            mix(h, b"stat_err");
+                    for (file_name, p) in items {
+                        mix(h, file_name.as_encoded_bytes());
+                        match fs::metadata(&p) {
+                            Ok(meta) if meta.is_dir() => {
+                                mix(h, b"dir");
+                                hash_dir_recursive(&p, h, mix);
+                            }
+                            Ok(meta) => {
+                                let (len, mtime, ino) =
+                                    AppStateCache::metadata_parts_from_meta(&meta);
+                                mix(h, &len.to_le_bytes());
+                                mix(h, &mtime.to_le_bytes());
+                                mix(h, &ino.to_le_bytes());
+                            }
+                            Err(_) => mix(h, b"stat_err"),
                         }
                     }
                 }
@@ -258,7 +265,7 @@ impl AppStateCache {
                 }
                 self.last_seed_color
                     .as_deref()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(&c.to_hex()))
+                    .is_some_and(|s| RgbColor::from_hex(s).is_ok_and(|saved| saved == *c))
             }
         }
     }

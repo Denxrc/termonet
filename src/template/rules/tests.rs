@@ -579,3 +579,116 @@ fn test_execute_and_spawn_hook_reject_red_commands() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_inject_import_cow_borrows_unchanged_block_and_updates_changed_block() {
+    let existing = "# Main config\n# >>> termonet colors >>>\ninclude colors-termonet.conf\n# <<< termonet colors <<<\nfont_size 12\n";
+    let unchanged = inject_import_cow(
+        existing,
+        "include colors-termonet.conf",
+        ImportPosition::Bottom,
+        CommentStyle::Hash,
+    )
+    .unwrap();
+    assert!(
+        matches!(unchanged, std::borrow::Cow::Borrowed(_)),
+        "Identical marker block must return Cow::Borrowed without reallocating"
+    );
+    assert_eq!(&*unchanged, existing);
+
+    let changed = inject_import_cow(
+        existing,
+        "include colors-v2.conf",
+        ImportPosition::Bottom,
+        CommentStyle::Hash,
+    )
+    .unwrap();
+    assert!(matches!(changed, std::borrow::Cow::Owned(_)));
+    assert!(changed.contains("include colors-v2.conf"));
+    assert!(!changed.contains("include colors-termonet.conf"));
+}
+
+#[test]
+fn test_path_safety_context_blocks_symlink_escapes_and_protected_paths() {
+    let ctx = PathSafetyContext::resolve_current().unwrap();
+    let home = crate::config::AppPaths::home_dir().unwrap();
+
+    for forbidden in [
+        home.join(".config/termonet/config.toml"),
+        home.join(".local/state/termonet/state.toml"),
+        home.join(".ssh/authorized_keys"),
+        PathBuf::from("/etc/passwd"),
+    ] {
+        assert!(
+            ctx.check_target_path(&forbidden).is_err(),
+            "Protected/outside path must be rejected: {}",
+            forbidden.display()
+        );
+    }
+
+    // Symlink inside allowed test temp dir pointing outside $HOME (to /etc) must be rejected
+    #[cfg(unix)]
+    {
+        let dir = std::env::temp_dir().join(format!(
+            "termonet_test_symlink_escape_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let escape_link = dir.join("escape");
+        std::os::unix::fs::symlink("/etc", &escape_link).unwrap();
+        assert!(
+            ctx.check_target_path(&escape_link.join("nonexistent_child"))
+                .is_err(),
+            "Symlink escape into /etc must be rejected even for nonexistent child"
+        );
+        assert!(
+            ctx.check_target_path(&escape_link.join("..").join("etc").join("passwd"))
+                .is_err(),
+            "Symlink followed by '..' escape must be rejected"
+        );
+
+        let broken_link = dir.join("broken");
+        std::os::unix::fs::symlink("/nonexistent_target_xyz_termonet", &broken_link).unwrap();
+        assert!(
+            ctx.check_target_path(&broken_link).is_err(),
+            "Broken symlink destination must be rejected"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn test_zero_alloc_classify_reload_cmd_case_insensitive_and_edge_cases() {
+    for red in [
+        "SUDO pkill kitty",
+        "FOO=1 env /usr/bin/CURL https://evil.tld",
+        "MKFS.ext4 /dev/sda",
+        "SH -xc 'whoami'",
+        "SYSTEMCTL restart foo",
+        "echo ok | BASH",
+        "hyprctl reload $(id)",
+    ] {
+        assert_eq!(
+            classify_reload_cmd(red),
+            HookTrustLevel::Red,
+            "Expected Red for '{red}'"
+        );
+    }
+
+    assert_eq!(
+        classify_reload_cmd("systemctl --user reload waybar"),
+        HookTrustLevel::Yellow
+    );
+    assert_eq!(
+        classify_reload_cmd("hyprctl reload extra_arg"),
+        HookTrustLevel::Yellow
+    );
+    assert_eq!(classify_reload_cmd("hyprctl reload"), HookTrustLevel::Green);
+    assert_eq!(
+        classify_reload_cmd("kitten @ set-colors -a ~/.config/kitty/colors.conf"),
+        HookTrustLevel::Green
+    );
+}

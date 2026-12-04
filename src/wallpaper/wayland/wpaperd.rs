@@ -18,7 +18,11 @@ pub fn parse_wpaperctl_output(raw: &str) -> HashMap<String, PathBuf> {
     let mut map = HashMap::new();
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.to_lowercase().starts_with("error") {
+        if trimmed.is_empty()
+            || trimmed
+                .get(..5)
+                .is_some_and(|p| p.eq_ignore_ascii_case("error"))
+        {
             continue;
         }
         if let Some((mon, path_str)) = trimmed.split_once(':') {

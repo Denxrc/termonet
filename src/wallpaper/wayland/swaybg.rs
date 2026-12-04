@@ -1,6 +1,7 @@
 //! Wallpaper query and `/proc` cmdline parser for `swaybg`.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, TermonetError};
@@ -42,7 +43,20 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
             continue;
         }
 
-        let cmdline_path = entry.path().join("cmdline");
+        // Fast-path rejection via /proc/<pid>/comm (<=16 bytes on stack) to avoid
+        // heap-allocating cmdline for every unrelated user process on Linux.
+        // If `comm` is absent (e.g. minimal mock /proc trees in tests), fall through to `cmdline`.
+        let proc_dir = entry.path();
+        if let Ok(mut comm_file) = std::fs::File::open(proc_dir.join("comm")) {
+            let mut comm_buf = [0u8; 16];
+            if let Ok(n) = comm_file.read(&mut comm_buf)
+                && comm_buf[..n].trim_ascii_end() != b"swaybg"
+            {
+                continue;
+            }
+        }
+
+        let cmdline_path = proc_dir.join("cmdline");
         let Ok(cmdline_bytes) = std::fs::read(&cmdline_path) else {
             continue;
         };

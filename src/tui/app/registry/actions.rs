@@ -13,7 +13,7 @@ use super::super::{ConfirmAction, ConfirmModalState, RegistryTaskResult};
 impl AppState {
     /// Toggles the currently selected program item in Step 2, or opens install warning for `[↓]` items.
     pub fn toggle_current_program(&mut self) {
-        let Some(item) = self.programs.get(self.selected_program_idx).cloned() else {
+        let Some(item) = self.programs.get(self.selected_program_idx) else {
             return;
         };
 
@@ -25,7 +25,7 @@ impl AppState {
             }
             #[cfg(feature = "registry")]
             {
-                let item_id = item.id;
+                let item_id = item.id.clone();
                 let id_for_task = item_id.clone();
                 self.run_or_spawn_registry(move |reg| {
                     let result = reg.prepare_install(std::slice::from_ref(&id_for_task), false);
@@ -89,12 +89,12 @@ impl AppState {
         });
     }
 
-    /// Handles keyboard confirmation inside `ConfirmModalState`.
+    /// Handles keyboard confirmation inside `ConfirmModalState` without cloning modal payloads on scroll/nav.
     #[cfg(feature = "registry")]
     pub fn handle_confirm_modal_key(&mut self, key: KeyEvent) {
-        let Some(modal) = self.confirm_modal.clone() else {
+        if self.confirm_modal.is_none() {
             return;
-        };
+        }
         let t = get_translations(self.config.language);
 
         match key.code {
@@ -131,16 +131,16 @@ impl AppState {
             }
             KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
                 let explicit_yes = matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'));
+                let Some(modal) = self.confirm_modal.take() else {
+                    return;
+                };
                 if !explicit_yes && modal.focus_cancel {
-                    self.confirm_modal = None;
                     return;
                 }
                 if self.registry.is_none() {
-                    self.confirm_modal = None;
                     self.set_status(t.registry_unavailable_err.to_string(), true);
                     return;
                 }
-                self.confirm_modal = None;
                 let create_backups = self.config.create_backups;
                 match modal.action {
                     ConfirmAction::InstallProgram { id, prepared } => {

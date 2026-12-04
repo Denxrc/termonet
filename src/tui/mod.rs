@@ -77,6 +77,7 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
                 render_footer(frame, root_layout[2], &state);
             })?;
             needs_redraw = false;
+            state.trigger_scheduled_startup_auto_update();
         }
 
         // Event-driven polling (tighter while background worker is in flight)
@@ -107,163 +108,55 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
     let t = get_translations(state.config.language);
     let (primary_color, secondary_color) = state.ui_colors();
     let text_muted = state.text_muted();
+    let key_style = Style::default()
+        .fg(primary_color)
+        .add_modifier(Modifier::BOLD);
+    let muted_style = Style::default().fg(text_muted);
 
-    let mut footer_spans = vec![
-        Span::styled(
-            " [← / →] ",
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("{}  ", t.hint_steps_nav),
-            Style::default().fg(text_muted),
-        ),
-        Span::styled(
-            " [1-4] ",
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("{}  ", t.hint_jump),
-            Style::default().fg(text_muted),
-        ),
-    ];
+    let mut footer_spans = Vec::with_capacity(24);
+    let push_hint = |spans: &mut Vec<Span<'static>>, key: &'static str, label: &'static str| {
+        spans.push(Span::styled(key, key_style));
+        spans.push(Span::styled(label, muted_style));
+        spans.push(Span::raw("  "));
+    };
+
+    push_hint(&mut footer_spans, " [← / →] ", t.hint_steps_nav);
+    push_hint(&mut footer_spans, " [1-4] ", t.hint_jump);
 
     match state.current_step {
         Step::Palette => {
-            footer_spans.push(Span::styled(
-                " [w] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_wallpaper),
-                Style::default().fg(text_muted),
-            ));
-            footer_spans.push(Span::styled(
-                " [r] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_auto_detect),
-                Style::default().fg(text_muted),
-            ));
+            push_hint(&mut footer_spans, " [w] ", t.hint_wallpaper);
+            push_hint(&mut footer_spans, " [r] ", t.hint_auto_detect);
             if state.active_monitors.len() > 1 {
-                footer_spans.push(Span::styled(
-                    " [Tab/m] ",
-                    Style::default()
-                        .fg(primary_color)
-                        .add_modifier(Modifier::BOLD),
-                ));
-                footer_spans.push(Span::styled(
-                    format!("{}  ", t.hint_switch_monitor),
-                    Style::default().fg(text_muted),
-                ));
+                push_hint(&mut footer_spans, " [Tab/m] ", t.hint_switch_monitor);
             }
         }
         Step::Programs => {
-            footer_spans.push(Span::styled(
-                " [↑/↓] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_select),
-                Style::default().fg(text_muted),
-            ));
-            footer_spans.push(Span::styled(
-                " [Space] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_space),
-                Style::default().fg(text_muted),
-            ));
+            push_hint(&mut footer_spans, " [↑/↓] ", t.hint_select);
+            push_hint(&mut footer_spans, " [Space] ", t.hint_space);
             #[cfg(feature = "registry")]
             {
-                footer_spans.push(Span::styled(
-                    " [u] ",
-                    Style::default()
-                        .fg(primary_color)
-                        .add_modifier(Modifier::BOLD),
-                ));
-                footer_spans.push(Span::styled(
-                    format!("{}  ", t.hint_update_rules),
-                    Style::default().fg(text_muted),
-                ));
-                footer_spans.push(Span::styled(
-                    " [d] ",
-                    Style::default()
-                        .fg(primary_color)
-                        .add_modifier(Modifier::BOLD),
-                ));
-                footer_spans.push(Span::styled(
-                    format!("{}  ", t.hint_remove_rule),
-                    Style::default().fg(text_muted),
-                ));
+                push_hint(&mut footer_spans, " [u] ", t.hint_update_rules);
+                push_hint(&mut footer_spans, " [d] ", t.hint_remove_rule);
             }
         }
         Step::Hooks => {
-            footer_spans.push(Span::styled(
-                " [↑/↓] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_select),
-                Style::default().fg(text_muted),
-            ));
-            footer_spans.push(Span::styled(
-                " [Space] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_space),
-                Style::default().fg(text_muted),
-            ));
+            push_hint(&mut footer_spans, " [↑/↓] ", t.hint_select);
+            push_hint(&mut footer_spans, " [Space] ", t.hint_space);
         }
         Step::Apply => {
-            footer_spans.push(Span::styled(
-                " [Enter] ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            footer_spans.push(Span::styled(
-                format!("{}  ", t.hint_choose),
-                Style::default().fg(text_muted),
-            ));
+            push_hint(&mut footer_spans, " [Enter] ", t.hint_choose);
         }
     }
 
-    footer_spans.push(Span::styled(
-        " [s] ",
-        Style::default()
-            .fg(primary_color)
-            .add_modifier(Modifier::BOLD),
-    ));
-    footer_spans.push(Span::styled(
-        format!("{}  ", t.hint_settings),
-        Style::default().fg(text_muted),
-    ));
+    push_hint(&mut footer_spans, " [s] ", t.hint_settings);
     footer_spans.push(Span::styled(
         " [q/Esc] ",
         Style::default()
             .fg(secondary_color)
             .add_modifier(Modifier::BOLD),
     ));
-    footer_spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
+    footer_spans.push(Span::styled(t.hint_quit, muted_style));
 
     frame.render_widget(
         Paragraph::new(Line::from(footer_spans)).alignment(Alignment::Center),

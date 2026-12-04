@@ -190,10 +190,38 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                 )))
             };
 
-            // Pre-filter inactive Wayland/DE detectors before spawning threads
+            // Pre-filter inactive/uninstalled Wayland/DE detectors before spawning threads.
+            // Note: `query_swaybg` inspects `/proc` directly (no binary spawn), so it runs whenever
+            // `wayland_session` is active even if `swaybg` is launched outside `$PATH`.
+            #[cfg(feature = "wayland")]
+            let (can_awww, can_wpaperd) = if wayland_session {
+                let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+                let has_awww_runtime = runtime_dir.as_ref().is_some_and(|rt| {
+                    rt.join("awww.sock").exists()
+                        || rt.join("swww.sock").exists()
+                        || rt.join("swww").is_dir()
+                        || rt.join("awww").is_dir()
+                });
+                let has_wpaperd_dir = std::env::var_os("XDG_STATE_HOME")
+                    .map(PathBuf::from)
+                    .is_some_and(|d| d.join("wpaperd/wallpapers").is_dir())
+                    || std::env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .is_some_and(|h| {
+                            h.join(".local/state/wpaperd/wallpapers").is_dir()
+                                || h.join(".cache/wpaperd").is_dir()
+                        });
+                (
+                    has_awww_runtime || provider::which("awww") || provider::which("swww"),
+                    has_wpaperd_dir || provider::which("wpaperctl"),
+                )
+            } else {
+                (false, false)
+            };
+
             let prioritized: Vec<Result<MonitorWallpapers>> = std::thread::scope(|s| {
                 #[cfg(feature = "wayland")]
-                let h_awww = if wayland_session {
+                let h_awww = if can_awww {
                     Some(s.spawn(wayland::query_awww_or_swww))
                 } else {
                     None
@@ -211,7 +239,7 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     None
                 };
                 #[cfg(feature = "wayland")]
-                let h_wpaperd = if wayland_session {
+                let h_wpaperd = if can_wpaperd {
                     Some(s.spawn(wayland::query_wpaperd))
                 } else {
                     None

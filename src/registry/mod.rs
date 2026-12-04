@@ -35,6 +35,8 @@ use crate::error::Result;
 #[cfg(feature = "registry")]
 use crate::template::ProgramRule;
 #[cfg(feature = "registry")]
+use std::collections::HashMap;
+#[cfg(feature = "registry")]
 use std::path::{Path, PathBuf};
 
 /// Default official repository identifier.
@@ -96,12 +98,17 @@ pub enum AutoUpdateOutcome {
     FailedNonFatal(String),
 }
 
+/// Assembled catalog entries paired with their loaded local `ProgramRule` definitions and non-fatal warnings.
+#[cfg(feature = "registry")]
+pub type CatalogWithRules = (Vec<CatalogEntry>, HashMap<String, ProgramRule>, Vec<String>);
+
 /// Trait object interface for registry operations used by the TUI and tests.
 #[cfg(feature = "registry")]
 pub trait RegistryOps: Send + Sync {
     fn sync_indexes(&self) -> Result<Vec<String>>;
     fn sync_indexes_if_empty(&self) -> Result<Vec<String>>;
     fn catalog(&self) -> Result<(Vec<CatalogEntry>, Vec<String>)>;
+    fn catalog_with_rules(&self) -> Result<CatalogWithRules>;
     fn prepare_install(&self, specs: &[String], force: bool) -> Result<Vec<PreparedInstall>>;
     fn commit_install(
         &self,
@@ -133,6 +140,10 @@ impl<T: RegistryTransport> RegistryOps for RegistryService<T> {
 
     fn catalog(&self) -> Result<(Vec<CatalogEntry>, Vec<String>)> {
         Self::catalog(self)
+    }
+
+    fn catalog_with_rules(&self) -> Result<CatalogWithRules> {
+        Self::catalog_with_rules(self)
     }
 
     fn prepare_install(&self, specs: &[String], force: bool) -> Result<Vec<PreparedInstall>> {

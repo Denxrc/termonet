@@ -11,6 +11,8 @@ use ratatui::{
 use crate::i18n::get_translations;
 use crate::tui::app::AppState;
 
+const SPACES_14: &str = "              ";
+
 /// Renders the Step 4 view (execution confirmation and write progress).
 pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
     let t = get_translations(state.config.language);
@@ -54,22 +56,23 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
         text_color
     };
 
+    let btn_style = Style::default()
+        .fg(btn_fg)
+        .bg(primary_color)
+        .add_modifier(Modifier::BOLD);
+
     // 1. Action Card
     let action_lines = vec![
         Line::raw(""),
-        Line::from(vec![Span::styled(
-            format!("   {}   ", t.apply_button),
-            Style::default()
-                .fg(btn_fg)
-                .bg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        )]),
+        Line::from(vec![
+            Span::styled("   ", btn_style),
+            Span::styled(t.apply_button, btn_style),
+            Span::styled("   ", btn_style),
+        ]),
         Line::raw(""),
         Line::from(vec![
-            Span::styled(
-                format!("{} ", t.apply_status),
-                Style::default().fg(secondary_color),
-            ),
+            Span::styled(t.apply_status, Style::default().fg(secondary_color)),
+            Span::raw(" "),
             Span::styled(
                 state.status_message.as_deref().unwrap_or(t.apply_ready),
                 Style::default()
@@ -89,72 +92,75 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
         chunks[0],
     );
 
-    // 2. Summary of selected applications and hooks
-    let mut summary_lines = vec![
-        Line::from(vec![Span::styled(
-            format!(" {} ", t.apply_files_heading),
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        )]),
-        Line::raw(""),
-    ];
+    let heading_style = Style::default()
+        .fg(secondary_color)
+        .add_modifier(Modifier::BOLD);
+    let bold_text = Style::default().fg(text_color).add_modifier(Modifier::BOLD);
 
-    let active_programs: Vec<_> = state.programs.iter().filter(|p| p.enabled).collect();
-    if active_programs.is_empty() {
-        summary_lines.push(Line::from(vec![Span::styled(
-            format!("   {}", t.apply_no_programs),
-            Style::default().fg(text_dim),
-        )]));
-    } else {
-        for prog in &active_programs {
-            summary_lines.push(Line::from(vec![
-                Span::styled("   • ", Style::default().fg(primary_color)),
-                Span::styled(
-                    format!("{:<14}", prog.name),
-                    Style::default().fg(text_color).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(" ➔  ", Style::default().fg(secondary_color)),
-                Span::styled(&prog.output_path, Style::default().fg(text_muted)),
-            ]));
-        }
+    // 2. Summary of selected applications and hooks (zero intermediate Vecs / format! allocations)
+    let mut summary_lines = Vec::with_capacity(state.programs.len() * 2 + 8);
+    summary_lines.push(Line::from(vec![
+        Span::raw(" "),
+        Span::styled(t.apply_files_heading, heading_style),
+        Span::raw(" "),
+    ]));
+    summary_lines.push(Line::raw(""));
+
+    let mut has_active_programs = false;
+    for prog in state.programs.iter().filter(|p| p.enabled) {
+        has_active_programs = true;
+        let pad_len = 14usize
+            .saturating_sub(prog.name.chars().count())
+            .min(SPACES_14.len());
+        summary_lines.push(Line::from(vec![
+            Span::styled("   • ", Style::default().fg(primary_color)),
+            Span::styled(&prog.name, bold_text),
+            Span::raw(&SPACES_14[..pad_len]),
+            Span::styled(" ➔  ", Style::default().fg(secondary_color)),
+            Span::styled(&prog.output_path, Style::default().fg(text_muted)),
+        ]));
+    }
+    if !has_active_programs {
+        summary_lines.push(Line::from(vec![
+            Span::raw("   "),
+            Span::styled(t.apply_no_programs, Style::default().fg(text_dim)),
+        ]));
     }
 
     // List of reload hooks to be executed
     summary_lines.push(Line::raw(""));
-    summary_lines.push(Line::from(vec![Span::styled(
-        format!(" {} ", t.apply_hooks_heading),
-        Style::default()
-            .fg(secondary_color)
-            .add_modifier(Modifier::BOLD),
-    )]));
+    summary_lines.push(Line::from(vec![
+        Span::raw(" "),
+        Span::styled(t.apply_hooks_heading, heading_style),
+        Span::raw(" "),
+    ]));
     summary_lines.push(Line::raw(""));
 
-    let active_hooks: Vec<_> = state
+    let mut has_active_hooks = false;
+    for prog in state
         .programs
         .iter()
         .filter(|p| p.enabled && p.hook_enabled && p.reload_cmd.is_some())
-        .collect();
-
-    if active_hooks.is_empty() {
-        summary_lines.push(Line::from(vec![Span::styled(
-            format!("   {}", t.apply_no_hooks),
-            Style::default().fg(text_dim),
-        )]));
-    } else {
-        for prog in active_hooks {
-            if let Some(cmd) = &prog.reload_cmd {
-                summary_lines.push(Line::from(vec![
-                    Span::styled("   • ", Style::default().fg(primary_color)),
-                    Span::styled(
-                        format!("{:<14}", prog.name),
-                        Style::default().fg(text_color).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(" ➔  ", Style::default().fg(secondary_color)),
-                    Span::styled(cmd, Style::default().fg(cmd_color)),
-                ]));
-            }
+    {
+        if let Some(cmd) = &prog.reload_cmd {
+            has_active_hooks = true;
+            let pad_len = 14usize
+                .saturating_sub(prog.name.chars().count())
+                .min(SPACES_14.len());
+            summary_lines.push(Line::from(vec![
+                Span::styled("   • ", Style::default().fg(primary_color)),
+                Span::styled(&prog.name, bold_text),
+                Span::raw(&SPACES_14[..pad_len]),
+                Span::styled(" ➔  ", Style::default().fg(secondary_color)),
+                Span::styled(cmd, Style::default().fg(cmd_color)),
+            ]));
         }
+    }
+    if !has_active_hooks {
+        summary_lines.push(Line::from(vec![
+            Span::raw("   "),
+            Span::styled(t.apply_no_hooks, Style::default().fg(text_dim)),
+        ]));
     }
 
     let inner_height = chunks[1].height.saturating_sub(2);

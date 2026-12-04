@@ -238,7 +238,8 @@ pub fn run_cli_mode_with_full_context(
     #[cfg(feature = "images")]
     let mut wallpaper_path_buf: Option<PathBuf> = None;
     let fallback_wall_buf: Option<PathBuf> = cache.last_wallpaper_path.as_ref().map(PathBuf::from);
-    let cached_wallpaper_unchanged = match (
+    // Compute cached wallpaper fingerprint lazily only when --toggle-theme / --theme reuses cached seed
+    let cached_wallpaper_unchanged = || match (
         fallback_wall_buf.as_deref(),
         cache.last_wallpaper_hash.as_deref(),
     ) {
@@ -261,9 +262,9 @@ pub fn run_cli_mode_with_full_context(
         (palette, src)
     } else if (args.toggle_theme || args.theme.is_some())
         && args.wallpaper.is_none()
-        && cached_wallpaper_unchanged
         && let Some(ref cached_hex) = cache.last_seed_color
         && let Ok(rgb) = crate::core::RgbColor::from_hex(cached_hex)
+        && cached_wallpaper_unchanged()
     {
         let source = match fallback_wall_buf.as_deref() {
             Some(p) => crate::config::CacheSource::Wallpaper(p),
@@ -319,6 +320,17 @@ pub fn run_cli_mode_with_full_context(
     };
 
     let engine = crate::template::TemplateEngine::new();
+    let render_ctx = engine.build_context(&palette, is_dark);
+    let default_templates_dir = if custom_templates_dir.is_none() {
+        crate::config::AppPaths::templates_dir().ok()
+    } else {
+        None
+    };
+    let effective_templates_dir = custom_templates_dir.or(default_templates_dir.as_deref());
+    let safety_ctx = crate::template::rules::PathSafetyContext::resolve_with_templates_dir(
+        effective_templates_dir,
+    )
+    .ok();
 
     // 3. Load rules and apply enabled programs, collecting all failures instead of short-circuiting
     let rules = if let Some(r) = custom_rules {
@@ -329,30 +341,60 @@ pub fn run_cli_mode_with_full_context(
 
     let mut applied_count = 0usize;
     let mut rule_errors: Vec<String> = Vec::new();
+    let mut pending_hooks: Vec<&str> = Vec::new();
     for rule in &rules {
         if rule.matches_enabled_list(&config.enabled_programs) {
-            match rule.apply_from_templates_dir(
+            match rule.apply_from_templates_dir_in_batch(
                 &engine,
-                &palette,
-                is_dark,
+                &render_ctx,
                 config.create_backups,
-                custom_templates_dir,
+                effective_templates_dir,
+                safety_ctx.as_ref(),
             ) {
                 Ok(()) => {
                     applied_count += 1;
                     println!("  ✔ Applied theme for: {}", rule.name);
                     if let Some(cmd) = rule.effective_reload_cmd() {
-                        if rule.execute_reload_hook() {
-                            println!("    Hook executed: {cmd}");
-                        } else {
-                            eprintln!("    Warning: hook failed or timed out: {cmd}");
-                        }
+                        pending_hooks.push(cmd);
                     }
                 }
                 Err(err) => {
                     eprintln!("  ✖ Failed applying theme for {}: {err}", rule.name);
                     rule_errors.push(format!("{}: {err}", rule.name));
                 }
+            }
+        }
+    }
+
+    // Execute approved reload hooks concurrently while preserving deterministic output order
+    if pending_hooks.len() == 1 {
+        let cmd = pending_hooks[0];
+        if crate::template::ProgramRule::execute_hook_command(cmd) {
+            println!("    Hook executed: {cmd}");
+        } else {
+            eprintln!("    Warning: hook failed or timed out: {cmd}");
+        }
+    } else if pending_hooks.len() > 1 {
+        let results: Vec<(&str, bool)> = std::thread::scope(|s| {
+            let handles: Vec<_> = pending_hooks
+                .iter()
+                .map(|&cmd| {
+                    (
+                        cmd,
+                        s.spawn(move || crate::template::ProgramRule::execute_hook_command(cmd)),
+                    )
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|(cmd, h)| (cmd, h.join().unwrap_or(false)))
+                .collect()
+        });
+        for (cmd, ok) in results {
+            if ok {
+                println!("    Hook executed: {cmd}");
+            } else {
+                eprintln!("    Warning: hook failed or timed out: {cmd}");
             }
         }
     }

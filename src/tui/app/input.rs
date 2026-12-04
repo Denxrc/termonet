@@ -58,11 +58,13 @@ impl AppState {
         }
     }
 
-    /// Toggles the currently selected hook item in Step 3.
+    /// Toggles the currently selected hook item in Step 3 without allocating an index vector.
     pub fn toggle_current_hook(&mut self) {
-        let active = self.active_hook_indices();
-        if let Some(&prog_idx) = active.get(self.selected_hook_idx)
-            && let Some(p) = self.programs.get_mut(prog_idx)
+        if let Some(p) = self
+            .programs
+            .iter_mut()
+            .filter(|p| p.enabled && p.reload_cmd.is_some())
+            .nth(self.selected_hook_idx)
         {
             p.hook_enabled = !p.hook_enabled;
         }

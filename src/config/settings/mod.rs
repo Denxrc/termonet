@@ -127,41 +127,51 @@ pub enum DisplayServer {
     X11,
 }
 
+const WAYLAND_BACKENDS: &[WallpaperBackend] = &[
+    #[cfg(feature = "wallpaper")]
+    WallpaperBackend::Auto,
+    #[cfg(feature = "wayland")]
+    WallpaperBackend::Swww,
+    #[cfg(feature = "wayland")]
+    WallpaperBackend::Hyprpaper,
+    #[cfg(feature = "wayland")]
+    WallpaperBackend::Awww,
+    #[cfg(feature = "wayland")]
+    WallpaperBackend::Wpaperd,
+    #[cfg(feature = "wayland")]
+    WallpaperBackend::Swaybg,
+    #[cfg(feature = "de")]
+    WallpaperBackend::Gnome,
+    #[cfg(feature = "de")]
+    WallpaperBackend::Kde,
+    #[cfg(feature = "images")]
+    WallpaperBackend::Manual,
+];
+
+const X11_BACKENDS: &[WallpaperBackend] = &[
+    #[cfg(feature = "wallpaper")]
+    WallpaperBackend::Auto,
+    #[cfg(feature = "x11")]
+    WallpaperBackend::Feh,
+    #[cfg(feature = "x11")]
+    WallpaperBackend::Nitrogen,
+    #[cfg(feature = "de")]
+    WallpaperBackend::Gnome,
+    #[cfg(feature = "de")]
+    WallpaperBackend::Kde,
+    #[cfg(feature = "images")]
+    WallpaperBackend::Manual,
+];
+
 impl DisplayServer {
     /// Returns the list of wallpaper backends supported by this display server
     /// and enabled by the active compile-time feature flags.
     #[must_use]
-    pub fn supported_backends(&self) -> Vec<WallpaperBackend> {
-        #[allow(unused_mut)]
-        let mut backends = Vec::new();
-
-        #[cfg(feature = "wallpaper")]
-        backends.push(WallpaperBackend::Auto);
-
+    pub const fn supported_backends(&self) -> &'static [WallpaperBackend] {
         match self {
-            Self::Wayland => {
-                #[cfg(feature = "wayland")]
-                backends.extend_from_slice(&[
-                    WallpaperBackend::Swww,
-                    WallpaperBackend::Hyprpaper,
-                    WallpaperBackend::Awww,
-                    WallpaperBackend::Wpaperd,
-                    WallpaperBackend::Swaybg,
-                ]);
-            }
-            Self::X11 => {
-                #[cfg(feature = "x11")]
-                backends.extend_from_slice(&[WallpaperBackend::Feh, WallpaperBackend::Nitrogen]);
-            }
+            Self::Wayland => WAYLAND_BACKENDS,
+            Self::X11 => X11_BACKENDS,
         }
-
-        #[cfg(feature = "de")]
-        backends.extend_from_slice(&[WallpaperBackend::Gnome, WallpaperBackend::Kde]);
-
-        #[cfg(feature = "images")]
-        backends.push(WallpaperBackend::Manual);
-
-        backends
     }
 }
 

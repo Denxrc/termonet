@@ -178,3 +178,288 @@ fn test_tui_reload_wallpaper_manual_works_without_wallpaper_feature() {
 
     let _ = std::fs::remove_file(&temp_file);
 }
+
+#[cfg(feature = "images")]
+#[test]
+fn test_cycle_monitor_wallpaper_caches_palette_and_invalidates_on_file_change() {
+    let dir = std::env::temp_dir().join(format!("termonet_tui_mon_cache_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let p1 = dir.join("mon1.png");
+    let p2 = dir.join("mon2.png");
+    let png_bytes = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    std::fs::write(&p1, png_bytes).unwrap();
+    std::fs::write(&p2, png_bytes).unwrap();
+
+    let mut state = AppState::new_deferred(AppConfig::default(), false);
+    state.active_monitors = vec![("DP-1".into(), p1.clone()), ("HDMI-1".into(), p2.clone())];
+    state.current_monitor_idx = 0;
+
+    // Seed cache for p2 with a distinctive palette for its current fingerprint
+    let sentinel_seed = crate::core::RgbColor::new(0x12, 0x34, 0x56);
+    let sentinel_pal = GeneratedPalette::from_seed_color(sentinel_seed.into());
+    let p2_hash = crate::config::AppStateCache::compute_hash(&p2).unwrap();
+    state
+        .monitor_palettes
+        .insert(p2.clone(), (p2_hash, sentinel_pal));
+
+    // Cycling to HDMI-1 must hit the in-memory cache
+    state.cycle_monitor_wallpaper();
+    assert_eq!(
+        state.palette.as_ref().map(|p| p.seed_color),
+        Some(sentinel_seed)
+    );
+
+    // Corrupting p2 changes its fingerprint, so cycling away and back must invalidate cache
+    std::fs::write(&p2, b"corrupted-not-a-png").unwrap();
+    state.cycle_monitor_wallpaper(); // back to DP-1
+    state.cycle_monitor_wallpaper(); // to HDMI-1 with stale cache
+    assert!(
+        state.status_is_error,
+        "modified wallpaper file must invalidate monitor cache and re-decode"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_scheduled_startup_auto_update_runs_in_background_worker() {
+    use crate::registry::{RegistryPaths, RegistryService, RegistryTransport};
+
+    struct NoopTransport;
+    impl RegistryTransport for NoopTransport {
+        fn fetch_text(&self, _url: &str, _max_bytes: usize) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("termonet_tui_bg_startup_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let paths = RegistryPaths {
+        repos_dir: dir.join("repos"),
+        rules_dir: dir.join("rules"),
+        templates_dir: dir.join("templates"),
+        cache_dir: dir.join("cache"),
+        installed_file: dir.join("installed.toml"),
+        state_file: dir.join("state.toml"),
+    };
+    let svc = RegistryService::with_paths_and_transport(paths, NoopTransport, "1.7.3".into());
+
+    let mut state = AppState::new_deferred(AppConfig::default(), false);
+    state.set_registry(std::sync::Arc::new(svc));
+    state.async_registry = true;
+    state.schedule_startup_auto_update(1_700_000_000);
+    state.trigger_scheduled_startup_auto_update();
+
+    assert!(state.pending_startup_auto_update.is_none());
+    assert!(state.has_active_background_task());
+    // Must not flash "Loading..." on silent startup check
+    assert!(state.status_message.is_none());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut completed = false;
+    while std::time::Instant::now() < deadline {
+        if state.poll_background_tasks() {
+            completed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(completed, "background startup auto-update should complete");
+    assert!(!state.has_active_background_task());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_startup_auto_update_refreshes_catalog_even_when_no_packages_updated() {
+    use crate::registry::{
+        AutoUpdateOutcome, CatalogEntry, CatalogStatus, RegistryPaths, RegistryService,
+        RegistryTransport, UpdateReport,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingRegistry {
+        inner: RegistryService<NoopTransport>,
+        catalog_calls: AtomicUsize,
+    }
+    struct NoopTransport;
+    impl RegistryTransport for NoopTransport {
+        fn fetch_text(&self, _url: &str, _max_bytes: usize) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+    impl crate::registry::RegistryOps for CountingRegistry {
+        fn sync_indexes(&self) -> Result<Vec<String>> {
+            self.inner.sync_indexes()
+        }
+        fn sync_indexes_if_empty(&self) -> Result<Vec<String>> {
+            self.inner.sync_indexes_if_empty()
+        }
+        fn catalog(&self) -> Result<(Vec<CatalogEntry>, Vec<String>)> {
+            let (entries, _, warnings) = self.catalog_with_rules()?;
+            Ok((entries, warnings))
+        }
+        fn catalog_with_rules(&self) -> Result<crate::registry::CatalogWithRules> {
+            self.catalog_calls.fetch_add(1, Ordering::SeqCst);
+            Ok((
+                vec![CatalogEntry {
+                    id: "foot".into(),
+                    name: "Foot".into(),
+                    category: "terminal".into(),
+                    description: String::new(),
+                    description_ru: String::new(),
+                    status: CatalogStatus::Available {
+                        repo: "official".into(),
+                        compatible: true,
+                    },
+                    output_path: None,
+                    target_config: None,
+                    reload_cmd: None,
+                    min_termonet_version: Some("1.6.0".into()),
+                }],
+                std::collections::HashMap::new(),
+                Vec::new(),
+            ))
+        }
+        fn prepare_install(
+            &self,
+            specs: &[String],
+            force: bool,
+        ) -> Result<Vec<crate::registry::PreparedInstall>> {
+            self.inner.prepare_install(specs, force)
+        }
+        fn commit_install(
+            &self,
+            prepared: &[crate::registry::PreparedInstall],
+            force: bool,
+            create_backups: bool,
+        ) -> Result<Vec<String>> {
+            self.inner.commit_install(prepared, force, create_backups)
+        }
+        fn update_installed(&self, force: bool, create_backups: bool) -> Result<UpdateReport> {
+            self.inner.update_installed(force, create_backups)
+        }
+        fn update_specific_ids(
+            &self,
+            ids: &[String],
+            force: bool,
+            create_backups: bool,
+        ) -> Result<UpdateReport> {
+            self.inner.update_specific_ids(ids, force, create_backups)
+        }
+        fn remove_program(&self, id: &str) -> Result<()> {
+            self.inner.remove_program(id)
+        }
+        fn maybe_auto_update(
+            &self,
+            _config: &AppConfig,
+            _now_epoch_secs: u64,
+        ) -> AutoUpdateOutcome {
+            AutoUpdateOutcome::Completed(UpdateReport {
+                skipped_modified: vec!["kitty".into()],
+                ..Default::default()
+            })
+        }
+        fn rules_dir(&self) -> &std::path::Path {
+            self.inner.rules_dir()
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!(
+        "termonet_tui_startup_refresh_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = RegistryPaths {
+        repos_dir: dir.join("repos"),
+        rules_dir: dir.join("rules"),
+        templates_dir: dir.join("templates"),
+        cache_dir: dir.join("cache"),
+        installed_file: dir.join("installed.toml"),
+        state_file: dir.join("state.toml"),
+    };
+    let svc = std::sync::Arc::new(CountingRegistry {
+        inner: RegistryService::with_paths_and_transport(paths, NoopTransport, "1.7.3".into()),
+        catalog_calls: AtomicUsize::new(0),
+    });
+
+    let mut state = AppState::new_deferred(AppConfig::default(), false);
+    state.set_registry(svc.clone());
+    state.run_startup_auto_update(1_700_000_000);
+
+    assert_eq!(
+        svc.catalog_calls.load(Ordering::SeqCst),
+        1,
+        "Completed startup auto-update must refresh catalog even when updated list is empty"
+    );
+    assert_eq!(state.programs.len(), 1);
+    assert_eq!(state.programs[0].id, "foot");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_empty_programs_views_render_empty_message_at_minimal_inner_height() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    // Wide terminal so long localized `programs_empty` is not clipped; height 5 -> header(2) + box(3 => inner_height=1)
+    let backend = TestBackend::new(160, 5);
+    let mut terminal = Terminal::new(backend).unwrap();
+
+    let state = AppState::new_deferred(AppConfig::default(), false);
+    let t = get_translations(state.config.language);
+    terminal
+        .draw(|f| {
+            crate::tui::views::render_programs(f, f.area(), &state);
+        })
+        .unwrap();
+    let buf_text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        buf_text.contains(t.programs_empty),
+        "render_programs must still show programs_empty when inner_height == 1"
+    );
+
+    // Wizard Programs step with empty catalog and height 7 -> header(3) + body(3 => inner_height=1) + footer(1)
+    let backend_wiz = TestBackend::new(160, 7);
+    let mut term_wiz = Terminal::new(backend_wiz).unwrap();
+    let mut wiz_state = AppState::new_deferred(AppConfig::default(), true);
+    if let Some(ref mut w) = wiz_state.wizard_state {
+        w.step = WizardStep::Programs;
+    }
+    term_wiz
+        .draw(|f| {
+            crate::tui::views::render_wizard(f, f.area(), &wiz_state);
+        })
+        .unwrap();
+    let wiz_text: String = term_wiz
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        wiz_text.contains(t.programs_empty),
+        "wizard render_step_programs must still show programs_empty when inner_height == 1"
+    );
+}

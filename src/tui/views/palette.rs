@@ -393,6 +393,14 @@ fn color_badge(color: &RgbColor) -> Span<'static> {
 
 const SPACES: &str = "                    ";
 
+/// Static 2-char lowercase hex lookup table for zero-allocation per-frame color rendering.
+static U8_HEX_STRS: std::sync::LazyLock<Vec<String>> =
+    std::sync::LazyLock::new(|| (0u8..=255).map(|b| format!("{b:02x}")).collect());
+
+/// Static decimal lookup table (`"0"`..`"255"`) for zero-allocation per-frame RGB tuple rendering.
+static U8_DEC_STRS: std::sync::LazyLock<Vec<String>> =
+    std::sync::LazyLock::new(|| (0u8..=255).map(|b| b.to_string()).collect());
+
 const TERMINAL_LABELS: [&str; 16] = [
     " 0. Black          ",
     " 1. Red            ",
@@ -412,50 +420,59 @@ const TERMINAL_LABELS: [&str; 16] = [
     " 15. Bright White  ",
 ];
 
-fn render_role_line<'a>(
+fn render_role_line(
     label: &'static str,
     color: &RgbColor,
     text_color: Color,
     text_dim: Color,
-) -> Line<'a> {
+) -> Line<'static> {
     let pad_len = 20usize
         .saturating_sub(label.chars().count())
         .min(SPACES.len());
+    let text_style = Style::default().fg(text_color);
+    let dim_style = Style::default().fg(text_dim);
     Line::from(vec![
         color_badge(color),
         Span::raw(" "),
-        Span::styled(
-            label,
-            Style::default().fg(text_color).add_modifier(Modifier::BOLD),
-        ),
+        Span::styled(label, text_style.add_modifier(Modifier::BOLD)),
         Span::raw(&SPACES[..pad_len]),
         Span::raw(" "),
-        Span::styled(color.to_hex(), Style::default().fg(text_color)),
+        Span::styled("#", text_style),
+        Span::styled(U8_HEX_STRS[color.r as usize].as_str(), text_style),
+        Span::styled(U8_HEX_STRS[color.g as usize].as_str(), text_style),
+        Span::styled(U8_HEX_STRS[color.b as usize].as_str(), text_style),
         Span::raw(" ("),
-        Span::styled(
-            format!("{}, {}, {}", color.r, color.g, color.b),
-            Style::default().fg(text_dim),
-        ),
+        Span::styled(U8_DEC_STRS[color.r as usize].as_str(), dim_style),
+        Span::styled(", ", dim_style),
+        Span::styled(U8_DEC_STRS[color.g as usize].as_str(), dim_style),
+        Span::styled(", ", dim_style),
+        Span::styled(U8_DEC_STRS[color.b as usize].as_str(), dim_style),
         Span::raw(")"),
     ])
 }
 
-fn render_terminal_line<'a>(
+fn render_terminal_line(
     label_idx: usize,
     color: &RgbColor,
     text_color: Color,
     text_dim: Color,
-) -> Line<'a> {
+) -> Line<'static> {
+    let text_style = Style::default().fg(text_color);
+    let dim_style = Style::default().fg(text_dim);
     Line::from(vec![
         color_badge(color),
-        Span::styled(TERMINAL_LABELS[label_idx], Style::default().fg(text_color)),
+        Span::styled(TERMINAL_LABELS[label_idx], text_style),
         Span::raw(" "),
-        Span::styled(color.to_hex(), Style::default().fg(text_color)),
+        Span::styled("#", text_style),
+        Span::styled(U8_HEX_STRS[color.r as usize].as_str(), text_style),
+        Span::styled(U8_HEX_STRS[color.g as usize].as_str(), text_style),
+        Span::styled(U8_HEX_STRS[color.b as usize].as_str(), text_style),
         Span::raw(" ("),
-        Span::styled(
-            format!("{}, {}, {}", color.r, color.g, color.b),
-            Style::default().fg(text_dim),
-        ),
+        Span::styled(U8_DEC_STRS[color.r as usize].as_str(), dim_style),
+        Span::styled(", ", dim_style),
+        Span::styled(U8_DEC_STRS[color.g as usize].as_str(), dim_style),
+        Span::styled(", ", dim_style),
+        Span::styled(U8_DEC_STRS[color.b as usize].as_str(), dim_style),
         Span::raw(")"),
     ])
 }

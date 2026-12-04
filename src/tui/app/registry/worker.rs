@@ -3,7 +3,7 @@
 #![cfg(feature = "registry")]
 
 use crate::i18n::get_translations;
-use crate::registry::{CatalogStatus, PreparedInstall};
+use crate::registry::{AutoUpdateOutcome, CatalogStatus, PreparedInstall};
 use crate::template::HookTrustLevel;
 
 use super::super::{AppState, ConfirmAction, ConfirmModalState, RegistryTaskResult};
@@ -12,6 +12,27 @@ impl AppState {
     pub(in crate::tui::app) fn apply_registry_task_result(&mut self, result: RegistryTaskResult) {
         let t = get_translations(self.config.language);
         match result {
+            RegistryTaskResult::StartupAutoUpdate(outcome) => match outcome {
+                AutoUpdateOutcome::Completed(report) => {
+                    // Always refresh catalog after a completed sync so newly discovered
+                    // available apps, descriptions, and update badges appear immediately.
+                    self.refresh_catalog();
+                    if !report.updated.is_empty() {
+                        self.set_status(
+                            format!(
+                                "{} {}",
+                                t.registry_updated_success,
+                                report.updated.join(", ")
+                            ),
+                            false,
+                        );
+                    }
+                }
+                AutoUpdateOutcome::FailedNonFatal(warn) => {
+                    self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, warn));
+                }
+                _ => {}
+            },
             RegistryTaskResult::WizardSync(res) => {
                 if let Err(err) = res {
                     self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));

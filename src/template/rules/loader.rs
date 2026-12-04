@@ -116,6 +116,16 @@ impl ProgramRule {
     /// Validates and resolves `self.template` strictly inside `templates_dir`, rejecting
     /// absolute paths, parent traversal (`..`), and symlinks escaping `templates_dir`.
     pub fn resolve_template_path_in(&self, templates_dir: &Path) -> Result<PathBuf> {
+        self.resolve_template_path_with_canon(templates_dir, None)
+    }
+
+    /// Validates and resolves `self.template` strictly inside `templates_dir`, optionally reusing
+    /// a pre-canonicalized `canon_dir` across a batch of rules.
+    pub(crate) fn resolve_template_path_with_canon(
+        &self,
+        templates_dir: &Path,
+        precomputed_canon_dir: Option<&Path>,
+    ) -> Result<PathBuf> {
         let rel = Path::new(&self.template);
         if self.template.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_)))
         {
@@ -153,9 +163,16 @@ impl ProgramRule {
             )));
         }
 
-        let canon_dir = fs::canonicalize(templates_dir)?;
+        let owned_canon;
+        let canon_dir = match precomputed_canon_dir {
+            Some(c) => c,
+            None => {
+                owned_canon = fs::canonicalize(templates_dir)?;
+                owned_canon.as_path()
+            }
+        };
         let canon_file = fs::canonicalize(&file_path)?;
-        if !canon_file.starts_with(&canon_dir) {
+        if !canon_file.starts_with(canon_dir) {
             return Err(TermonetError::Template(format!(
                 "Template path '{}' escapes templates directory",
                 self.template
@@ -173,6 +190,14 @@ impl ProgramRule {
 
     /// Retrieves template content strictly from an explicit templates directory on disk.
     pub fn load_template_content_from(&self, templates_dir: Option<&Path>) -> Result<String> {
+        self.load_template_content_with_canon(templates_dir, None)
+    }
+
+    pub(crate) fn load_template_content_with_canon(
+        &self,
+        templates_dir: Option<&Path>,
+        precomputed_canon_dir: Option<&Path>,
+    ) -> Result<String> {
         let Some(dir) = templates_dir else {
             return Err(TermonetError::Template(format!(
                 "Template file '{}' not found on disk (try reinstalling via 'termonet --install {}')",
@@ -180,7 +205,7 @@ impl ProgramRule {
                 self.effective_id()
             )));
         };
-        let file_path = self.resolve_template_path_in(dir)?;
+        let file_path = self.resolve_template_path_with_canon(dir, precomputed_canon_dir)?;
         fs::read_to_string(&file_path).map_err(TermonetError::from)
     }
 }

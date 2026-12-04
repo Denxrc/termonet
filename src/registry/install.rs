@@ -6,13 +6,57 @@ use std::path::PathBuf;
 
 use crate::error::{Result, TermonetError};
 use crate::registry::types::{
-    InstalledEntry, InstalledManifest, RegistryManifest, RegistryProgram, RepoConfig,
-    is_version_compatible, sanitize_relative_repo_path, sha256_hex, validate_program_id,
+    InstalledEntry, InstalledManifest, ParsedSemver, RegistryManifest, RegistryProgram, RepoConfig,
+    is_version_compatible_parsed, parse_semver, sanitize_relative_repo_path, sha256_hex,
+    validate_program_id,
 };
 use crate::template::{
     HookTrustLevel, ProgramRule, TemplateEngine, classify_reload_cmd, create_safety_backup,
-    rules::check_target_path_safety,
+    rules::PathSafetyContext,
 };
+
+/// Pre-indexed read-only lookup maps built once per install/update batch.
+pub(super) struct RegistryLookupIndex<'a> {
+    pub(super) parsed_current: ParsedSemver<'a>,
+    pub(super) enabled_repos_by_name: HashMap<&'a str, &'a RepoConfig>,
+    pub(super) prog_index: HashMap<(&'a str, &'a str), &'a RegistryProgram>,
+    pub(super) installed_by_id: HashMap<&'a str, &'a InstalledEntry>,
+}
+
+impl<'a> RegistryLookupIndex<'a> {
+    pub(super) fn build(
+        current_version: &'a str,
+        repos: &'a [RepoConfig],
+        manifests: &'a HashMap<String, RegistryManifest>,
+        installed: &'a InstalledManifest,
+    ) -> Result<Self> {
+        let parsed_current = parse_semver(current_version)?;
+        let enabled_repos_by_name = repos
+            .iter()
+            .filter(|r| r.enabled)
+            .map(|r| (r.name.as_str(), r))
+            .collect();
+        // First-wins insertion matches original `.iter().find()` semantics
+        let mut prog_index: HashMap<(&'a str, &'a str), &'a RegistryProgram> = HashMap::new();
+        for (repo_name, manifest) in manifests {
+            for p in &manifest.programs {
+                prog_index
+                    .entry((repo_name.as_str(), p.id.as_str()))
+                    .or_insert(p);
+            }
+        }
+        let mut installed_by_id: HashMap<&'a str, &'a InstalledEntry> = HashMap::new();
+        for entry in &installed.installed {
+            installed_by_id.entry(entry.id.as_str()).or_insert(entry);
+        }
+        Ok(Self {
+            parsed_current,
+            enabled_repos_by_name,
+            prog_index,
+            installed_by_id,
+        })
+    }
+}
 
 use super::storage::{
     acquire_lock_file, entry_files_present, is_entry_locally_modified, join_repo_url,
@@ -26,8 +70,7 @@ impl<T: RegistryTransport> RegistryService<T> {
         &self,
         spec: &str,
         repos: &'a [RepoConfig],
-        manifests: &'a HashMap<String, RegistryManifest>,
-        installed: &InstalledManifest,
+        lookup: &RegistryLookupIndex<'a>,
         force: bool,
     ) -> Result<(&'a RepoConfig, &'a RegistryProgram)> {
         let (explicit_repo, raw_id) = match spec.split_once('/') {
@@ -43,17 +86,14 @@ impl<T: RegistryTransport> RegistryService<T> {
         };
 
         if let Some(repo_name) = explicit_repo {
-            let repo = repos
-                .iter()
-                .find(|r| r.enabled && r.name == repo_name)
-                .ok_or_else(|| {
-                    TermonetError::Registry(format!(
-                        "Repository '{repo_name}' is not configured or is disabled"
-                    ))
-                })?;
-            let prog = manifests
-                .get(&repo.name)
-                .and_then(|m| m.programs.iter().find(|p| p.id == raw_id))
+            let repo = *lookup.enabled_repos_by_name.get(repo_name).ok_or_else(|| {
+                TermonetError::Registry(format!(
+                    "Repository '{repo_name}' is not configured or is disabled"
+                ))
+            })?;
+            let prog = *lookup
+                .prog_index
+                .get(&(repo.name.as_str(), raw_id))
                 .ok_or_else(|| {
                     TermonetError::Registry(format!(
                         "Program '{raw_id}' not found in repository '{repo_name}'"
@@ -64,20 +104,15 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         // If already installed and !force, pin to its installed repo
         if !force
-            && let Some(entry) = installed.installed.iter().find(|e| e.id == raw_id)
-            && let Some(repo) = repos.iter().find(|r| r.enabled && r.name == entry.repo)
-            && let Some(prog) = manifests
-                .get(&repo.name)
-                .and_then(|m| m.programs.iter().find(|p| p.id == raw_id))
+            && let Some(entry) = lookup.installed_by_id.get(raw_id)
+            && let Some(&repo) = lookup.enabled_repos_by_name.get(entry.repo.as_str())
+            && let Some(&prog) = lookup.prog_index.get(&(repo.name.as_str(), raw_id))
         {
             return Ok((repo, prog));
         }
 
         for repo in repos.iter().filter(|r| r.enabled) {
-            if let Some(prog) = manifests
-                .get(&repo.name)
-                .and_then(|m| m.programs.iter().find(|p| p.id == raw_id))
-            {
+            if let Some(&prog) = lookup.prog_index.get(&(repo.name.as_str(), raw_id)) {
                 return Ok((repo, prog));
             }
         }
@@ -94,21 +129,40 @@ impl<T: RegistryTransport> RegistryService<T> {
         }
 
         let installed = self.load_reconciled_installed_manifest()?;
-        self.sync_indexes_if_empty()?;
         let (repos, _) = self.load_repos()?;
+        self.sync_indexes_if_empty_for(&repos)?;
         let (manifests, _) = self.load_cached_manifests(&repos);
+        let lookup =
+            RegistryLookupIndex::build(&self.current_version, &repos, &manifests, &installed)?;
         let engine = TemplateEngine::new();
+        let safety_ctx = PathSafetyContext::resolve_current()?;
+
+        self.prepare_install_with_state(specs, force, &repos, &lookup, &engine, &safety_ctx)
+    }
+
+    pub(super) fn prepare_install_with_state<'a>(
+        &self,
+        specs: &[String],
+        force: bool,
+        repos: &'a [RepoConfig],
+        lookup: &RegistryLookupIndex<'a>,
+        engine: &TemplateEngine,
+        safety_ctx: &PathSafetyContext,
+    ) -> Result<Vec<PreparedInstall>> {
+        if specs.is_empty() {
+            return Ok(Vec::new());
+        }
 
         let mut prepared = Vec::with_capacity(specs.len());
         let mut seen_ids = HashSet::new();
 
         for spec in specs {
-            let (repo, prog) = self.resolve_target(spec, &repos, &manifests, &installed, force)?;
-            if !seen_ids.insert(prog.id.clone()) {
+            let (repo, prog) = self.resolve_target(spec, repos, lookup, force)?;
+            if !seen_ids.insert(prog.id.as_str()) {
                 continue;
             }
 
-            if !is_version_compatible(&prog.min_termonet_version, &self.current_version)? {
+            if !is_version_compatible_parsed(&prog.min_termonet_version, &lookup.parsed_current)? {
                 return Err(TermonetError::Registry(format!(
                     "Program '{}' requires Termonet >= {} (current version is {})",
                     prog.id, prog.min_termonet_version, self.current_version
@@ -118,7 +172,7 @@ impl<T: RegistryTransport> RegistryService<T> {
             let rule_file_name = format!("{}.toml", prog.id);
             let tmpl_file_name = format!("{}.tmpl", prog.id);
             let local_rule_path = self.paths.rules_dir.join(&rule_file_name);
-            let tracked = installed.installed.iter().find(|e| e.id == prog.id);
+            let tracked = lookup.installed_by_id.get(prog.id.as_str()).copied();
 
             let has_local_conflict = match tracked {
                 Some(entry) => {
@@ -163,9 +217,9 @@ impl<T: RegistryTransport> RegistryService<T> {
             engine.validate_syntax(&raw_tmpl)?;
 
             let resolved_out = parsed_rule.resolve_output_path();
-            check_target_path_safety(&resolved_out)?;
+            safety_ctx.check_target_path(&resolved_out)?;
             if let Some(target_cfg) = parsed_rule.resolve_target_config() {
-                check_target_path_safety(&target_cfg)?;
+                safety_ctx.check_target_path(&target_cfg)?;
             }
 
             let reload_trust = match parsed_rule.effective_reload_cmd() {

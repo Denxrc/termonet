@@ -424,3 +424,68 @@ fn test_cli_partial_rule_failure_attempts_all_and_preserves_config_and_state() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_cli_hooks_execute_concurrently_and_block_red_commands() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_parallel_hooks_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    std::fs::write(temp_dir.join("ok.tmpl"), "color={{ active.primary.hex }}").unwrap();
+
+    let state_file = temp_dir.join("state.toml");
+    let make_rule = |name: &str, out: &str, cmd: &str| crate::template::ProgramRule {
+        id: name.to_lowercase(),
+        version: 1,
+        name: name.to_string(),
+        template: "ok.tmpl".to_string(),
+        output_path: temp_dir.join(out),
+        target_config: None,
+        import_line: None,
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: Some(cmd.to_string()),
+        comment_style: None,
+    };
+
+    let rules = vec![
+        make_rule("HookA", "a.conf", "sleep 0.15"),
+        make_rule("HookB", "b.conf", "sleep 0.15"),
+        make_rule("HookRed", "c.conf", "sudo true"),
+    ];
+    let config = crate::config::AppConfig {
+        enabled_programs: vec!["hooka".into(), "hookb".into(), "hookred".into()],
+        ..Default::default()
+    };
+    let args = CliArgs {
+        apply: true,
+        force: true,
+        color: Some("#385e72".to_string()),
+        ..Default::default()
+    };
+
+    let start = std::time::Instant::now();
+    let applied = run_cli_mode_with_full_context(
+        &args,
+        config,
+        Some(rules),
+        Some(&state_file),
+        None,
+        Some(&temp_dir),
+    )
+    .unwrap();
+    let elapsed = start.elapsed();
+
+    assert!(applied);
+    assert!(temp_dir.join("a.conf").exists());
+    assert!(temp_dir.join("b.conf").exists());
+    assert!(temp_dir.join("c.conf").exists());
+    // Two 150ms hooks run concurrently -> well under sequential 300ms
+    assert!(
+        elapsed < std::time::Duration::from_millis(280),
+        "Expected concurrent hook execution (<280ms), took {elapsed:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

@@ -1,142 +1,213 @@
-//! Serializable MiniJinja context views for color schemes and terminal palettes.
+//! Lazy MiniJinja `Object` views for color schemes and terminal palettes.
+//!
+//! Avoids eagerly allocating 231 hex/strip/rgb strings for colors a template never references.
+
+use std::sync::Arc;
 
 use minijinja::Value;
-use serde::Serialize;
+use minijinja::value::{Enumerator, Object};
 
-use crate::core::{MaterialScheme, RgbColor, TerminalPalette};
+use crate::core::{GeneratedPalette, MaterialScheme, RgbColor, TerminalPalette};
 
-#[derive(Serialize)]
-pub(super) struct RgbColorView {
-    r: u8,
-    g: u8,
-    b: u8,
-    hex: String,
-    strip: String,
-    rgb: String,
-}
+const RGB_KEYS: &[&str] = &["r", "g", "b", "hex", "strip", "rgb"];
 
-impl From<RgbColor> for RgbColorView {
-    fn from(c: RgbColor) -> Self {
-        let hex = c.to_hex();
-        let strip = hex[1..].to_string();
-        let rgb = format!("{}, {}, {}", c.r, c.g, c.b);
-        Self {
-            r: c.r,
-            g: c.g,
-            b: c.b,
-            hex,
-            strip,
-            rgb,
+const SCHEME_KEYS: &[&str] = &[
+    "primary",
+    "on_primary",
+    "primary_container",
+    "on_primary_container",
+    "secondary",
+    "on_secondary",
+    "secondary_container",
+    "on_secondary_container",
+    "tertiary",
+    "on_tertiary",
+    "error",
+    "on_error",
+    "surface",
+    "on_surface",
+    "surface_variant",
+    "on_surface_variant",
+    "background",
+    "on_background",
+    "outline",
+];
+
+const TERMINAL_KEYS: &[&str] = &[
+    "color0",
+    "color1",
+    "color2",
+    "color3",
+    "color4",
+    "color5",
+    "color6",
+    "color7",
+    "color8",
+    "color9",
+    "color10",
+    "color11",
+    "color12",
+    "color13",
+    "color14",
+    "color15",
+    "background",
+    "foreground",
+    "cursor",
+];
+
+const CONTEXT_KEYS: &[&str] = &[
+    "seed_color",
+    "light",
+    "dark",
+    "active",
+    "theme",
+    "terminal",
+    "terminal_dark",
+    "terminal_light",
+];
+
+#[derive(Debug)]
+struct RgbColorObject(RgbColor);
+
+impl Object for RgbColorObject {
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        match key.as_str()? {
+            "r" => Some(Value::from(self.0.r)),
+            "g" => Some(Value::from(self.0.g)),
+            "b" => Some(Value::from(self.0.b)),
+            "hex" => Some(Value::from(self.0.to_hex())),
+            "strip" => Some(Value::from(self.0.to_hex_stripped())),
+            "rgb" => Some(Value::from(format!(
+                "{}, {}, {}",
+                self.0.r, self.0.g, self.0.b
+            ))),
+            _ => None,
         }
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Str(RGB_KEYS)
     }
 }
 
-#[derive(Serialize)]
-pub(super) struct MaterialSchemeView {
-    primary: RgbColorView,
-    on_primary: RgbColorView,
-    primary_container: RgbColorView,
-    on_primary_container: RgbColorView,
-    secondary: RgbColorView,
-    on_secondary: RgbColorView,
-    secondary_container: RgbColorView,
-    on_secondary_container: RgbColorView,
-    tertiary: RgbColorView,
-    on_tertiary: RgbColorView,
-    error: RgbColorView,
-    on_error: RgbColorView,
-    surface: RgbColorView,
-    on_surface: RgbColorView,
-    surface_variant: RgbColorView,
-    on_surface_variant: RgbColorView,
-    background: RgbColorView,
-    on_background: RgbColorView,
-    outline: RgbColorView,
-}
+#[derive(Debug)]
+struct MaterialSchemeObject(MaterialScheme);
 
-impl From<&MaterialScheme> for MaterialSchemeView {
-    fn from(s: &MaterialScheme) -> Self {
-        Self {
-            primary: s.primary.into(),
-            on_primary: s.on_primary.into(),
-            primary_container: s.primary_container.into(),
-            on_primary_container: s.on_primary_container.into(),
-            secondary: s.secondary.into(),
-            on_secondary: s.on_secondary.into(),
-            secondary_container: s.secondary_container.into(),
-            on_secondary_container: s.on_secondary_container.into(),
-            tertiary: s.tertiary.into(),
-            on_tertiary: s.on_tertiary.into(),
-            error: s.error.into(),
-            on_error: s.on_error.into(),
-            surface: s.surface.into(),
-            on_surface: s.on_surface.into(),
-            surface_variant: s.surface_variant.into(),
-            on_surface_variant: s.on_surface_variant.into(),
-            background: s.background.into(),
-            on_background: s.on_background.into(),
-            outline: s.outline.into(),
-        }
+impl Object for MaterialSchemeObject {
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        let color = match key.as_str()? {
+            "primary" => self.0.primary,
+            "on_primary" => self.0.on_primary,
+            "primary_container" => self.0.primary_container,
+            "on_primary_container" => self.0.on_primary_container,
+            "secondary" => self.0.secondary,
+            "on_secondary" => self.0.on_secondary,
+            "secondary_container" => self.0.secondary_container,
+            "on_secondary_container" => self.0.on_secondary_container,
+            "tertiary" => self.0.tertiary,
+            "on_tertiary" => self.0.on_tertiary,
+            "error" => self.0.error,
+            "on_error" => self.0.on_error,
+            "surface" => self.0.surface,
+            "on_surface" => self.0.on_surface,
+            "surface_variant" => self.0.surface_variant,
+            "on_surface_variant" => self.0.on_surface_variant,
+            "background" => self.0.background,
+            "on_background" => self.0.on_background,
+            "outline" => self.0.outline,
+            _ => return None,
+        };
+        Some(Value::from_object(RgbColorObject(color)))
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Str(SCHEME_KEYS)
     }
 }
 
-#[derive(Serialize)]
-pub(super) struct TerminalPaletteView {
-    color0: RgbColorView,
-    color1: RgbColorView,
-    color2: RgbColorView,
-    color3: RgbColorView,
-    color4: RgbColorView,
-    color5: RgbColorView,
-    color6: RgbColorView,
-    color7: RgbColorView,
-    color8: RgbColorView,
-    color9: RgbColorView,
-    color10: RgbColorView,
-    color11: RgbColorView,
-    color12: RgbColorView,
-    color13: RgbColorView,
-    color14: RgbColorView,
-    color15: RgbColorView,
-    background: RgbColorView,
-    foreground: RgbColorView,
-    cursor: RgbColorView,
-}
+#[derive(Debug)]
+struct TerminalPaletteObject(TerminalPalette);
 
-impl From<&TerminalPalette> for TerminalPaletteView {
-    fn from(t: &TerminalPalette) -> Self {
-        Self {
-            color0: t.color0.into(),
-            color1: t.color1.into(),
-            color2: t.color2.into(),
-            color3: t.color3.into(),
-            color4: t.color4.into(),
-            color5: t.color5.into(),
-            color6: t.color6.into(),
-            color7: t.color7.into(),
-            color8: t.color8.into(),
-            color9: t.color9.into(),
-            color10: t.color10.into(),
-            color11: t.color11.into(),
-            color12: t.color12.into(),
-            color13: t.color13.into(),
-            color14: t.color14.into(),
-            color15: t.color15.into(),
-            background: t.background.into(),
-            foreground: t.foreground.into(),
-            cursor: t.cursor.into(),
-        }
+impl Object for TerminalPaletteObject {
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        let color = match key.as_str()? {
+            "color0" => self.0.color0,
+            "color1" => self.0.color1,
+            "color2" => self.0.color2,
+            "color3" => self.0.color3,
+            "color4" => self.0.color4,
+            "color5" => self.0.color5,
+            "color6" => self.0.color6,
+            "color7" => self.0.color7,
+            "color8" => self.0.color8,
+            "color9" => self.0.color9,
+            "color10" => self.0.color10,
+            "color11" => self.0.color11,
+            "color12" => self.0.color12,
+            "color13" => self.0.color13,
+            "color14" => self.0.color14,
+            "color15" => self.0.color15,
+            "background" => self.0.background,
+            "foreground" => self.0.foreground,
+            "cursor" => self.0.cursor,
+            _ => return None,
+        };
+        Some(Value::from_object(RgbColorObject(color)))
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Str(TERMINAL_KEYS)
     }
 }
 
-#[derive(Serialize)]
-pub(super) struct TemplateContext {
-    pub(super) seed_color: Value,
-    pub(super) light: Value,
-    pub(super) dark: Value,
-    pub(super) active: Value,
-    pub(super) theme: Value,
-    pub(super) terminal: Value,
-    pub(super) terminal_dark: Value,
-    pub(super) terminal_light: Value,
+#[derive(Debug)]
+pub(super) struct PaletteContextObject {
+    seed_color: Value,
+    light: Value,
+    dark: Value,
+    terminal_dark: Value,
+    terminal_light: Value,
+    is_dark: bool,
+}
+
+impl PaletteContextObject {
+    pub(super) fn from_palette(palette: &GeneratedPalette, is_dark: bool) -> Value {
+        Value::from_object(Self {
+            seed_color: Value::from_object(RgbColorObject(palette.seed_color)),
+            light: Value::from_object(MaterialSchemeObject(palette.light.clone())),
+            dark: Value::from_object(MaterialSchemeObject(palette.dark.clone())),
+            terminal_dark: Value::from_object(TerminalPaletteObject(palette.terminal.clone())),
+            terminal_light: Value::from_object(TerminalPaletteObject(
+                palette.terminal_light.clone(),
+            )),
+            is_dark,
+        })
+    }
+}
+
+impl Object for PaletteContextObject {
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        match key.as_str()? {
+            "seed_color" => Some(self.seed_color.clone()),
+            "light" => Some(self.light.clone()),
+            "dark" => Some(self.dark.clone()),
+            "active" | "theme" => Some(if self.is_dark {
+                self.dark.clone()
+            } else {
+                self.light.clone()
+            }),
+            "terminal" => Some(if self.is_dark {
+                self.terminal_dark.clone()
+            } else {
+                self.terminal_light.clone()
+            }),
+            "terminal_dark" => Some(self.terminal_dark.clone()),
+            "terminal_light" => Some(self.terminal_light.clone()),
+            _ => None,
+        }
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Str(CONTEXT_KEYS)
+    }
 }

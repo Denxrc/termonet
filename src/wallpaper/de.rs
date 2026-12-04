@@ -22,30 +22,84 @@ pub fn parse_gnome_uri(raw: &str) -> Option<PathBuf> {
     sanitize_wallpaper_path(raw)
 }
 
+/// Parses `gsettings list-recursively org.gnome.desktop.background` output into key/value pairs.
+pub(crate) fn parse_gsettings_background_list(raw: &str) -> HashMap<&str, &str> {
+    let mut map = HashMap::new();
+    for line in raw.lines() {
+        if let Some(rest) = line.trim().strip_prefix("org.gnome.desktop.background ")
+            && let Some((key, val)) = rest.split_once(' ')
+        {
+            map.insert(key.trim(), val.trim());
+        }
+    }
+    map
+}
+
 /// Queries active wallpaper in GNOME desktop via `gsettings`.
 pub fn query_gnome() -> Result<MonitorWallpapers> {
+    // Query background keys and color-scheme concurrently (2 subprocesses instead of 3-4 sequential calls)
+    let (bg_res, scheme_res) = std::thread::scope(|s| {
+        let h_bg = s.spawn(|| {
+            let mut cmd = Command::new("gsettings");
+            cmd.args(["list-recursively", "org.gnome.desktop.background"]);
+            run_command_with_timeout(&mut cmd, DE_CMD_TIMEOUT)
+        });
+        let h_scheme = s.spawn(|| {
+            let mut cmd = Command::new("gsettings");
+            cmd.args(["get", "org.gnome.desktop.interface", "color-scheme"]);
+            run_command_with_timeout(&mut cmd, DE_CMD_TIMEOUT)
+        });
+        (h_bg.join().ok(), h_scheme.join().ok())
+    });
+
+    // Short-circuit immediately when `gsettings` binary is missing to avoid 3 redundant failed spawns
+    if matches!(
+        bg_res.as_ref(),
+        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound
+    ) {
+        return Err(TermonetError::WallpaperNotFound(
+            "gsettings binary not found in PATH".into(),
+        ));
+    }
+
+    let bg_out = bg_res.and_then(std::result::Result::ok);
+    let scheme_out = scheme_res.and_then(std::result::Result::ok);
+
+    let bg_stdout = bg_out
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let bg_map = bg_stdout
+        .as_deref()
+        .map(parse_gsettings_background_list)
+        .unwrap_or_default();
+
     // 0. Check if wallpaper rendering is completely disabled (picture-options == 'none')
-    let mut pic_cmd = Command::new("gsettings");
-    pic_cmd.args(["get", "org.gnome.desktop.background", "picture-options"]);
-    if let Ok(out) = run_command_with_timeout(&mut pic_cmd, DE_CMD_TIMEOUT)
-        && out.status.success()
-    {
-        let opt = String::from_utf8_lossy(&out.stdout);
-        let trimmed_opt = opt.trim().trim_matches(|c| c == '\'' || c == '"');
-        if trimmed_opt == "none" {
+    let pic_opt_val = bg_map.get("picture-options").copied();
+    if let Some(val) = pic_opt_val {
+        if val.trim_matches(|c| c == '\'' || c == '"') == "none" {
             return Err(TermonetError::WallpaperNotFound(
                 "GNOME wallpaper rendering is disabled (picture-options is 'none')".into(),
             ));
         }
+    } else {
+        let mut pic_cmd = Command::new("gsettings");
+        pic_cmd.args(["get", "org.gnome.desktop.background", "picture-options"]);
+        if let Ok(out) = run_command_with_timeout(&mut pic_cmd, DE_CMD_TIMEOUT)
+            && out.status.success()
+        {
+            let opt = String::from_utf8_lossy(&out.stdout);
+            let trimmed_opt = opt.trim().trim_matches(|c| c == '\'' || c == '"');
+            if trimmed_opt == "none" {
+                return Err(TermonetError::WallpaperNotFound(
+                    "GNOME wallpaper rendering is disabled (picture-options is 'none')".into(),
+                ));
+            }
+        }
     }
 
     // 1. Detect light vs dark preference
-    let mut scheme_cmd = Command::new("gsettings");
-    scheme_cmd.args(["get", "org.gnome.desktop.interface", "color-scheme"]);
-    let scheme_output = run_command_with_timeout(&mut scheme_cmd, DE_CMD_TIMEOUT);
-
-    let is_dark = match scheme_output {
-        Ok(out) if out.status.success() => {
+    let is_dark = match scheme_out {
+        Some(out) if out.status.success() => {
             String::from_utf8_lossy(&out.stdout).contains("prefer-dark")
         }
         _ => false,
@@ -67,8 +121,16 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
         })
     };
 
+    let resolve_key = |key: &str| -> Option<PathBuf> {
+        if let Some(&val) = bg_map.get(key) {
+            parse_gnome_uri(val)
+        } else {
+            query_gsettings_key(key)
+        }
+    };
+
     // 2. Query primary key
-    if let Some(path) = query_gsettings_key(primary_key)
+    if let Some(path) = resolve_key(primary_key)
         && path.is_file()
         && is_supported(&path)
     {
@@ -78,7 +140,7 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
     }
 
     // 3. Fallback to secondary key
-    if let Some(path) = query_gsettings_key(secondary_key)
+    if let Some(path) = resolve_key(secondary_key)
         && path.is_file()
         && is_supported(&path)
     {
@@ -286,7 +348,8 @@ pub fn query_kde() -> Result<MonitorWallpapers> {
         candidates.push(home.join(".config/plasma-org.kde.plasma.desktop-appletsrc"));
     }
 
-    let is_dark = is_system_dark();
+    // Resolve dark/light preference lazily only if a KDE wallpaper resolves to a theme package directory
+    let mut cached_is_dark: Option<bool> = None;
 
     for path in candidates {
         if path.exists()
@@ -309,10 +372,11 @@ pub fn query_kde() -> Result<MonitorWallpapers> {
                             }
                         }
                     }
-                    if wall_path.is_dir()
-                        && let Some(img) = resolve_kde_theme_package(&wall_path, is_dark)
-                    {
-                        wall_path = img;
+                    if wall_path.is_dir() {
+                        let dark = *cached_is_dark.get_or_insert_with(is_system_dark);
+                        if let Some(img) = resolve_kde_theme_package(&wall_path, dark) {
+                            wall_path = img;
+                        }
                     }
                     if wall_path.is_file() {
                         resolved_outputs.insert(mon, wall_path);

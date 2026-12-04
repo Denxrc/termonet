@@ -1,5 +1,6 @@
 //! TUI state machine and main interaction loop.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 #[cfg(feature = "registry")]
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use crate::i18n::get_translations;
 use crate::registry::CatalogStatus;
 #[cfg(feature = "registry")]
 use crate::registry::RegistryOps;
-use crate::template::ProgramRule;
+use crate::template::{ProgramRule, TemplateEngine};
 
 mod input;
 mod registry;
@@ -60,6 +61,8 @@ pub struct AppState {
     // Multi-monitor active displays and cycling
     pub active_monitors: Vec<(String, PathBuf)>,
     pub current_monitor_idx: usize,
+    // In-memory palette cache keyed by wallpaper path + non-empty file fingerprint for instant monitor cycling
+    pub monitor_palettes: HashMap<PathBuf, (String, GeneratedPalette)>,
 
     // Registry service and non-fatal status notice
     #[cfg(feature = "registry")]
@@ -79,9 +82,17 @@ pub struct AppState {
     pub apply_scroll: u16,
     // Enables non-blocking background threads for registry actions (enabled in `run_tui`)
     pub async_registry: bool,
-    // Pending background registry worker receiver
+    // Pending background registry worker receiver (explicit user actions)
     #[cfg(feature = "registry")]
     pub pending_registry_task: Option<Receiver<RegistryTaskResult>>,
+    // Separate receiver for silent background startup auto-update so it never blocks user actions
+    #[cfg(feature = "registry")]
+    pub pending_startup_task: Option<Receiver<RegistryTaskResult>>,
+    // Deferred weekly startup auto-update timestamp triggered non-blockingly inside `run_tui`
+    #[cfg(feature = "registry")]
+    pub pending_startup_auto_update: Option<u64>,
+    // Reusable MiniJinja engine preserving compiled template cache across apply invocations
+    pub(crate) template_engine: TemplateEngine,
 }
 
 impl AppState {
@@ -160,10 +171,12 @@ impl AppState {
             .collect()
     }
 
-    /// Creates a new TUI application state with given configuration.
-    #[must_use]
-    pub fn new(config: AppConfig) -> Self {
-        let programs = Self::create_default_programs(&config.enabled_programs, config.language);
+    fn init_state(
+        config: AppConfig,
+        programs: Vec<ProgramItem>,
+        is_wizard: bool,
+        wizard_state: Option<WizardState>,
+    ) -> Self {
         let resolved_is_dark = config.tui_theme.is_dark();
 
         Self {
@@ -179,13 +192,14 @@ impl AppState {
             programs,
             selected_program_idx: 0,
             selected_hook_idx: 0,
-            is_wizard: false,
-            wizard_state: None,
+            is_wizard,
+            wizard_state,
             wallpaper_input: None,
             #[cfg(feature = "registry")]
             confirm_modal: None,
             active_monitors: Vec::new(),
             current_monitor_idx: 0,
+            monitor_palettes: HashMap::new(),
             #[cfg(feature = "registry")]
             registry: None,
             #[cfg(feature = "registry")]
@@ -198,49 +212,39 @@ impl AppState {
             async_registry: false,
             #[cfg(feature = "registry")]
             pending_registry_task: None,
+            #[cfg(feature = "registry")]
+            pending_startup_task: None,
+            #[cfg(feature = "registry")]
+            pending_startup_auto_update: None,
+            template_engine: TemplateEngine::new(),
         }
+    }
+
+    /// Creates a new TUI application state with given configuration.
+    #[must_use]
+    pub fn new(config: AppConfig) -> Self {
+        let programs = Self::create_default_programs(&config.enabled_programs, config.language);
+        Self::init_state(config, programs, false, None)
     }
 
     /// Creates a new TUI application state started directly in First-Run Wizard mode.
     #[must_use]
     pub fn new_wizard(config: AppConfig) -> Self {
         let programs = Self::create_default_programs(&config.enabled_programs, config.language);
-        let resolved_is_dark = config.tui_theme.is_dark();
         let wizard_state = WizardState::new(config.clone());
+        Self::init_state(config, programs, true, Some(wizard_state))
+    }
 
-        Self {
-            current_step: Step::Palette,
-            is_running: true,
-            config,
-            resolved_is_dark,
-            palette: None,
-            wallpaper_path: None,
-            custom_seed_color: None,
-            status_message: None,
-            status_is_error: false,
-            programs,
-            selected_program_idx: 0,
-            selected_hook_idx: 0,
-            is_wizard: true,
-            wizard_state: Some(wizard_state),
-            wallpaper_input: None,
-            #[cfg(feature = "registry")]
-            confirm_modal: None,
-            active_monitors: Vec::new(),
-            current_monitor_idx: 0,
-            #[cfg(feature = "registry")]
-            registry: None,
-            #[cfg(feature = "registry")]
-            registry_notice: None,
-            custom_config_path: None,
-            custom_rules_dir: None,
-            custom_templates_dir: None,
-            custom_state_path: None,
-            apply_scroll: 0,
-            async_registry: false,
-            #[cfg(feature = "registry")]
-            pending_registry_task: None,
-        }
+    /// Creates a new TUI application state without eagerly loading disk rules.
+    /// Intended for callers that immediately attach a registry and invoke `refresh_catalog()`.
+    #[must_use]
+    pub fn new_deferred(config: AppConfig, is_wizard: bool) -> Self {
+        let wizard_state = if is_wizard {
+            Some(WizardState::new_deferred(config.clone(), false))
+        } else {
+            None
+        };
+        Self::init_state(config, Vec::new(), is_wizard, wizard_state)
     }
 
     /// Re-evaluates cached dark/light state from the current `tui_theme` setting.

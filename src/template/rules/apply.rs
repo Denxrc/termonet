@@ -1,5 +1,6 @@
 //! Rule rendering, safe target writing, and reload hook execution.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -11,8 +12,10 @@ use crate::template::backup::{ensure_master_backup, safe_write};
 use crate::template::engine::TemplateEngine;
 
 use super::ProgramRule;
-use super::inject::inject_import;
-use super::safety::{HookTrustLevel, check_target_path_safety, classify_reload_cmd};
+use super::inject::inject_import_cow;
+use super::safety::{
+    HookTrustLevel, PathSafetyContext, check_target_path_safety, classify_reload_cmd,
+};
 
 impl ProgramRule {
     /// Renders the template in memory, writes the output color palette,
@@ -45,38 +48,78 @@ impl ProgramRule {
         create_backups: bool,
         templates_dir: Option<&Path>,
     ) -> Result<()> {
-        let template_content = self.load_template_content_from(templates_dir)?;
-        let rendered = engine.render_string(&template_content, palette, is_dark)?;
+        let ctx = engine.build_context(palette, is_dark);
+        self.apply_from_templates_dir_with_context(engine, &ctx, create_backups, templates_dir)
+    }
+
+    /// Renders and applies the template using a pre-built MiniJinja context `Value`
+    /// so batch applies avoid rebuilding the context on every program rule.
+    pub fn apply_from_templates_dir_with_context(
+        &self,
+        engine: &TemplateEngine,
+        ctx: &minijinja::Value,
+        create_backups: bool,
+        templates_dir: Option<&Path>,
+    ) -> Result<()> {
+        self.apply_from_templates_dir_in_batch(engine, ctx, create_backups, templates_dir, None)
+    }
+
+    /// Renders and applies the template using a pre-built MiniJinja context and optional
+    /// pre-resolved `PathSafetyContext` for batch execution.
+    pub fn apply_from_templates_dir_in_batch(
+        &self,
+        engine: &TemplateEngine,
+        ctx: &minijinja::Value,
+        create_backups: bool,
+        templates_dir: Option<&Path>,
+        safety_ctx: Option<&PathSafetyContext>,
+    ) -> Result<()> {
+        let canon_tpl_dir = safety_ctx.and_then(PathSafetyContext::canon_templates_dir);
+        let template_content =
+            self.load_template_content_with_canon(templates_dir, canon_tpl_dir)?;
+        let rendered = engine.render_string_with_context(&template_content, ctx)?;
+
+        let check_path = |p: &Path| -> Result<()> {
+            if let Some(sctx) = safety_ctx {
+                sctx.check_target_path(p)
+            } else {
+                check_target_path_safety(p)
+            }
+        };
 
         // 1. Write the rendered palette file (ephemeral generated target, no backup clutter needed)
         let output_dest = self.resolve_output_path();
-        check_target_path_safety(&output_dest)?;
+        check_path(&output_dest)?;
         safe_write(&output_dest, &rendered, false)?;
 
         // 2. Inject import line into target config if configured
         if let (Some(target_path), Some(import_line)) =
             (self.resolve_target_config(), &self.import_line)
         {
-            check_target_path_safety(&target_path)?;
+            check_path(&target_path)?;
             let comment_style = self.effective_comment_style();
 
-            let original_content = match fs::symlink_metadata(&target_path) {
+            let (target_existed, original_content) = match fs::symlink_metadata(&target_path) {
                 Ok(_) => {
                     ensure_master_backup(&target_path, create_backups)?;
-                    fs::read_to_string(&target_path)?
+                    (true, fs::read_to_string(&target_path)?)
                 }
-                Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+                Err(e) if e.kind() == ErrorKind::NotFound => (false, String::new()),
                 Err(e) => return Err(e.into()),
             };
 
-            let updated_content = inject_import(
+            let updated_content = inject_import_cow(
                 &original_content,
                 import_line,
                 self.import_position,
                 comment_style,
             )?;
 
-            safe_write(&target_path, &updated_content, create_backups)?;
+            // Fast-path: when target already existed and the marker block is byte-identical,
+            // skip `safe_write` (avoids redundant lstat/stat and second file read).
+            if !(target_existed && matches!(updated_content, Cow::Borrowed(_))) {
+                safe_write(&target_path, &updated_content, create_backups)?;
+            }
         }
 
         Ok(())
@@ -184,7 +227,35 @@ impl ProgramRule {
         run_hook: bool,
         templates_dir: Option<&Path>,
     ) -> Result<bool> {
-        self.apply_from_templates_dir(engine, palette, is_dark, create_backups, templates_dir)?;
+        let ctx = engine.build_context(palette, is_dark);
+        self.apply_with_hook_detached_with_context(
+            engine,
+            &ctx,
+            create_backups,
+            run_hook,
+            templates_dir,
+            None,
+        )
+    }
+
+    /// Renders and applies the template using a pre-built MiniJinja context `Value`,
+    /// optionally spawning the reload hook asynchronously.
+    pub fn apply_with_hook_detached_with_context(
+        &self,
+        engine: &TemplateEngine,
+        ctx: &minijinja::Value,
+        create_backups: bool,
+        run_hook: bool,
+        templates_dir: Option<&Path>,
+        safety_ctx: Option<&PathSafetyContext>,
+    ) -> Result<bool> {
+        self.apply_from_templates_dir_in_batch(
+            engine,
+            ctx,
+            create_backups,
+            templates_dir,
+            safety_ctx,
+        )?;
         if run_hook {
             Ok(self.spawn_reload_hook_detached())
         } else {

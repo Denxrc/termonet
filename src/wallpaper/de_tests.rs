@@ -190,3 +190,24 @@ Image=file:///usr/share/wallpapers/Two.png
         Some(&PathBuf::from("/usr/share/wallpapers/Two.png"))
     );
 }
+
+#[test]
+fn test_parse_gsettings_background_list() {
+    let raw = "\
+org.gnome.desktop.background picture-options 'zoom'
+org.gnome.desktop.background picture-uri 'file:///home/user/light.png'
+org.gnome.desktop.background picture-uri-dark 'file:///home/user/dark.png'
+malformed line without prefix
+";
+    let map = parse_gsettings_background_list(raw);
+    assert_eq!(map.get("picture-options"), Some(&"'zoom'"));
+    assert_eq!(
+        map.get("picture-uri"),
+        Some(&"'file:///home/user/light.png'")
+    );
+    assert_eq!(
+        map.get("picture-uri-dark"),
+        Some(&"'file:///home/user/dark.png'")
+    );
+    assert_eq!(map.len(), 3);
+}

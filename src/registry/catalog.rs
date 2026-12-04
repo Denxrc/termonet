@@ -6,17 +6,37 @@ use crate::error::Result;
 use crate::template::ProgramRule;
 
 use super::storage::is_entry_locally_modified;
+use super::types::{is_version_compatible_parsed, parse_semver};
 use super::{
-    CatalogEntry, CatalogStatus, InstalledEntry, RegistryService, RegistryTransport,
-    is_version_compatible,
+    CatalogEntry, CatalogStatus, CatalogWithRules, InstalledEntry, RegistryProgram,
+    RegistryService, RegistryTransport,
 };
 
 impl<T: RegistryTransport> RegistryService<T> {
     /// Merges installed state, cached remote indexes, and local custom rules into a catalog.
     pub fn catalog(&self) -> Result<(Vec<CatalogEntry>, Vec<String>)> {
+        let (list, _rules, warnings) = self.catalog_with_rules()?;
+        Ok((list, warnings))
+    }
+
+    /// Merges installed state, cached remote indexes, and local custom rules into a catalog,
+    /// returning the loaded local `ProgramRule` map to avoid redundant disk reads by callers.
+    pub fn catalog_with_rules(&self) -> Result<CatalogWithRules> {
         let (repos, mut warnings) = self.load_repos()?;
         let (manifests, cache_warnings) = self.load_cached_manifests(&repos);
         warnings.extend(cache_warnings);
+
+        let parsed_current_ver = parse_semver(&self.current_version).ok();
+
+        // Build O(1) first-wins lookup index: (repo_name, program_id) -> &RegistryProgram
+        let mut prog_index: HashMap<(&str, &str), &RegistryProgram> = HashMap::new();
+        for (repo_name, manifest) in &manifests {
+            for p in &manifest.programs {
+                prog_index
+                    .entry((repo_name.as_str(), p.id.as_str()))
+                    .or_insert(p);
+            }
+        }
 
         let installed = self.load_reconciled_installed_manifest()?;
         let installed_by_id: HashMap<&str, &InstalledEntry> = installed
@@ -37,13 +57,15 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         // 1. Add tracked installed entries pinned to their origin repo
         for entry in &installed.installed {
-            let upstream = manifests
-                .get(&entry.repo)
-                .and_then(|m| m.programs.iter().find(|p| p.id == entry.id));
+            let upstream = prog_index
+                .get(&(entry.repo.as_str(), entry.id.as_str()))
+                .copied();
 
             let locally_modified = is_entry_locally_modified(&self.paths, entry);
             let update_available = upstream.and_then(|u| {
-                let compat = is_version_compatible(&u.min_termonet_version, &self.current_version)
+                let compat = parsed_current_ver
+                    .as_ref()
+                    .and_then(|cur| is_version_compatible_parsed(&u.min_termonet_version, cur).ok())
                     .unwrap_or(false);
                 if compat
                     && (u.rule_version > entry.rule_version
@@ -120,9 +142,12 @@ impl<T: RegistryTransport> RegistryService<T> {
                 if entries_by_id.contains_key(&prog.id) {
                     continue;
                 }
-                let compatible =
-                    is_version_compatible(&prog.min_termonet_version, &self.current_version)
-                        .unwrap_or(false);
+                let compatible = parsed_current_ver
+                    .as_ref()
+                    .and_then(|cur| {
+                        is_version_compatible_parsed(&prog.min_termonet_version, cur).ok()
+                    })
+                    .unwrap_or(false);
                 entries_by_id.insert(
                     prog.id.clone(),
                     CatalogEntry {
@@ -146,6 +171,6 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         let mut list: Vec<CatalogEntry> = entries_by_id.into_values().collect();
         list.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-        Ok((list, warnings))
+        Ok((list, local_by_id, warnings))
     }
 }

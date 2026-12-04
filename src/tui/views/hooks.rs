@@ -11,7 +11,8 @@ use ratatui::{
 use crate::i18n::get_translations;
 use crate::tui::app::AppState;
 
-const SPACES: &str = "              ";
+const SPACES_14: &str = "              ";
+const SPACES_34: &str = "                                  ";
 
 /// Renders the Step 3 view (dynamic reload hooks for selected applications).
 pub fn render_hooks(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -28,7 +29,16 @@ pub fn render_hooks(frame: &mut Frame, area: Rect, state: &AppState) {
         Color::Blue
     };
 
-    let active_indices = state.active_hook_indices();
+    let mut active_total = 0usize;
+    let mut enabled_hooks = 0usize;
+    for p in &state.programs {
+        if p.enabled && p.reload_cmd.is_some() {
+            active_total += 1;
+            if p.hook_enabled {
+                enabled_hooks += 1;
+            }
+        }
+    }
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -36,41 +46,35 @@ pub fn render_hooks(frame: &mut Frame, area: Rect, state: &AppState) {
         .split(area);
 
     let desc_line = Line::from(vec![
+        Span::raw(" "),
+        Span::styled(t.hooks_desc, Style::default().fg(secondary_color)),
+        Span::raw("  ("),
         Span::styled(
-            format!(" {} ", t.hooks_desc),
-            Style::default().fg(secondary_color),
-        ),
-        Span::raw(" ("),
-        Span::styled(
-            format!(
-                "{}/{}",
-                active_indices
-                    .iter()
-                    .filter(|&&i| state.programs[i].hook_enabled)
-                    .count(),
-                active_indices.len()
-            ),
+            format!("{enabled_hooks}/{active_total}"),
             Style::default()
                 .fg(primary_color)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            format!(" {})", t.hooks_active),
-            Style::default().fg(secondary_color),
-        ),
+        Span::raw(" "),
+        Span::styled(t.hooks_active, Style::default().fg(secondary_color)),
+        Span::styled(")", Style::default().fg(secondary_color)),
     ]);
     frame.render_widget(Paragraph::new(desc_line), chunks[0]);
 
-    let mut hook_lines = Vec::new();
-    if active_indices.is_empty() {
+    let mut hook_lines = Vec::with_capacity(active_total * 2 + 2);
+    if active_total == 0 {
         hook_lines.push(Line::raw(""));
-        hook_lines.push(Line::from(vec![Span::styled(
-            format!("   {}", t.hooks_empty),
-            Style::default().fg(text_dim),
-        )]));
+        hook_lines.push(Line::from(vec![
+            Span::raw("   "),
+            Span::styled(t.hooks_empty, Style::default().fg(text_dim)),
+        ]));
     } else {
-        for (cursor_idx, &prog_idx) in active_indices.iter().enumerate() {
-            let prog = &state.programs[prog_idx];
+        for (cursor_idx, prog) in state
+            .programs
+            .iter()
+            .filter(|p| p.enabled && p.reload_cmd.is_some())
+            .enumerate()
+        {
             let is_cursor = cursor_idx == state.selected_hook_idx;
 
             let cursor_marker = if is_cursor {
@@ -108,17 +112,22 @@ pub fn render_hooks(frame: &mut Frame, area: Rect, state: &AppState) {
 
             let pad_len = 14usize
                 .saturating_sub(prog.name.chars().count())
-                .min(SPACES.len());
+                .min(SPACES_14.len());
             let cmd_text = prog.reload_cmd.as_deref().unwrap_or("");
+            let cmd_pad = 34usize
+                .saturating_sub(cmd_text.chars().count())
+                .min(SPACES_34.len());
             let desc_text = prog.reload_desc.as_deref().unwrap_or("");
 
             hook_lines.push(Line::from(vec![
                 cursor_marker,
                 checkbox,
                 Span::styled(&prog.name, name_style),
-                Span::raw(&SPACES[..pad_len]),
-                Span::styled(format!("{:<34}", cmd_text), Style::default().fg(cmd_color)),
-                Span::styled(format!(" // {}", desc_text), Style::default().fg(text_dim)),
+                Span::raw(&SPACES_14[..pad_len]),
+                Span::styled(cmd_text, Style::default().fg(cmd_color)),
+                Span::raw(&SPACES_34[..cmd_pad]),
+                Span::styled(" // ", Style::default().fg(text_dim)),
+                Span::styled(desc_text, Style::default().fg(text_dim)),
             ]));
             hook_lines.push(Line::raw(""));
         }

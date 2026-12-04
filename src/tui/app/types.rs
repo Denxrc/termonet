@@ -161,6 +161,29 @@ impl WizardState {
             .collect();
     }
 
+    /// Creates a wizard state without pre-loading rules from disk (populated immediately via `refresh_catalog`).
+    #[must_use]
+    pub fn new_deferred(config: AppConfig, opened_from_main: bool) -> Self {
+        let original_config = if opened_from_main {
+            Some(config.clone())
+        } else {
+            None
+        };
+        Self {
+            step: WizardStep::Language,
+            selected_idx: 0,
+            original_config,
+            config,
+            available_rules: Vec::new(),
+            catalog: Vec::new(),
+            opened_from_main,
+            env_substep: EnvSubStep::ServerAndBackend,
+            discovered_monitors: None,
+            config_file_display: Self::compute_config_file_display(),
+            pending_downloads: Vec::new(),
+        }
+    }
+
     /// Creates a new wizard state initialized with the given base config.
     #[must_use]
     pub fn new(config: AppConfig) -> Self {
@@ -284,6 +307,7 @@ pub struct ConfirmModalState {
 /// Completed background registry worker outcome delivered over `mpsc`.
 #[cfg(feature = "registry")]
 pub enum RegistryTaskResult {
+    StartupAutoUpdate(crate::registry::AutoUpdateOutcome),
     WizardSync(std::result::Result<(), String>),
     PrepareSingleInstall {
         id: String,

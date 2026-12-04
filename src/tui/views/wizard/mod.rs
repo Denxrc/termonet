@@ -289,21 +289,36 @@ fn render_step_pills(frame: &mut Frame, area: Rect, active_step: WizardStep, sta
         w.step == WizardStep::Environment && w.env_substep == EnvSubStep::Monitors
     });
 
-    let env_label = if is_monitors_substep {
-        format!("{}{}", t.wizard_step_env, t.wizard_step_monitors_tag)
+    let env_label: std::borrow::Cow<'static, str> = if is_monitors_substep {
+        std::borrow::Cow::Owned(format!(
+            "{}{}",
+            t.wizard_step_env, t.wizard_step_monitors_tag
+        ))
     } else {
-        t.wizard_step_env.to_string()
+        std::borrow::Cow::Borrowed(t.wizard_step_env)
     };
 
-    let steps = [
-        (WizardStep::Language, t.wizard_step_lang.to_string()),
-        (WizardStep::Appearance, t.wizard_step_appearance.to_string()),
+    let steps: [(WizardStep, std::borrow::Cow<'static, str>); 5] = [
+        (
+            WizardStep::Language,
+            std::borrow::Cow::Borrowed(t.wizard_step_lang),
+        ),
+        (
+            WizardStep::Appearance,
+            std::borrow::Cow::Borrowed(t.wizard_step_appearance),
+        ),
         (WizardStep::Environment, env_label),
-        (WizardStep::Programs, t.wizard_step_programs.to_string()),
-        (WizardStep::Finish, t.wizard_step_finish.to_string()),
+        (
+            WizardStep::Programs,
+            std::borrow::Cow::Borrowed(t.wizard_step_programs),
+        ),
+        (
+            WizardStep::Finish,
+            std::borrow::Cow::Borrowed(t.wizard_step_finish),
+        ),
     ];
 
-    let mut spans = Vec::new();
+    let mut spans = Vec::with_capacity(9);
     for (i, (step, label)) in steps.into_iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled("  ➔  ", Style::default().fg(text_dim)));

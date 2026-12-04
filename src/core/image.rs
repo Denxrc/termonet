@@ -37,16 +37,35 @@ pub fn load_and_preprocess_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage
 }
 
 /// Converts a `DynamicImage` into a collection of `material_colors::color::Rgb` pixels.
+/// Avoids intermediate `RgbImage` copies for the common `Rgb8` and `Rgba8` decoded formats.
 #[must_use]
 pub fn to_material_pixels(image: &DynamicImage) -> Vec<material_colors::color::Rgb> {
-    let rgb_image = image.to_rgb8();
-    rgb_image
-        .as_raw()
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
-        .collect()
+    match image {
+        DynamicImage::ImageRgb8(rgb) => rgb
+            .as_raw()
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
+            .collect(),
+        DynamicImage::ImageRgba8(rgba) => rgba
+            .as_raw()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
+            .collect(),
+        _ => {
+            let rgb_image = image.to_rgb8();
+            rgb_image
+                .as_raw()
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
+                .collect()
+        }
+    }
 }
 
 #[cfg(test)]

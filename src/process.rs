@@ -97,7 +97,7 @@ fn kill_process_tree(child: &mut Child) {
 
 fn wait_child_in_group_with_timeout(mut child: Child, timeout: Duration) -> bool {
     let start = Instant::now();
-    let mut sleep_ms = 2u64;
+    let mut sleep_us = 500u64;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
@@ -106,8 +106,8 @@ fn wait_child_in_group_with_timeout(mut child: Child, timeout: Duration) -> bool
                     kill_process_tree(&mut child);
                     return false;
                 }
-                thread::sleep(Duration::from_millis(sleep_ms));
-                sleep_ms = (sleep_ms * 2).min(10);
+                thread::sleep(Duration::from_micros(sleep_us));
+                sleep_us = (sleep_us * 2).min(10_000);
             }
             Err(_) => {
                 kill_process_tree(&mut child);
@@ -141,7 +141,7 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
     });
 
     let start = Instant::now();
-    let mut sleep_ms = 2u64;
+    let mut sleep_us = 500u64;
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Ok(st),
@@ -153,8 +153,8 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
                         format!("Command timed out after {:?}", timeout),
                     ));
                 }
-                thread::sleep(Duration::from_millis(sleep_ms));
-                sleep_ms = (sleep_ms * 2).min(10);
+                thread::sleep(Duration::from_micros(sleep_us));
+                sleep_us = (sleep_us * 2).min(10_000);
             }
             Err(e) => {
                 kill_process_tree(&mut child);

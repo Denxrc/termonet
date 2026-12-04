@@ -204,3 +204,28 @@ fn test_engine_rejects_undefined_var_and_invalid_hex_filter() {
             .is_err()
     );
 }
+
+#[test]
+fn test_lazy_object_context_reuse_and_enumeration() {
+    let engine = TemplateEngine::new();
+    let palette = GeneratedPalette::from_seed_color(MaterialRgb::new(0x1a, 0x2b, 0x3c));
+    let ctx = engine.build_context(&palette, true);
+
+    let t1 = "{{ seed_color.hex }}|{{ seed_color.strip }}|{{ seed_color.rgb }}|{{ seed_color.r }},{{ seed_color.g }},{{ seed_color.b }}";
+    let r1 = engine.render_string_with_context(t1, &ctx).unwrap();
+    assert_eq!(r1, "#1a2b3c|1a2b3c|26, 43, 60|26,43,60");
+
+    let t2 = "{{ theme.primary.hex }}=={{ dark.primary.hex }}|{{ terminal.color0.hex }}=={{ terminal_dark.color0.hex }}|{% for k in dark %}{{ k }},{% endfor %}";
+    let r2 = engine.render_string_with_context(t2, &ctx).unwrap();
+    let expected_p = palette.dark.primary.to_hex();
+    let expected_c0 = palette.terminal.color0.to_hex();
+    assert!(r2.starts_with(&format!(
+        "{expected_p}=={expected_p}|{expected_c0}=={expected_c0}|"
+    )));
+    assert!(r2.contains("primary,"));
+    assert!(r2.contains("outline,"));
+
+    // Repeat render exercises compiled template cache hit path
+    let r1_again = engine.render_string_with_context(t1, &ctx).unwrap();
+    assert_eq!(r1_again, r1);
+}

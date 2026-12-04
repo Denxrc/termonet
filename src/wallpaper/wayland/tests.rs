@@ -316,3 +316,46 @@ fn test_hyprpaper_unix_stream_reads_without_waiting_eof() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_query_swaybg_from_proc_comm_fast_path() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_proc_comm_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let skipped_pid = temp_dir.join("2001");
+    let matched_pid = temp_dir.join("2002");
+    std::fs::create_dir_all(&skipped_pid).unwrap();
+    std::fs::create_dir_all(&matched_pid).unwrap();
+
+    let wall_skipped = temp_dir.join("skipped.png");
+    let wall_matched = temp_dir.join("matched.png");
+    std::fs::write(&wall_skipped, b"a").unwrap();
+    std::fs::write(&wall_matched, b"b").unwrap();
+
+    // Non-swaybg comm must short-circuit before inspecting cmdline
+    std::fs::write(skipped_pid.join("comm"), b"bash\n").unwrap();
+    std::fs::write(
+        skipped_pid.join("cmdline"),
+        format!(
+            "/usr/bin/swaybg\0-o\0HDMI-1\0-i\0{}\0",
+            wall_skipped.display()
+        ),
+    )
+    .unwrap();
+
+    std::fs::write(matched_pid.join("comm"), b"swaybg\n").unwrap();
+    std::fs::write(
+        matched_pid.join("cmdline"),
+        format!(
+            "/usr/bin/swaybg\0-o\0DP-1\0-i\0{}\0",
+            wall_matched.display()
+        ),
+    )
+    .unwrap();
+
+    let res = query_swaybg_from_proc(&temp_dir).unwrap();
+    assert_eq!(res.outputs.get("DP-1"), Some(&wall_matched));
+    assert!(!res.outputs.contains_key("HDMI-1"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

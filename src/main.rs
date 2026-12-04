@@ -84,6 +84,38 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
     })
 }
 
+#[cfg(all(feature = "tui", feature = "images"))]
+fn load_tui_palette_with_cache(
+    path: &std::path::Path,
+    cache: Option<&termonet::config::AppStateCache>,
+) -> Result<(GeneratedPalette, Option<String>)> {
+    let current_hash = termonet::config::AppStateCache::compute_hash(path);
+    if let Some(cache) = cache
+        && let Some(ref cur_hash) = current_hash
+        && let Some(ref saved_hash) = cache.last_wallpaper_hash
+        && cur_hash == saved_hash
+        && let Some(ref cached_hex) = cache.last_seed_color
+        && let Ok(seed_rgb) = termonet::core::RgbColor::from_hex(cached_hex)
+    {
+        let path_str = path.to_string_lossy();
+        let path_matches = cache.last_wallpaper_path.as_deref() == Some(path_str.as_ref())
+            || cache.last_wallpaper_path.as_ref().is_some_and(|last| {
+                std::fs::canonicalize(path)
+                    .ok()
+                    .zip(std::fs::canonicalize(last).ok())
+                    .is_some_and(|(p1, p2)| p1 == p2)
+            });
+        if path_matches {
+            return Ok((
+                GeneratedPalette::from_seed_color(seed_rgb.into()),
+                current_hash,
+            ));
+        }
+    }
+    let palette = GeneratedPalette::from_image_path(path)?;
+    Ok((palette, current_hash))
+}
+
 #[cfg(feature = "tui")]
 fn init_tui_palette_state(
     state: &mut AppState,
@@ -104,18 +136,26 @@ fn init_tui_palette_state(
         state.wallpaper_path = None;
     } else if let Some(path) = resolved_wallpaper {
         #[cfg(feature = "images")]
-        match GeneratedPalette::from_image_path(&path) {
-            Ok(palette) => {
-                state.palette = Some(palette);
-                state.wallpaper_path = Some(path.display().to_string());
-                state.custom_seed_color = None;
-            }
-            Err(e) => {
-                state.status_message = Some(format!(
-                    "Failed to load wallpaper {}: {}",
-                    path.display(),
-                    e
-                ));
+        {
+            let state_cache = termonet::config::AppStateCache::load().ok();
+            match load_tui_palette_with_cache(&path, state_cache.as_ref()) {
+                Ok((palette, current_hash)) => {
+                    if let Some(hash) = current_hash {
+                        state
+                            .monitor_palettes
+                            .insert(path.clone(), (hash, palette.clone()));
+                    }
+                    state.palette = Some(palette);
+                    state.wallpaper_path = Some(path.display().to_string());
+                    state.custom_seed_color = None;
+                }
+                Err(e) => {
+                    state.status_message = Some(format!(
+                        "Failed to load wallpaper {}: {}",
+                        path.display(),
+                        e
+                    ));
+                }
             }
         }
         #[cfg(not(feature = "images"))]
@@ -304,20 +344,25 @@ fn dispatch_action(action: CliAction) -> Result<()> {
     // 2. Interactive TUI mode
     #[cfg(feature = "tui")]
     {
-        let mut state = if force_wizard || is_first_run {
+        let start_wizard = force_wizard || is_first_run;
+        #[cfg(feature = "registry")]
+        let mut state = {
+            let mut s = AppState::new_deferred(config, start_wizard);
+            if let Ok(service) = RegistryService::from_system_paths() {
+                let _ = service.ensure_default_repo_config();
+                let _ = service.adopt_legacy_v1_5_assets();
+                s.set_registry(std::sync::Arc::new(service));
+                s.schedule_startup_auto_update(current_epoch_secs());
+            }
+            s.refresh_catalog();
+            s
+        };
+        #[cfg(not(feature = "registry"))]
+        let mut state = if start_wizard {
             AppState::new_wizard(config)
         } else {
             AppState::new(config)
         };
-
-        #[cfg(feature = "registry")]
-        if let Ok(service) = RegistryService::from_system_paths() {
-            let _ = service.ensure_default_repo_config();
-            let _ = service.adopt_legacy_v1_5_assets();
-            state.set_registry(std::sync::Arc::new(service));
-            state.run_startup_auto_update(current_epoch_secs());
-            state.refresh_catalog();
-        }
 
         init_tui_palette_state(
             &mut state,

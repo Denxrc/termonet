@@ -62,42 +62,69 @@ fn resolve_canonical_destination(path: &Path) -> Result<PathBuf> {
     let mut resolved = if path.is_absolute() {
         PathBuf::from("/")
     } else {
-        std::env::current_dir()?
+        let cwd = std::env::current_dir()?;
+        fs::canonicalize(&cwd).unwrap_or(cwd)
     };
+    let mut exists_so_far = true;
 
     for comp in path.components() {
         match comp {
-            Component::RootDir => resolved = PathBuf::from("/"),
+            Component::RootDir => {
+                resolved = PathBuf::from("/");
+                exists_so_far = true;
+            }
             Component::Prefix(p) => resolved.push(p.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => {
-                match fs::symlink_metadata(&resolved) {
-                    Ok(_) => {
-                        resolved = fs::canonicalize(&resolved).map_err(|e| {
-                            TermonetError::Io(std::io::Error::new(
-                                e.kind(),
-                                format!("Cannot resolve destination {}: {}", path.display(), e),
-                            ))
-                        })?;
-                    }
-                    Err(e) if e.kind() == ErrorKind::NotFound => {}
-                    Err(e) => return Err(e.into()),
-                }
                 resolved.pop();
+                if !exists_so_far {
+                    match fs::symlink_metadata(&resolved) {
+                        Ok(meta) => {
+                            exists_so_far = true;
+                            if meta.file_type().is_symlink() {
+                                resolved = fs::canonicalize(&resolved).map_err(|e| {
+                                    TermonetError::Io(std::io::Error::new(
+                                        e.kind(),
+                                        format!(
+                                            "Cannot resolve destination {}: {}",
+                                            path.display(),
+                                            e
+                                        ),
+                                    ))
+                                })?;
+                            }
+                        }
+                        Err(e) if e.kind() == ErrorKind::NotFound => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
             }
             Component::Normal(part) => {
                 resolved.push(part);
-                match fs::symlink_metadata(&resolved) {
-                    Ok(_) => {
-                        resolved = fs::canonicalize(&resolved).map_err(|e| {
-                            TermonetError::Io(std::io::Error::new(
-                                e.kind(),
-                                format!("Cannot resolve destination {}: {}", path.display(), e),
-                            ))
-                        })?;
+                if exists_so_far {
+                    match fs::symlink_metadata(&resolved) {
+                        Ok(meta) => {
+                            // Only invoke `fs::canonicalize` when this component is actually a
+                            // symlink; non-symlink children of an already-canonical prefix remain
+                            // canonical with O(depth) lstat calls instead of O(depth^2) realpath walks.
+                            if meta.file_type().is_symlink() {
+                                resolved = fs::canonicalize(&resolved).map_err(|e| {
+                                    TermonetError::Io(std::io::Error::new(
+                                        e.kind(),
+                                        format!(
+                                            "Cannot resolve destination {}: {}",
+                                            path.display(),
+                                            e
+                                        ),
+                                    ))
+                                })?;
+                            }
+                        }
+                        Err(e) if e.kind() == ErrorKind::NotFound => {
+                            exists_so_far = false;
+                        }
+                        Err(e) => return Err(e.into()),
                     }
-                    Err(e) if e.kind() == ErrorKind::NotFound => {}
-                    Err(e) => return Err(e.into()),
                 }
             }
         }
@@ -118,46 +145,83 @@ fn is_isolated_test_temp_path(resolved: &Path) -> bool {
     )
 }
 
+/// Pre-resolved canonical home and templates directory context for validating multiple paths
+/// in a single apply batch without repeatedly canonicalizing `$HOME` or `templates_dir`.
+#[derive(Debug, Clone)]
+pub struct PathSafetyContext {
+    canon_home: PathBuf,
+    canon_templates_dir: Option<PathBuf>,
+}
+
+impl PathSafetyContext {
+    /// Resolves and canonicalizes the current user's home directory once.
+    pub fn resolve_current() -> Result<Self> {
+        Self::resolve_with_templates_dir(None)
+    }
+
+    /// Resolves and canonicalizes `$HOME` and, if present, `templates_dir` once per batch.
+    pub fn resolve_with_templates_dir(templates_dir: Option<&Path>) -> Result<Self> {
+        let home = AppPaths::home_dir().ok_or_else(|| {
+            TermonetError::Config(
+                "Unable to determine user home directory for path validation".into(),
+            )
+        })?;
+        let canon_home = fs::canonicalize(&home).unwrap_or(home);
+        let canon_templates_dir = templates_dir.and_then(|d| fs::canonicalize(d).ok());
+        Ok(Self {
+            canon_home,
+            canon_templates_dir,
+        })
+    }
+
+    /// Returns the pre-canonicalized templates directory if available.
+    #[must_use]
+    pub fn canon_templates_dir(&self) -> Option<&Path> {
+        self.canon_templates_dir.as_deref()
+    }
+
+    /// Validates that `path` resolves inside `canon_home` and does not match any forbidden subpath.
+    pub fn check_target_path(&self, path: &Path) -> Result<()> {
+        let resolved = resolve_canonical_destination(path)?;
+
+        if let Ok(rel) = resolved.strip_prefix(&self.canon_home) {
+            if rel.as_os_str().is_empty() {
+                return Err(TermonetError::Config(format!(
+                    "Refusing to overwrite user home directory: {}",
+                    path.display()
+                )));
+            }
+            for forbidden in FORBIDDEN_HOME_SUBPATHS {
+                let forbidden_path = Path::new(forbidden);
+                if rel == forbidden_path || rel.starts_with(forbidden_path) {
+                    return Err(TermonetError::Config(format!(
+                        "Refusing to write to protected path {}: matches forbidden location '~/{}'",
+                        path.display(),
+                        forbidden
+                    )));
+                }
+            }
+            return Ok(());
+        }
+
+        #[cfg(test)]
+        if is_isolated_test_temp_path(&resolved) {
+            return Ok(());
+        }
+
+        Err(TermonetError::Config(format!(
+            "Refusing to write path outside user home directory: {} (resolved to {})",
+            path.display(),
+            resolved.display()
+        )))
+    }
+}
+
 /// Validates that a rule's destination (`output_path` or `target_config`) resolves inside
 /// the user's home directory and does not target forbidden system, credential, shell,
 /// autostart, or Termonet internal configuration/state paths.
 pub fn check_target_path_safety(path: &Path) -> Result<()> {
-    let resolved = resolve_canonical_destination(path)?;
-    let home = AppPaths::home_dir().ok_or_else(|| {
-        TermonetError::Config("Unable to determine user home directory for path validation".into())
-    })?;
-    let canon_home = fs::canonicalize(&home).unwrap_or(home);
-
-    if let Ok(rel) = resolved.strip_prefix(&canon_home) {
-        if rel.as_os_str().is_empty() {
-            return Err(TermonetError::Config(format!(
-                "Refusing to overwrite user home directory: {}",
-                path.display()
-            )));
-        }
-        for forbidden in FORBIDDEN_HOME_SUBPATHS {
-            let forbidden_path = Path::new(forbidden);
-            if rel == forbidden_path || rel.starts_with(forbidden_path) {
-                return Err(TermonetError::Config(format!(
-                    "Refusing to write to protected path {}: matches forbidden location '~/{}'",
-                    path.display(),
-                    forbidden
-                )));
-            }
-        }
-        return Ok(());
-    }
-
-    #[cfg(test)]
-    if is_isolated_test_temp_path(&resolved) {
-        return Ok(());
-    }
-
-    Err(TermonetError::Config(format!(
-        "Refusing to write path outside user home directory: {} (resolved to {})",
-        path.display(),
-        resolved.display()
-    )))
+    PathSafetyContext::resolve_current()?.check_target_path(path)
 }
 
 /// Security classification of a `reload_cmd` hook command.
@@ -200,20 +264,24 @@ fn is_red_command_segment(seg: &str, is_piped_target: bool) -> bool {
         return false;
     };
     let cmd_clean = cmd_tok.trim_matches(|c| c == '\'' || c == '"');
-    let cmd_base = cmd_clean
-        .rsplit('/')
-        .next()
-        .unwrap_or(cmd_clean)
-        .to_ascii_lowercase();
+    let cmd_base = cmd_clean.rsplit('/').next().unwrap_or(cmd_clean);
 
-    if cmd_base.starts_with("mkfs") || RED_HOOK_COMMANDS.contains(&cmd_base.as_str()) {
+    if cmd_base
+        .as_bytes()
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"mkfs"))
+        || RED_HOOK_COMMANDS
+            .iter()
+            .any(|&red| red.eq_ignore_ascii_case(cmd_base))
+    {
         return true;
     }
 
-    let rest: Vec<&str> = tokens.collect();
-    if SHELL_INTERPRETERS.contains(&cmd_base.as_str())
+    if SHELL_INTERPRETERS
+        .iter()
+        .any(|&sh| sh.eq_ignore_ascii_case(cmd_base))
         && (is_piped_target
-            || rest.iter().any(|&t| {
+            || tokens.any(|t| {
                 let unq = t.trim_matches(|c| c == '\'' || c == '"');
                 unq == "-c" || (unq.starts_with('-') && !unq.starts_with("--") && unq.contains('c'))
             }))
@@ -221,7 +289,7 @@ fn is_red_command_segment(seg: &str, is_piped_target: bool) -> bool {
         return true;
     }
 
-    if cmd_base == "systemctl" && !rest.contains(&"--user") {
+    if cmd_base.eq_ignore_ascii_case("systemctl") && !tokens.any(|t| t == "--user") {
         return true;
     }
 
@@ -236,12 +304,18 @@ pub fn classify_reload_cmd(cmd: &str) -> HookTrustLevel {
         return HookTrustLevel::Green;
     }
 
-    if trimmed.chars().any(|c| c.is_control())
-        || trimmed.contains("$(")
-        || trimmed.contains('`')
-        || trimmed.contains('>')
-    {
-        return HookTrustLevel::Red;
+    // Single pass to reject control chars / command substitution / redirections
+    // and track whether shell metacharacters are present for the Green allowlist check.
+    let mut has_shell_meta = false;
+    let mut prev_was_dollar = false;
+    for ch in trimmed.chars() {
+        if ch.is_control() || ch == '`' || ch == '>' || (prev_was_dollar && ch == '(') {
+            return HookTrustLevel::Red;
+        }
+        prev_was_dollar = ch == '$';
+        if matches!(ch, ';' | '&' | '|' | '<' | '$' | '(' | ')' | '\\') {
+            has_shell_meta = true;
+        }
     }
 
     // Split on shell command separators (`;`, `&&`, `||`, `|`) to inspect every invoked command.
@@ -281,38 +355,26 @@ pub fn classify_reload_cmd(cmd: &str) -> HookTrustLevel {
     }
 
     // Green allowlist requires a single simple command without shell metacharacters.
-    let has_shell_meta = trimmed.contains(';')
-        || trimmed.contains('&')
-        || trimmed.contains('|')
-        || trimmed.contains('<')
-        || trimmed.contains('$')
-        || trimmed.contains('(')
-        || trimmed.contains(')')
-        || trimmed.contains('\\');
     if !has_shell_meta {
-        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-        let is_green = match tokens.as_slice() {
-            ["pkill", sig, target, ..]
+        let mut tokens = trimmed.split_whitespace();
+        let t0 = tokens.next();
+        let t1 = tokens.next();
+        let t2 = tokens.next();
+        let is_green = match (t0, t1, t2) {
+            (Some("pkill" | "killall"), Some(sig), Some(target))
                 if matches!(
-                    *sig,
+                    sig,
                     "-USR1" | "-USR2" | "-HUP" | "-SIGUSR1" | "-SIGUSR2" | "-SIGHUP"
                 ) && !target.is_empty() =>
             {
                 true
             }
-            ["killall", sig, target, ..]
-                if matches!(
-                    *sig,
-                    "-USR1" | "-USR2" | "-HUP" | "-SIGUSR1" | "-SIGUSR2" | "-SIGHUP"
-                ) && !target.is_empty() =>
-            {
-                true
-            }
-            [
-                "hyprctl" | "swaymsg" | "makoctl" | "dunstctl" | "i3-msg",
-                "reload",
-            ] => true,
-            ["kitten", "@", ..] => tokens.len() >= 3,
+            (
+                Some("hyprctl" | "swaymsg" | "makoctl" | "dunstctl" | "i3-msg"),
+                Some("reload"),
+                None,
+            ) => true,
+            (Some("kitten"), Some("@"), Some(_)) => true,
             _ => false,
         };
         if is_green {

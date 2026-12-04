@@ -7,7 +7,6 @@ use crate::config::WallpaperBackend;
 use crate::core::GeneratedPalette;
 use crate::error::Result;
 use crate::i18n::get_translations;
-use crate::template::TemplateEngine;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl AppState {
@@ -202,7 +201,12 @@ impl AppState {
 
         #[cfg(feature = "images")]
         {
+            self.monitor_palettes.clear();
             let palette = GeneratedPalette::from_image_path(&path)?;
+            if let Some(hash) = crate::config::AppStateCache::compute_hash(&path) {
+                self.monitor_palettes
+                    .insert(path.clone(), (hash, palette.clone()));
+            }
             let path_str = path.display().to_string();
             self.palette = Some(palette);
             self.wallpaper_path = Some(path_str);
@@ -231,18 +235,38 @@ impl AppState {
         self.config.primary_monitor = Some(name.clone());
 
         #[cfg(feature = "images")]
-        match GeneratedPalette::from_image_path(&path) {
-            Ok(palette) => {
-                self.wallpaper_path = Some(path.display().to_string());
-                self.custom_seed_color = None;
-                self.palette = Some(palette);
-                self.set_status(format!("{} {}", t.status_monitor_switched, name), false);
-            }
-            Err(e) => {
-                self.set_status(
-                    format!("{} ({}): {}", t.wallpaper_error_decode, name, e),
-                    true,
-                );
+        {
+            let current_hash = crate::config::AppStateCache::compute_hash(&path);
+            let cached_palette = current_hash.as_deref().and_then(|hash| {
+                self.monitor_palettes
+                    .get(&path)
+                    .filter(|(saved_hash, _)| saved_hash == hash)
+                    .map(|(_, pal)| pal.clone())
+            });
+
+            let palette_res = match cached_palette {
+                Some(pal) => Ok(pal),
+                None => GeneratedPalette::from_image_path(&path).inspect(|pal| {
+                    if let Some(hash) = current_hash.clone() {
+                        self.monitor_palettes
+                            .insert(path.clone(), (hash, pal.clone()));
+                    }
+                }),
+            };
+
+            match palette_res {
+                Ok(palette) => {
+                    self.wallpaper_path = Some(path.display().to_string());
+                    self.custom_seed_color = None;
+                    self.palette = Some(palette);
+                    self.set_status(format!("{} {}", t.status_monitor_switched, name), false);
+                }
+                Err(e) => {
+                    self.set_status(
+                        format!("{} ({}): {}", t.wallpaper_error_decode, name, e),
+                        true,
+                    );
+                }
             }
         }
 
@@ -351,8 +375,21 @@ impl AppState {
             ));
         };
 
-        let engine = TemplateEngine::new();
         let is_dark = self.is_dark_mode();
+        let ctx = self.template_engine.build_context(palette, is_dark);
+        let default_tpl_dir = if self.custom_templates_dir.is_none() {
+            AppPaths::templates_dir().ok()
+        } else {
+            None
+        };
+        let effective_tpl_dir = self
+            .custom_templates_dir
+            .as_deref()
+            .or(default_tpl_dir.as_deref());
+        let safety_ctx = crate::template::rules::PathSafetyContext::resolve_with_templates_dir(
+            effective_tpl_dir,
+        )
+        .ok();
         let mut rule_errors = Vec::new();
 
         // 1. Render and apply each enabled program, collecting any failures without short-circuiting
@@ -360,24 +397,14 @@ impl AppState {
             if prog.enabled
                 && let Some(ref rule) = prog.rule
             {
-                let res = if let Some(ref tpl_dir) = self.custom_templates_dir {
-                    rule.apply_with_hook_detached_from(
-                        &engine,
-                        palette,
-                        is_dark,
-                        self.config.create_backups,
-                        prog.hook_enabled,
-                        Some(tpl_dir.as_path()),
-                    )
-                } else {
-                    rule.apply_with_hook_detached(
-                        &engine,
-                        palette,
-                        is_dark,
-                        self.config.create_backups,
-                        prog.hook_enabled,
-                    )
-                };
+                let res = rule.apply_with_hook_detached_with_context(
+                    &self.template_engine,
+                    &ctx,
+                    self.config.create_backups,
+                    prog.hook_enabled,
+                    effective_tpl_dir,
+                    safety_ctx.as_ref(),
+                );
                 if let Err(err) = res {
                     rule_errors.push(format!("{}: {}", prog.name, err));
                 }

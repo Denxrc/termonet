@@ -34,6 +34,20 @@ impl RgbColor {
         std::str::from_utf8(&bytes).unwrap_or("#000000").to_string()
     }
 
+    /// Formats the color as a 6-character lowercase HEX string without a leading hash (e.g. "1a2b3c").
+    #[must_use]
+    pub fn to_hex_stripped(&self) -> String {
+        let bytes = [
+            HEX_DIGITS[(self.r >> 4) as usize],
+            HEX_DIGITS[(self.r & 0xf) as usize],
+            HEX_DIGITS[(self.g >> 4) as usize],
+            HEX_DIGITS[(self.g & 0xf) as usize],
+            HEX_DIGITS[(self.b >> 4) as usize],
+            HEX_DIGITS[(self.b & 0xf) as usize],
+        ];
+        std::str::from_utf8(&bytes).unwrap_or("000000").to_string()
+    }
+
     /// Parses an sRGB color from a HEX string (e.g. "#1a2b3c", "1a2b3c", "#abc", "abc", "0x1a2b3c").
     pub fn from_hex(s: &str) -> crate::error::Result<Self> {
         let trimmed = s.trim();

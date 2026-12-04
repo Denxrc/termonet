@@ -6,6 +6,8 @@ mod tests;
 mod views;
 
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::RwLock;
 
 use minijinja::{Environment, UndefinedBehavior, Value};
@@ -14,14 +16,38 @@ use crate::core::GeneratedPalette;
 use crate::error::{Result, TermonetError};
 
 use filters::register_filters;
-use views::{MaterialSchemeView, RgbColorView, TemplateContext, TerminalPaletteView};
+use views::PaletteContextObject;
 
 const MAX_CACHED_TEMPLATES: usize = 512;
 
+fn hash_template_source(source: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    source.len().hash(&mut hasher);
+    source.hash(&mut hasher);
+    hasher.finish()
+}
+
 struct TemplateCache {
     env: Environment<'static>,
-    keys: HashMap<String, String>,
+    /// Maps `(source_hash)` -> cached template IDs stored inside `env`, avoiding a duplicate
+    /// copy of the full template source string while verifying exact equality via `tmpl.source()`.
+    buckets: HashMap<u64, Vec<String>>,
+    cached_count: usize,
     next_id: u64,
+}
+
+impl TemplateCache {
+    fn find_compiled(&self, hash: u64, source: &str) -> Option<minijinja::Template<'_, '_>> {
+        let keys = self.buckets.get(&hash)?;
+        for key in keys {
+            if let Ok(tmpl) = self.env.get_template(key)
+                && tmpl.source() == source
+            {
+                return Some(tmpl);
+            }
+        }
+        None
+    }
 }
 
 /// Thread-safe wrapper around `minijinja::Environment` configured with Termonet helpers.
@@ -40,10 +66,18 @@ impl TemplateEngine {
         Self {
             cache: RwLock::new(TemplateCache {
                 env,
-                keys: HashMap::new(),
+                buckets: HashMap::new(),
+                cached_count: 0,
                 next_id: 0,
             }),
         }
+    }
+
+    /// Builds a reusable lazy MiniJinja context `Value` for a `(palette, is_dark)` pair.
+    /// Build once per apply batch and share across all program templates.
+    #[must_use]
+    pub fn build_context(&self, palette: &GeneratedPalette, is_dark: bool) -> Value {
+        PaletteContextObject::from_palette(palette, is_dark)
     }
 
     /// Validates MiniJinja template syntax without rendering it.
@@ -62,57 +96,16 @@ impl TemplateEngine {
         Ok(())
     }
 
-    /// Renders a template string in-memory using the provided palette and active theme mode.
+    /// Renders a template string in-memory using a pre-built MiniJinja context `Value`.
     ///
     /// # Errors
     /// Returns `TermonetError::Template` if rendering or template parsing fails.
-    pub fn render_string(
-        &self,
-        template_source: &str,
-        palette: &GeneratedPalette,
-        is_dark: bool,
-    ) -> Result<String> {
-        let light_val = Value::from(minijinja::value::Serde(MaterialSchemeView::from(
-            &palette.light,
-        )));
-        let dark_val = Value::from(minijinja::value::Serde(MaterialSchemeView::from(
-            &palette.dark,
-        )));
-        let active_val = if is_dark {
-            dark_val.clone()
-        } else {
-            light_val.clone()
-        };
-
-        let term_dark_val = Value::from(minijinja::value::Serde(TerminalPaletteView::from(
-            &palette.terminal,
-        )));
-        let term_light_val = Value::from(minijinja::value::Serde(TerminalPaletteView::from(
-            &palette.terminal_light,
-        )));
-        let active_term_val = if is_dark {
-            term_dark_val.clone()
-        } else {
-            term_light_val.clone()
-        };
-
-        let ctx = Value::from(minijinja::value::Serde(TemplateContext {
-            seed_color: Value::from(minijinja::value::Serde(RgbColorView::from(
-                palette.seed_color,
-            ))),
-            light: light_val,
-            dark: dark_val,
-            active: active_val.clone(),
-            theme: active_val,
-            terminal: active_term_val,
-            terminal_dark: term_dark_val,
-            terminal_light: term_light_val,
-        }));
+    pub fn render_string_with_context(&self, template_source: &str, ctx: &Value) -> Result<String> {
+        let source_hash = hash_template_source(template_source);
 
         // Fast read path when template is already compiled and cached
         if let Ok(read_guard) = self.cache.read()
-            && let Some(key) = read_guard.keys.get(template_source)
-            && let Ok(tmpl) = read_guard.env.get_template(key)
+            && let Some(tmpl) = read_guard.find_compiled(source_hash, template_source)
         {
             return tmpl
                 .render(ctx)
@@ -124,26 +117,50 @@ impl TemplateEngine {
             .cache
             .write()
             .map_err(|e| TermonetError::Template(format!("Template cache lock poisoned: {e}")))?;
-        if !write_guard.keys.contains_key(template_source) {
-            if write_guard.keys.len() >= MAX_CACHED_TEMPLATES {
-                write_guard.keys.clear();
-                write_guard.env.clear_templates();
-            }
-            let key = format!("t_{}", write_guard.next_id);
-            write_guard.next_id += 1;
-            write_guard
-                .env
-                .add_template_owned(key.clone(), template_source.to_string())
-                .map_err(|e| TermonetError::Template(e.to_string()))?;
-            write_guard.keys.insert(template_source.to_string(), key);
+        if let Some(tmpl) = write_guard.find_compiled(source_hash, template_source) {
+            return tmpl
+                .render(ctx)
+                .map_err(|e| TermonetError::Template(e.to_string()));
         }
-        let key = &write_guard.keys[template_source];
+
+        if write_guard.cached_count >= MAX_CACHED_TEMPLATES {
+            write_guard.buckets.clear();
+            write_guard.env.clear_templates();
+            write_guard.cached_count = 0;
+        }
+        let key = format!("t_{}", write_guard.next_id);
+        write_guard.next_id += 1;
+        write_guard
+            .env
+            .add_template_owned(key.clone(), template_source.to_string())
+            .map_err(|e| TermonetError::Template(e.to_string()))?;
+        write_guard
+            .buckets
+            .entry(source_hash)
+            .or_default()
+            .push(key.clone());
+        write_guard.cached_count += 1;
+
         let tmpl = write_guard
             .env
-            .get_template(key)
+            .get_template(&key)
             .map_err(|e| TermonetError::Template(e.to_string()))?;
         tmpl.render(ctx)
             .map_err(|e| TermonetError::Template(e.to_string()))
+    }
+
+    /// Renders a template string in-memory using the provided palette and active theme mode.
+    ///
+    /// # Errors
+    /// Returns `TermonetError::Template` if rendering or template parsing fails.
+    pub fn render_string(
+        &self,
+        template_source: &str,
+        palette: &GeneratedPalette,
+        is_dark: bool,
+    ) -> Result<String> {
+        let ctx = self.build_context(palette, is_dark);
+        self.render_string_with_context(template_source, &ctx)
     }
 }
 

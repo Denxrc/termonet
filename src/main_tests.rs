@@ -86,3 +86,42 @@ fn test_tui_launch_with_manual_wallpaper_sets_images_disabled_status() {
 
     let _ = std::fs::remove_file(&temp_file);
 }
+
+#[cfg(all(feature = "tui", feature = "images"))]
+#[test]
+fn test_load_tui_palette_with_cache_hit_and_stale_invalidation() {
+    let temp_file = std::env::temp_dir().join(format!(
+        "termonet_main_cache_hit_{}.png",
+        std::process::id()
+    ));
+    // Non-image payload proves cache hit avoids invoking the image decoder
+    std::fs::write(&temp_file, b"not-a-valid-png-payload").unwrap();
+
+    let current_hash = termonet::config::AppStateCache::compute_hash(&temp_file).unwrap();
+    let cache = termonet::config::AppStateCache {
+        last_wallpaper_path: Some(temp_file.display().to_string()),
+        last_wallpaper_hash: Some(current_hash),
+        last_seed_color: Some("#112233".to_string()),
+        ..Default::default()
+    };
+
+    let (pal, hash) = load_tui_palette_with_cache(&temp_file, Some(&cache))
+        .expect("matching fingerprint should hit seed color cache without decoding");
+    assert_eq!(
+        pal.seed_color,
+        termonet::core::RgbColor::new(0x11, 0x22, 0x33)
+    );
+    assert_eq!(hash.as_deref(), cache.last_wallpaper_hash.as_deref());
+
+    // Stale hash must invalidate cache and fall back to image decoding (which rejects invalid PNG)
+    let stale_cache = termonet::config::AppStateCache {
+        last_wallpaper_hash: Some("0:0:0".to_string()),
+        ..cache
+    };
+    assert!(
+        load_tui_palette_with_cache(&temp_file, Some(&stale_cache)).is_err(),
+        "stale cache hash must not bypass image decoding"
+    );
+
+    let _ = std::fs::remove_file(&temp_file);
+}

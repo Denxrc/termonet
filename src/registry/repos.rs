@@ -266,6 +266,10 @@ impl<T: RegistryTransport> RegistryService<T> {
     /// Syncs indexes only if no cached manifest exists yet for enabled repositories.
     pub fn sync_indexes_if_empty(&self) -> Result<Vec<String>> {
         let (repos, _) = self.load_repos()?;
+        self.sync_indexes_if_empty_for(&repos)
+    }
+
+    pub(super) fn sync_indexes_if_empty_for(&self, repos: &[RepoConfig]) -> Result<Vec<String>> {
         let has_any_cache = repos
             .iter()
             .filter(|r| r.enabled)

@@ -200,19 +200,24 @@ pub fn parse_awww_or_swww_output(raw: &str) -> HashMap<String, PathBuf> {
                 .unwrap_or(after);
             (true, mon.to_string())
         } else {
-            let parts: Vec<&str> = prefix.split(':').map(str::trim).collect();
-            let is_geometry = parts.get(1).is_some_and(|p| {
+            let mut parts = prefix.split(':').map(str::trim);
+            let first = parts.next().unwrap_or("");
+            let second = parts.next();
+            let has_third = parts.next().is_some();
+            let is_geometry = second.is_some_and(|p| {
                 p.contains(',')
                     || p.contains("scale")
                     || (p.contains('x')
                         && p.split('x')
                             .all(|s| s.trim().chars().any(|c| c.is_ascii_digit())))
             });
-            if parts.len() >= 3 && !is_geometry && !parts[1].is_empty() {
-                (false, parts[1].to_string())
-            } else if let Some(first) = parts.first()
-                && !first.is_empty()
+            if has_third
+                && !is_geometry
+                && let Some(sec) = second
+                && !sec.is_empty()
             {
+                (false, sec.to_string())
+            } else if !first.is_empty() {
                 (true, first.to_string())
             } else {
                 continue;

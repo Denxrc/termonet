@@ -71,15 +71,36 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
 
     frame.render_widget(Paragraph::new(Line::from(header_spans)), chunks[0]);
 
+    let inner_height = chunks[1].height.saturating_sub(2);
+    let cursor_row = (state.selected_program_idx as u16).saturating_mul(2);
+    let scroll_y = if inner_height > 0 && cursor_row.saturating_add(1) >= inner_height {
+        cursor_row.saturating_add(2).saturating_sub(inner_height)
+    } else {
+        0
+    };
+
     let mut program_lines = Vec::new();
-    if state.programs.is_empty() {
+    let effective_scroll = if state.programs.is_empty() {
         program_lines.push(Line::raw(""));
         program_lines.push(Line::from(vec![
             Span::raw("   "),
             Span::styled(t.programs_empty, Style::default().fg(text_muted)),
         ]));
+        scroll_y
     } else {
-        for (idx, program) in state.programs.iter().enumerate() {
+        // Render only the visible viewport slice (each program occupies 2 lines: row + spacer)
+        let first_idx = ((scroll_y / 2) as usize).min(state.programs.len());
+        let visible_items = (inner_height as usize / 2).saturating_add(2);
+        let end_idx = first_idx
+            .saturating_add(visible_items)
+            .min(state.programs.len());
+        program_lines.reserve((end_idx - first_idx) * 2);
+
+        for (idx, program) in state.programs[first_idx..end_idx]
+            .iter()
+            .enumerate()
+            .map(|(off, p)| (first_idx + off, p))
+        {
             let is_cursor = idx == state.selected_program_idx;
 
             let cursor_marker = if is_cursor {
@@ -158,15 +179,17 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
                         ));
                     }
                     if *locally_modified {
+                        row_spans.push(Span::raw("  "));
                         row_spans.push(Span::styled(
-                            format!("  {}", t.programs_badge_edited),
+                            t.programs_badge_edited,
                             Style::default().fg(Color::Yellow),
                         ));
                     }
                 }
                 Some(CatalogStatus::LocalCustom) => {
+                    row_spans.push(Span::raw("  "));
                     row_spans.push(Span::styled(
-                        format!("  {}", t.programs_badge_local),
+                        t.programs_badge_local,
                         Style::default().fg(secondary_color),
                     ));
                 }
@@ -176,14 +199,7 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
             program_lines.push(Line::from(row_spans));
             program_lines.push(Line::raw(""));
         }
-    }
-
-    let inner_height = chunks[1].height.saturating_sub(2);
-    let cursor_row = (state.selected_program_idx as u16).saturating_mul(2);
-    let scroll_y = if inner_height > 0 && cursor_row.saturating_add(1) >= inner_height {
-        cursor_row.saturating_add(2).saturating_sub(inner_height)
-    } else {
-        0
+        scroll_y % 2
     };
 
     let programs_block = Block::default()
@@ -194,7 +210,7 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
     frame.render_widget(
         Paragraph::new(program_lines)
             .block(programs_block)
-            .scroll((scroll_y, 0)),
+            .scroll((effective_scroll, 0)),
         chunks[1],
     );
 

@@ -5,9 +5,11 @@ use std::fs;
 use crate::config::{AppConfig, AppStateCache};
 use crate::error::{Result, TermonetError};
 use crate::registry::types::{
-    UpdateReport, is_version_compatible, sanitize_single_filename, validate_program_id,
+    UpdateReport, is_version_compatible_parsed, sanitize_single_filename, validate_program_id,
 };
-use crate::template::ProgramRule;
+use crate::template::{ProgramRule, TemplateEngine, rules::PathSafetyContext};
+
+use super::install::RegistryLookupIndex;
 
 use super::storage::{
     acquire_lock_file, is_entry_locally_modified, read_bytes_if_exists, remove_file_if_exists,
@@ -50,6 +52,10 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         let (repos, _) = self.load_repos()?;
         let (manifests, _) = self.load_cached_manifests(&repos);
+        let lookup =
+            RegistryLookupIndex::build(&self.current_version, &repos, &manifests, &installed)?;
+        let engine = TemplateEngine::new();
+        let safety_ctx = PathSafetyContext::resolve_current()?;
         let mut to_commit = Vec::new();
 
         for entry in &installed.installed {
@@ -58,16 +64,16 @@ impl<T: RegistryTransport> RegistryService<T> {
             {
                 continue;
             }
-            let Some(repo) = repos.iter().find(|r| r.enabled && r.name == entry.repo) else {
+            let Some(&repo) = lookup.enabled_repos_by_name.get(entry.repo.as_str()) else {
                 report.errors.push(format!(
                     "Pinned repository '{}' for '{}' is disabled or missing",
                     entry.repo, entry.id
                 ));
                 continue;
             };
-            let Some(upstream) = manifests
-                .get(&repo.name)
-                .and_then(|m| m.programs.iter().find(|p| p.id == entry.id))
+            let Some(&upstream) = lookup
+                .prog_index
+                .get(&(repo.name.as_str(), entry.id.as_str()))
             else {
                 report.errors.push(format!(
                     "Program '{}' not found in pinned repository '{}'",
@@ -76,7 +82,10 @@ impl<T: RegistryTransport> RegistryService<T> {
                 continue;
             };
 
-            match is_version_compatible(&upstream.min_termonet_version, &self.current_version) {
+            match is_version_compatible_parsed(
+                &upstream.min_termonet_version,
+                &lookup.parsed_current,
+            ) {
                 Ok(true) => {}
                 Ok(false) => {
                     report.skipped_incompatible.push(entry.id.clone());
@@ -112,7 +121,14 @@ impl<T: RegistryTransport> RegistryService<T> {
                     });
 
             let spec = format!("{}/{}", entry.repo, entry.id);
-            match self.prepare_install(&[spec], true) {
+            match self.prepare_install_with_state(
+                &[spec],
+                true,
+                &repos,
+                &lookup,
+                &engine,
+                &safety_ctx,
+            ) {
                 Ok(mut prepared) => {
                     if let Some(pkg) = prepared.pop() {
                         let new_cmd = pkg.parsed_rule.effective_reload_cmd();

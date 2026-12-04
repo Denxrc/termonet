@@ -209,7 +209,7 @@ pub fn sanitize_relative_repo_path(rel: &str) -> Result<&str> {
 
 #[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedSemver<'a> {
+pub(super) struct ParsedSemver<'a> {
     major: u64,
     minor: u64,
     patch: u64,
@@ -265,7 +265,7 @@ impl PartialOrd for ParsedSemver<'_> {
 }
 
 #[cfg(feature = "registry")]
-fn parse_semver(ver: &str) -> Result<ParsedSemver<'_>> {
+pub(super) fn parse_semver(ver: &str) -> Result<ParsedSemver<'_>> {
     let trimmed = ver.trim();
     let without_v = trimmed
         .strip_prefix('v')
@@ -329,25 +329,35 @@ pub fn is_valid_sha256_hex(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Checks whether a pre-parsed `current` semver satisfies `>= min_required`.
+#[cfg(feature = "registry")]
+pub(super) fn is_version_compatible_parsed(
+    min_required: &str,
+    current: &ParsedSemver<'_>,
+) -> Result<bool> {
+    let req = parse_semver(min_required)?;
+    Ok(*current >= req)
+}
+
 /// Checks whether `current` semver (`major.minor.patch`) satisfies `>= min_required`.
 #[cfg(feature = "registry")]
 pub fn is_version_compatible(min_required: &str, current: &str) -> Result<bool> {
-    let req = parse_semver(min_required)?;
     let cur = parse_semver(current)?;
-    Ok(cur >= req)
+    is_version_compatible_parsed(min_required, &cur)
 }
 
 /// Computes lowercase hex SHA-256 digest of a byte slice.
 #[cfg(feature = "registry")]
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
+    const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
     let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
+    let mut buf = [0u8; 64];
+    for (i, &byte) in digest.iter().enumerate() {
+        buf[i * 2] = HEX_DIGITS[(byte >> 4) as usize];
+        buf[i * 2 + 1] = HEX_DIGITS[(byte & 0x0f) as usize];
     }
-    hex
+    String::from_utf8(buf.to_vec()).unwrap_or_default()
 }
 
 #[cfg(all(test, feature = "registry"))]

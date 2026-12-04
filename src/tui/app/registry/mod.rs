@@ -18,7 +18,7 @@ use super::{AppState, WizardStep};
 use crate::i18n::get_translations;
 use crate::registry::CatalogStatus;
 #[cfg(feature = "registry")]
-use crate::registry::{AutoUpdateOutcome, RegistryOps};
+use crate::registry::RegistryOps;
 use crate::template::ProgramRule;
 
 impl AppState {
@@ -28,28 +28,42 @@ impl AppState {
         self.registry = Some(registry);
     }
 
-    /// Runs weekly auto-update at TUI startup without blocking or failing offline.
+    /// Schedules weekly auto-update to run non-blockingly on a background thread once `run_tui` starts.
+    #[cfg(feature = "registry")]
+    pub fn schedule_startup_auto_update(&mut self, now_epoch_secs: u64) {
+        self.pending_startup_auto_update = Some(now_epoch_secs);
+    }
+
+    /// Launches any scheduled startup auto-update task (non-blocking when `async_registry` is enabled).
+    pub(crate) fn trigger_scheduled_startup_auto_update(&mut self) {
+        #[cfg(feature = "registry")]
+        if let Some(now_epoch_secs) = self.pending_startup_auto_update.take() {
+            self.run_startup_auto_update(now_epoch_secs);
+        }
+    }
+
+    /// Runs weekly auto-update at TUI startup without blocking (when `async_registry` is enabled)
+    /// or blocking explicit user registry actions.
     #[cfg(feature = "registry")]
     pub fn run_startup_auto_update(&mut self, now_epoch_secs: u64) {
         let Some(ref reg) = self.registry else {
             return;
         };
-        let t = get_translations(self.config.language);
-        match reg.maybe_auto_update(&self.config, now_epoch_secs) {
-            AutoUpdateOutcome::Completed(report) if !report.updated.is_empty() => {
-                self.set_status(
-                    format!(
-                        "{} {}",
-                        t.registry_updated_success,
-                        report.updated.join(", ")
-                    ),
-                    false,
-                );
+        let config_snapshot = self.config.clone();
+        if self.async_registry {
+            if self.pending_startup_task.is_some() {
+                return;
             }
-            AutoUpdateOutcome::FailedNonFatal(warn) => {
-                self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, warn));
-            }
-            _ => {}
+            let reg_c = Arc::clone(reg);
+            let (tx, rx) = mpsc::channel();
+            self.pending_startup_task = Some(rx);
+            std::thread::spawn(move || {
+                let outcome = reg_c.maybe_auto_update(&config_snapshot, now_epoch_secs);
+                let _ = tx.send(RegistryTaskResult::StartupAutoUpdate(outcome));
+            });
+        } else {
+            let outcome = reg.maybe_auto_update(&config_snapshot, now_epoch_secs);
+            self.apply_registry_task_result(RegistryTaskResult::StartupAutoUpdate(outcome));
         }
     }
 
@@ -97,16 +111,8 @@ impl AppState {
                 return;
             };
 
-            let rules_dir = reg.rules_dir().to_path_buf();
-            let (local_rules, _) =
-                ProgramRule::load_all_with_warnings_from(Some(&rules_dir)).unwrap_or_default();
-            let mut rules_by_id: std::collections::HashMap<String, ProgramRule> = local_rules
-                .into_iter()
-                .map(|r| (r.effective_id(), r))
-                .collect();
-
-            match reg.catalog() {
-                Ok((catalog, _warnings)) => {
+            match reg.catalog_with_rules() {
+                Ok((catalog, mut rules_by_id, _warnings)) => {
                     let mut items = Vec::with_capacity(catalog.len());
                     for entry in &catalog {
                         match &entry.status {
@@ -194,12 +200,12 @@ impl AppState {
         }
     }
 
-    /// Returns whether a background worker thread is currently in flight.
+    /// Returns whether any background worker thread is currently in flight.
     #[must_use]
     pub fn has_active_background_task(&self) -> bool {
         #[cfg(feature = "registry")]
         {
-            self.pending_registry_task.is_some()
+            self.pending_registry_task.is_some() || self.pending_startup_task.is_some()
         }
         #[cfg(not(feature = "registry"))]
         {
@@ -207,30 +213,48 @@ impl AppState {
         }
     }
 
-    /// Polls any pending background registry task; returns true when state updated and needs redraw.
+    /// Polls any pending background registry tasks; returns true when state updated and needs redraw.
     pub fn poll_background_tasks(&mut self) -> bool {
         #[cfg(feature = "registry")]
         {
-            let Some(ref rx) = self.pending_registry_task else {
-                return false;
-            };
-            match rx.try_recv() {
-                Ok(res) => {
-                    self.pending_registry_task = None;
-                    self.apply_registry_task_result(res);
-                    true
+            let mut updated = false;
+
+            if let Some(ref rx) = self.pending_startup_task {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        self.pending_startup_task = None;
+                        self.apply_registry_task_result(res);
+                        updated = true;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.pending_startup_task = None;
+                        updated = true;
+                    }
+                    Err(TryRecvError::Empty) => {}
                 }
-                Err(TryRecvError::Disconnected) => {
-                    self.pending_registry_task = None;
-                    let t = get_translations(self.config.language);
-                    self.set_status(
-                        format!("{} Registry worker disconnected", t.status_error_prefix),
-                        true,
-                    );
-                    true
-                }
-                Err(TryRecvError::Empty) => false,
             }
+
+            if let Some(ref rx) = self.pending_registry_task {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        self.pending_registry_task = None;
+                        self.apply_registry_task_result(res);
+                        updated = true;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.pending_registry_task = None;
+                        let t = get_translations(self.config.language);
+                        self.set_status(
+                            format!("{} Registry worker disconnected", t.status_error_prefix),
+                            true,
+                        );
+                        updated = true;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
+            }
+
+            updated
         }
         #[cfg(not(feature = "registry"))]
         {
@@ -251,6 +275,7 @@ impl AppState {
 
         if self.async_registry {
             if self.pending_registry_task.is_some() {
+                self.set_status(t.registry_loading.to_string(), false);
                 return;
             }
             let reg_c = Arc::clone(reg);
