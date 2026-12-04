@@ -449,10 +449,33 @@ fn test_cli_hooks_execute_concurrently_and_block_red_commands() {
         comment_style: None,
     };
 
+    let a_started = temp_dir.join("a.started");
+    let b_started = temp_dir.join("b.started");
+    let a_done = temp_dir.join("a.done");
+    let b_done = temp_dir.join("b.done");
+    let red_ran = temp_dir.join("red.ran");
+
+    // Deterministic rendezvous barrier: each hook signals its start and waits for the peer's
+    // start marker before creating its done marker. Succeeds if and only if both hooks overlap
+    // concurrently, without depending on CI wall-clock timing or fsync latency.
+    let make_rendezvous = |own_start: &std::path::Path,
+                           peer_start: &std::path::Path,
+                           own_done: &std::path::Path| {
+        format!(
+            "touch \"{}\" && for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do test -f \"{}\" && touch \"{}\" && exit 0; sleep 0.05; done; exit 1",
+            own_start.display(),
+            peer_start.display(),
+            own_done.display()
+        )
+    };
+    let hook_a_cmd = make_rendezvous(&a_started, &b_started, &a_done);
+    let hook_b_cmd = make_rendezvous(&b_started, &a_started, &b_done);
+    let hook_red_cmd = format!("touch \"{}\" && sudo true", red_ran.display());
+
     let rules = vec![
-        make_rule("HookA", "a.conf", "sleep 0.15"),
-        make_rule("HookB", "b.conf", "sleep 0.15"),
-        make_rule("HookRed", "c.conf", "sudo true"),
+        make_rule("HookA", "a.conf", &hook_a_cmd),
+        make_rule("HookB", "b.conf", &hook_b_cmd),
+        make_rule("HookRed", "c.conf", &hook_red_cmd),
     ];
     let config = crate::config::AppConfig {
         enabled_programs: vec!["hooka".into(), "hookb".into(), "hookred".into()],
@@ -465,7 +488,6 @@ fn test_cli_hooks_execute_concurrently_and_block_red_commands() {
         ..Default::default()
     };
 
-    let start = std::time::Instant::now();
     let applied = run_cli_mode_with_full_context(
         &args,
         config,
@@ -475,16 +497,20 @@ fn test_cli_hooks_execute_concurrently_and_block_red_commands() {
         Some(&temp_dir),
     )
     .unwrap();
-    let elapsed = start.elapsed();
 
     assert!(applied);
     assert!(temp_dir.join("a.conf").exists());
     assert!(temp_dir.join("b.conf").exists());
     assert!(temp_dir.join("c.conf").exists());
-    // Two 150ms hooks run concurrently -> well under sequential 300ms
     assert!(
-        elapsed < std::time::Duration::from_millis(280),
-        "Expected concurrent hook execution (<280ms), took {elapsed:?}"
+        a_done.exists() && b_done.exists(),
+        "Both hooks must rendezvous concurrently (a_done={}, b_done={})",
+        a_done.exists(),
+        b_done.exists()
+    );
+    assert!(
+        !red_ran.exists(),
+        "Red hook must be blocked before spawning sh"
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
