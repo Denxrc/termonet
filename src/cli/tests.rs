@@ -744,3 +744,546 @@ fn test_cli_install_preview_displays_v2_extra_files_and_patches() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_cli_config_only_save_persists_variant_contrast_preset_and_clear() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_config_only_save_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_file = temp_dir.join("config.toml");
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    let initial = crate::config::AppConfig::default();
+    initial.save_to_path(&cfg_file).unwrap();
+
+    // 1. Save --variant vibrant --contrast -0.25 --save
+    let args_engine = CliArgs {
+        variant: Some(crate::core::SchemeVariant::Vibrant),
+        contrast: Some(-0.25),
+        save: true,
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_all_context(
+        &args_engine,
+        initial,
+        Some(Vec::new()),
+        None,
+        Some(&cfg_file),
+        None,
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+
+    let cfg1 = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(cfg1.scheme_variant, crate::core::SchemeVariant::Vibrant);
+    assert!((cfg1.contrast_level - (-0.25)).abs() < f64::EPSILON);
+    assert_eq!(cfg1.preset, None);
+
+    // 2. Save --preset catppuccin-mocha --save -> stores canonical "catppuccin"
+    let args_preset = CliArgs {
+        preset: Some(PresetArg::Named("catppuccin-mocha".to_string())),
+        save: true,
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_all_context(
+        &args_preset,
+        cfg1,
+        Some(Vec::new()),
+        None,
+        Some(&cfg_file),
+        None,
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+
+    let cfg2 = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(cfg2.preset.as_deref(), Some("catppuccin"));
+    assert_eq!(cfg2.scheme_variant, crate::core::SchemeVariant::Vibrant);
+
+    // 3. Invalid --preset nonexistent --save fails without modifying config.toml
+    let args_missing = CliArgs {
+        preset: Some(PresetArg::Named("nonexistent".to_string())),
+        save: true,
+        ..Default::default()
+    };
+    let err = run_cli_mode_with_all_context(
+        &args_missing,
+        cfg2.clone(),
+        Some(Vec::new()),
+        None,
+        Some(&cfg_file),
+        None,
+        Some(&presets_dir),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("nonexistent"),
+        "Expected unknown preset error, got: {err}"
+    );
+    let cfg_after_err = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(cfg_after_err.preset.as_deref(), Some("catppuccin"));
+
+    // 4. Clear preset via --preset none --save
+    let args_clear = CliArgs {
+        preset: Some(PresetArg::Clear),
+        save: true,
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_all_context(
+        &args_clear,
+        cfg2,
+        Some(Vec::new()),
+        None,
+        Some(&cfg_file),
+        None,
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+
+    let cfg3 = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(cfg3.preset, None);
+    assert_eq!(cfg3.scheme_variant, crate::core::SchemeVariant::Vibrant);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_apply_with_save_is_transactional_and_isolated() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_apply_save_iso_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_file = temp_dir.join("config.toml");
+    let state_file = temp_dir.join("state.toml");
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    let initial = crate::config::AppConfig {
+        tui_theme: crate::config::TuiTheme::Dark,
+        scheme_variant: crate::core::SchemeVariant::Content,
+        contrast_level: 0.0,
+        create_backups: true,
+        enabled_programs: vec!["broken".to_string()],
+        ..Default::default()
+    };
+    initial.save_to_path(&cfg_file).unwrap();
+
+    let failing_rule = crate::template::ProgramRule {
+        id: "broken".to_string(),
+        version: 1,
+        name: "Broken".to_string(),
+        template: "missing_template_xyz.tmpl".to_string(),
+        output_path: temp_dir.join("broken.conf"),
+        target_config: None,
+        import_line: None,
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: None,
+        files: vec![],
+        patches: vec![],
+    };
+
+    // 1. On rule failure with -a --variant vibrant --save, config.toml is NOT modified
+    let args_fail_save = CliArgs {
+        apply: true,
+        color: Some("#385e72".to_string()),
+        variant: Some(crate::core::SchemeVariant::Vibrant),
+        contrast: Some(0.5),
+        no_backup: true,
+        save: true,
+        ..Default::default()
+    };
+    let res = run_cli_mode_with_all_context(
+        &args_fail_save,
+        initial.clone(),
+        Some(vec![failing_rule]),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&temp_dir),
+        Some(&presets_dir),
+    );
+    assert!(res.is_err());
+
+    let after_fail = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(
+        after_fail.scheme_variant,
+        crate::core::SchemeVariant::Content
+    );
+    assert!((after_fail.contrast_level - 0.0).abs() < f64::EPSILON);
+    assert!(after_fail.create_backups);
+
+    // 2. Review Focus #2: --theme light --variant vibrant --no-backup WITHOUT --save
+    //    persists ONLY tui_theme = Light and leaves scheme_variant/create_backups untouched
+    let ok_config = crate::config::AppConfig {
+        enabled_programs: Vec::new(),
+        ..initial
+    };
+    ok_config.save_to_path(&cfg_file).unwrap();
+
+    let args_theme_oneshot = CliArgs {
+        theme: Some("light".to_string()),
+        color: Some("#385e72".to_string()),
+        variant: Some(crate::core::SchemeVariant::Vibrant),
+        contrast: Some(0.5),
+        no_backup: true,
+        save: false,
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_all_context(
+        &args_theme_oneshot,
+        ok_config,
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&temp_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+
+    let after_oneshot = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(after_oneshot.tui_theme, crate::config::TuiTheme::Light);
+    assert_eq!(
+        after_oneshot.scheme_variant,
+        crate::core::SchemeVariant::Content,
+        "One-shot --variant must not leak into config.toml during --theme auto-save"
+    );
+    assert!(
+        (after_oneshot.contrast_level - 0.0).abs() < f64::EPSILON,
+        "One-shot --contrast must not leak into config.toml during --theme auto-save"
+    );
+    assert!(
+        after_oneshot.create_backups,
+        "One-shot --no-backup must not leak into config.toml during --theme auto-save"
+    );
+
+    // 3. On successful -a --variant vibrant --contrast 0.5 --no-backup --save, settings persist
+    let args_apply_save = CliArgs {
+        apply: true,
+        force: true,
+        color: Some("#385e72".to_string()),
+        variant: Some(crate::core::SchemeVariant::Vibrant),
+        contrast: Some(0.5),
+        no_backup: true,
+        save: true,
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_all_context(
+        &args_apply_save,
+        after_oneshot,
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&temp_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+
+    let after_apply_save = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(
+        after_apply_save.scheme_variant,
+        crate::core::SchemeVariant::Vibrant
+    );
+    assert!((after_apply_save.contrast_level - 0.5).abs() < f64::EPSILON);
+    assert!(!after_apply_save.create_backups);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_apply_preset_works_without_images_and_invalidates_on_local_edit() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_preset_apply_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let state_file = temp_dir.join("state.toml");
+    let cfg_file = temp_dir.join("config.toml");
+    let templates_dir = temp_dir.join("templates");
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&templates_dir).unwrap();
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    let tmpl_path = templates_dir.join("app.tmpl");
+    let out_path = temp_dir.join("app.conf");
+    std::fs::write(&tmpl_path, "primary={{ active.primary.hex }}\n").unwrap();
+
+    let rule = crate::template::ProgramRule {
+        id: "demo".to_string(),
+        version: 1,
+        name: "Demo".to_string(),
+        template: "app.tmpl".to_string(),
+        output_path: out_path.clone(),
+        target_config: None,
+        import_line: None,
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: None,
+        files: vec![],
+        patches: vec![],
+    };
+
+    let config = crate::config::AppConfig {
+        enabled_programs: vec!["demo".to_string()],
+        ..Default::default()
+    };
+
+    // 1. Apply built-in `nord` preset (works even under --no-default-features)
+    let args_nord = CliArgs {
+        apply: true,
+        preset: Some(PresetArg::Named("nord".to_string())),
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_all_context(
+        &args_nord,
+        config.clone(),
+        Some(vec![rule.clone()]),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&templates_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+    let rendered_nord = std::fs::read_to_string(&out_path).unwrap();
+    assert_eq!(rendered_nord.trim(), "primary=#88c0d0");
+
+    let cache_nord = AppStateCache::load_from_path(&state_file).unwrap();
+    assert_eq!(cache_nord.last_preset.as_deref(), Some("nord"));
+    assert_eq!(
+        cache_nord.last_preset_fingerprint.as_deref(),
+        Some("builtin:nord:v1")
+    );
+
+    // 2. Second run hits cache (overwrite output with sentinel to prove cache hit skips re-render)
+    std::fs::write(&out_path, "sentinel\n").unwrap();
+    let handled = run_cli_mode_with_all_context(
+        &args_nord,
+        config.clone(),
+        Some(vec![rule.clone()]),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&templates_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+    assert_eq!(
+        std::fs::read_to_string(&out_path).unwrap(),
+        "sentinel\n",
+        "Second run with unchanged built-in preset must hit cache"
+    );
+
+    // 3. Create local custom preset and apply it
+    let local_preset_path = presets_dir.join("custom-glow.toml");
+    std::fs::write(
+        &local_preset_path,
+        concat!(
+            "version = 1\n",
+            "name = \"Custom Glow\"\n",
+            "seed = \"#ff5500\"\n",
+            "[dark]\n",
+            "primary = \"#112233\"\n",
+        ),
+    )
+    .unwrap();
+
+    // Verify handle_list_presets_from lists both built-in and local presets
+    let listed = handle_list_presets_from(Some(&presets_dir));
+    assert!(listed.contains("nord"));
+    assert!(listed.contains("custom-glow"));
+    assert!(listed.contains("[local]"));
+
+    let args_local = CliArgs {
+        apply: true,
+        preset: Some(PresetArg::Named("custom-glow".to_string())),
+        ..Default::default()
+    };
+    run_cli_mode_with_all_context(
+        &args_local,
+        config.clone(),
+        Some(vec![rule.clone()]),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&templates_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&out_path).unwrap().trim(),
+        "primary=#112233"
+    );
+    let fp1 = AppStateCache::load_from_path(&state_file)
+        .unwrap()
+        .last_preset_fingerprint
+        .unwrap();
+
+    // 4. Cache hit on unchanged local preset
+    std::fs::write(&out_path, "sentinel-local\n").unwrap();
+    run_cli_mode_with_all_context(
+        &args_local,
+        config.clone(),
+        Some(vec![rule.clone()]),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&templates_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&out_path).unwrap(),
+        "sentinel-local\n"
+    );
+
+    // 5. Review Focus #3: Editing local .toml content invalidates cache without --force
+    std::fs::write(
+        &local_preset_path,
+        concat!(
+            "version = 1\n",
+            "name = \"Custom Glow\"\n",
+            "seed = \"#ff5500\"\n",
+            "[dark]\n",
+            "primary = \"#445566\"\n",
+        ),
+    )
+    .unwrap();
+    run_cli_mode_with_all_context(
+        &args_local,
+        config,
+        Some(vec![rule]),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&templates_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&out_path).unwrap().trim(),
+        "primary=#445566",
+        "Edited local preset file must invalidate state cache and re-apply"
+    );
+    let fp2 = AppStateCache::load_from_path(&state_file)
+        .unwrap()
+        .last_preset_fingerprint
+        .unwrap();
+    assert_ne!(fp1, fp2);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_active_config_preset_conflicts_with_variant_unless_overridden() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_preset_conflict_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_file = temp_dir.join("config.toml");
+    let state_file = temp_dir.join("state.toml");
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    let config = crate::config::AppConfig {
+        preset: Some("nord".to_string()),
+        enabled_programs: Vec::new(),
+        ..Default::default()
+    };
+    config.save_to_path(&cfg_file).unwrap();
+
+    // 1. Active config.preset + --variant vibrant -a -> Err(Config)
+    let args_conflict = CliArgs {
+        apply: true,
+        variant: Some(crate::core::SchemeVariant::Vibrant),
+        ..Default::default()
+    };
+    let err = run_cli_mode_with_all_context(
+        &args_conflict,
+        config.clone(),
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&temp_dir),
+        Some(&presets_dir),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, crate::error::TermonetError::Config(_)),
+        "Expected Config error, got: {err:?}"
+    );
+    assert!(
+        err.to_string().contains("nord") && err.to_string().contains("--preset none"),
+        "Expected error naming active preset and --preset none, got: {err}"
+    );
+
+    // 2. --preset none --variant vibrant -c #385e72 -a succeeds without mutating config.preset
+    let args_clear_override = CliArgs {
+        apply: true,
+        preset: Some(PresetArg::Clear),
+        color: Some("#385e72".to_string()),
+        variant: Some(crate::core::SchemeVariant::Vibrant),
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_all_context(
+        &args_clear_override,
+        config.clone(),
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&temp_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+
+    let cfg_after_clear = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(cfg_after_clear.preset.as_deref(), Some("nord"));
+    let cache = AppStateCache::load_from_path(&state_file).unwrap();
+    assert_eq!(cache.last_preset, None);
+    assert_eq!(
+        cache.last_scheme_variant,
+        Some(crate::core::SchemeVariant::Vibrant)
+    );
+
+    // 3. -c #385e72 --variant vibrant -a overrides config.preset without mutating config.toml
+    let args_color_override = CliArgs {
+        apply: true,
+        force: true,
+        color: Some("#385e72".to_string()),
+        variant: Some(crate::core::SchemeVariant::Expressive),
+        ..Default::default()
+    };
+    let handled = run_cli_mode_with_all_context(
+        &args_color_override,
+        config,
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&temp_dir),
+        Some(&presets_dir),
+    )
+    .unwrap();
+    assert!(handled);
+
+    let cfg_after_color = crate::config::AppConfig::load_from_path(&cfg_file).unwrap();
+    assert_eq!(cfg_after_color.preset.as_deref(), Some("nord"));
+    let cache2 = AppStateCache::load_from_path(&state_file).unwrap();
+    assert_eq!(cache2.last_preset, None);
+    assert_eq!(
+        cache2.last_scheme_variant,
+        Some(crate::core::SchemeVariant::Expressive)
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

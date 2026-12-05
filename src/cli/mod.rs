@@ -89,7 +89,21 @@ fn resolve_configured_wallpaper(
     }
 }
 
-/// Executes headless apply without TUI if `--apply`, `--toggle-theme`, or `--theme` is passed.
+/// Formats the list of available built-in and local presets from `presets_dir`.
+#[must_use]
+pub fn handle_list_presets_from(presets_dir: Option<&std::path::Path>) -> String {
+    let (presets, warnings) = crate::core::presets::list_presets_from(presets_dir);
+    crate::core::presets::format_preset_list(&presets, &warnings)
+}
+
+/// Prints all available built-in and local presets to stdout.
+pub fn handle_list_presets() -> crate::error::Result<()> {
+    let presets_dir = crate::config::AppPaths::presets_dir().ok();
+    print!("{}", handle_list_presets_from(presets_dir.as_deref()));
+    Ok(())
+}
+
+/// Executes headless apply without TUI if `--apply`, `--toggle-theme`, `--theme`, or `--save` is passed.
 /// Returns `Ok(true)` if headless mode was executed, `Ok(false)` if interactive TUI should proceed.
 pub fn run_cli_mode(args: &CliArgs) -> crate::error::Result<bool> {
     let config = crate::config::AppConfig::load()?.unwrap_or_default();
@@ -165,13 +179,142 @@ pub fn run_cli_mode_with_context(
 /// Headless execution with configurable rules, state, config, and templates directory overrides.
 pub fn run_cli_mode_with_full_context(
     args: &CliArgs,
-    mut config: crate::config::AppConfig,
+    config: crate::config::AppConfig,
     custom_rules: Option<Vec<crate::template::ProgramRule>>,
     custom_state_file: Option<&std::path::Path>,
     custom_config_file: Option<&std::path::Path>,
     custom_templates_dir: Option<&std::path::Path>,
 ) -> crate::error::Result<bool> {
-    if !args.apply && !args.toggle_theme && args.theme.is_none() {
+    run_cli_mode_with_all_context(
+        args,
+        config,
+        custom_rules,
+        custom_state_file,
+        custom_config_file,
+        custom_templates_dir,
+        None,
+    )
+}
+
+fn handle_config_only_save(
+    args: &CliArgs,
+    mut config: crate::config::AppConfig,
+    custom_config_file: Option<&std::path::Path>,
+    effective_presets_dir: Option<&std::path::Path>,
+) -> crate::error::Result<bool> {
+    if args.no_backup && args.backup {
+        return Err(crate::error::TermonetError::Config(
+            "Options '--backup' and '--no-backup' cannot be combined".to_string(),
+        ));
+    }
+
+    if args.wallpaper.is_some() || args.color.is_some() {
+        return Err(crate::error::TermonetError::Config(
+            "One-shot '-w/--wallpaper' and '-c/--color' cannot be used with config-only '--save' (pass '-a/--apply' to apply them)"
+                .to_string(),
+        ));
+    }
+
+    if matches!(args.preset, Some(PresetArg::Named(_)))
+        && (args.variant.is_some() || args.contrast.is_some())
+    {
+        return Err(crate::error::TermonetError::Config(
+            "Options '--variant' and '--contrast' cannot be combined with a named '--preset'"
+                .to_string(),
+        ));
+    }
+
+    let has_saveable = args.variant.is_some()
+        || args.contrast.is_some()
+        || args.preset.is_some()
+        || args.backup
+        || args.no_backup;
+    if !has_saveable {
+        return Err(crate::error::TermonetError::Config(
+            "Option '--save' requires at least one persistent setting (--variant, --contrast, --preset, --backup, --no-backup, --theme, or --toggle-theme)"
+                .to_string(),
+        ));
+    }
+
+    let validated_contrast = args
+        .contrast
+        .map(crate::core::PaletteOptions::validate_contrast)
+        .transpose()?;
+
+    let resolved_preset_update = match args.preset {
+        Some(PresetArg::Named(ref name)) => {
+            let resolved = crate::core::presets::resolve_preset_from(name, effective_presets_dir)?;
+            Some(Some(resolved.info.id))
+        }
+        Some(PresetArg::Clear) => Some(None),
+        None => None,
+    };
+
+    let mut saved_items: Vec<String> = Vec::new();
+    if let Some(variant) = args.variant {
+        config.scheme_variant = variant;
+        saved_items.push(format!("scheme_variant = {variant}"));
+    }
+    if let Some(contrast) = validated_contrast {
+        config.contrast_level = contrast;
+        saved_items.push(format!("contrast_level = {contrast}"));
+    }
+    if let Some(preset_update) = resolved_preset_update {
+        match preset_update {
+            Some(ref id) => saved_items.push(format!("preset = {id}")),
+            None => saved_items.push("preset = none".to_string()),
+        }
+        config.preset = preset_update;
+    }
+    if args.no_backup {
+        config.create_backups = false;
+        saved_items.push("create_backups = false".to_string());
+    } else if args.backup {
+        config.create_backups = true;
+        saved_items.push("create_backups = true".to_string());
+    }
+
+    persist_cli_config(true, &config, custom_config_file)?;
+    println!("Saved configuration: {}", saved_items.join(", "));
+
+    if (args.variant.is_some() || args.contrast.is_some())
+        && let Some(ref active_preset) = config.preset
+    {
+        println!(
+            "Note: preset '{active_preset}' is still active in config.toml and takes precedence over dynamic Material 3 options. Clear it with `termonet --preset none --save`."
+        );
+    }
+
+    Ok(true)
+}
+
+/// Headless execution with configurable rules, state, config, templates, and presets directory overrides.
+pub fn run_cli_mode_with_all_context(
+    args: &CliArgs,
+    config: crate::config::AppConfig,
+    custom_rules: Option<Vec<crate::template::ProgramRule>>,
+    custom_state_file: Option<&std::path::Path>,
+    custom_config_file: Option<&std::path::Path>,
+    custom_templates_dir: Option<&std::path::Path>,
+    custom_presets_dir: Option<&std::path::Path>,
+) -> crate::error::Result<bool> {
+    let default_presets_dir = if custom_presets_dir.is_none() {
+        crate::config::AppPaths::presets_dir().ok()
+    } else {
+        None
+    };
+    let effective_presets_dir = custom_presets_dir.or(default_presets_dir.as_deref());
+
+    let is_apply_mode = args.apply || args.toggle_theme || args.theme.is_some();
+    if !is_apply_mode {
+        if args.save {
+            return handle_config_only_save(
+                args,
+                config,
+                custom_config_file,
+                effective_presets_dir,
+            );
+        }
         return Ok(false);
     }
 
@@ -181,10 +324,58 @@ pub fn run_cli_mode_with_full_context(
         ));
     }
 
-    if args.no_backup {
-        config.create_backups = false;
+    let effective_create_backups = if args.no_backup {
+        false
     } else if args.backup {
-        config.create_backups = true;
+        true
+    } else {
+        config.create_backups
+    };
+
+    let validated_cli_contrast = args
+        .contrast
+        .map(crate::core::PaletteOptions::validate_contrast)
+        .transpose()?;
+    let palette_options = crate::core::PaletteOptions::normalized(
+        args.variant.unwrap_or(config.scheme_variant),
+        validated_cli_contrast.unwrap_or(config.contrast_level),
+    )?;
+
+    let effective_preset: Option<String> = if args.color.is_some() || args.wallpaper.is_some() {
+        None
+    } else {
+        match args.preset {
+            Some(PresetArg::Named(ref name)) => Some(name.clone()),
+            Some(PresetArg::Clear) => None,
+            None => config.preset.clone(),
+        }
+    };
+
+    if let Some(ref active_preset) = effective_preset
+        && (args.variant.is_some() || args.contrast.is_some())
+    {
+        return Err(crate::error::TermonetError::Config(format!(
+            "Preset '{active_preset}' is active in config.toml and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options."
+        )));
+    }
+
+    // Isolate transactional persistence so one-shot CLI overrides never leak into config.toml
+    let mut persisted_config = config.clone();
+    if args.save {
+        if let Some(variant) = args.variant {
+            persisted_config.scheme_variant = variant;
+        }
+        if let Some(contrast) = validated_cli_contrast {
+            persisted_config.contrast_level = contrast;
+        }
+        if matches!(args.preset, Some(PresetArg::Clear)) {
+            persisted_config.preset = None;
+        }
+        if args.no_backup {
+            persisted_config.create_backups = false;
+        } else if args.backup {
+            persisted_config.create_backups = true;
+        }
     }
 
     let state_path_owned = match custom_state_file {
@@ -227,7 +418,7 @@ pub fn run_cli_mode_with_full_context(
                 )));
             }
         };
-        config.tui_theme = if dark {
+        persisted_config.tui_theme = if dark {
             crate::config::TuiTheme::Dark
         } else {
             crate::config::TuiTheme::Light
@@ -238,7 +429,7 @@ pub fn run_cli_mode_with_full_context(
             .last_is_dark
             .unwrap_or_else(|| config.tui_theme.is_dark());
         let new_is_dark = !current_is_dark;
-        config.tui_theme = if new_is_dark {
+        persisted_config.tui_theme = if new_is_dark {
             crate::config::TuiTheme::Dark
         } else {
             crate::config::TuiTheme::Light
@@ -248,8 +439,11 @@ pub fn run_cli_mode_with_full_context(
         (config.tui_theme.is_dark(), false)
     };
 
+    let should_persist = theme_modified || args.save;
+
     #[cfg(feature = "images")]
     let mut wallpaper_path_buf: Option<PathBuf> = None;
+    let mut preset_cache_meta: Option<(String, String)> = None;
     let fallback_wall_buf: Option<PathBuf> = cache.last_wallpaper_path.as_ref().map(PathBuf::from);
     // Compute cached wallpaper fingerprint lazily only when --toggle-theme / --theme reuses cached seed
     let cached_wallpaper_unchanged = || match (
@@ -262,19 +456,56 @@ pub fn run_cli_mode_with_full_context(
         (None, _) => true,
         (Some(_), None) => false,
     };
+
     // 2. Resolve Palette and CacheSource (checking cache before expensive image decoding)
-    let (palette, source) = if let Some(ref hex_str) = args.color {
+    let (palette, source) = if let Some(ref preset_name) = effective_preset {
+        let resolved =
+            crate::core::presets::resolve_preset_from(preset_name, effective_presets_dir)?;
+        if args.save && matches!(args.preset, Some(PresetArg::Named(_))) {
+            persisted_config.preset = Some(resolved.info.id.clone());
+        }
+        let (preset_id, preset_fp) =
+            preset_cache_meta.insert((resolved.info.id, resolved.fingerprint));
+        let src = crate::config::CacheSource::Preset {
+            name: preset_id.as_str(),
+            fingerprint: preset_fp.as_str(),
+        };
+        if !args.force
+            && cache.is_up_to_date_with_options(
+                &src,
+                is_dark,
+                config_fp.as_deref(),
+                palette_options,
+            )
+        {
+            persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+            println!("Theme is already up to date with preset: {preset_id}");
+            return Ok(true);
+        }
+        (resolved.palette, src)
+    } else if let Some(ref hex_str) = args.color {
         let rgb = crate::core::RgbColor::from_hex(hex_str)?;
         let src = crate::config::CacheSource::Color(rgb);
-        if !args.force && cache.is_up_to_date_with_config(&src, is_dark, config_fp.as_deref()) {
-            persist_cli_config(theme_modified, &config, custom_config_file)?;
+        if !args.force
+            && cache.is_up_to_date_with_options(
+                &src,
+                is_dark,
+                config_fp.as_deref(),
+                palette_options,
+            )
+        {
+            persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
             println!("Theme is already up to date.");
             return Ok(true);
         }
-        let palette = crate::core::GeneratedPalette::from_seed_color(rgb.into());
+        let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
+            rgb.into(),
+            palette_options,
+        );
         (palette, src)
     } else if (args.toggle_theme || args.theme.is_some())
         && args.wallpaper.is_none()
+        && cache.last_preset.is_none()
         && let Some(ref cached_hex) = cache.last_seed_color
         && let Ok(rgb) = crate::core::RgbColor::from_hex(cached_hex)
         && cached_wallpaper_unchanged()
@@ -283,18 +514,28 @@ pub fn run_cli_mode_with_full_context(
             Some(p) => crate::config::CacheSource::Wallpaper(p),
             None => crate::config::CacheSource::Color(rgb),
         };
-        if !args.force && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref()) {
-            persist_cli_config(theme_modified, &config, custom_config_file)?;
+        if !args.force
+            && cache.is_up_to_date_with_options(
+                &source,
+                is_dark,
+                config_fp.as_deref(),
+                palette_options,
+            )
+        {
+            persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
             println!("Theme is already up to date.");
             return Ok(true);
         }
-        let palette = crate::core::GeneratedPalette::from_seed_color(rgb.into());
+        let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
+            rgb.into(),
+            palette_options,
+        );
         (palette, source)
     } else {
         #[cfg(not(feature = "images"))]
         {
             return Err(crate::error::TermonetError::Config(
-                "Image palette extraction requires the 'images' feature to be enabled (use -c/--color <HEX> instead)"
+                "Image palette extraction requires the 'images' feature to be enabled (use -c/--color <HEX> or --preset <NAME> instead)"
                     .to_string(),
             ));
         }
@@ -316,9 +557,14 @@ pub fn run_cli_mode_with_full_context(
             let wp_path = wallpaper_path_buf.insert(wp).as_path();
             let source = crate::config::CacheSource::Wallpaper(wp_path);
             if !args.force
-                && cache.is_up_to_date_with_config(&source, is_dark, config_fp.as_deref())
+                && cache.is_up_to_date_with_options(
+                    &source,
+                    is_dark,
+                    config_fp.as_deref(),
+                    palette_options,
+                )
             {
-                persist_cli_config(theme_modified, &config, custom_config_file)?;
+                persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
                 println!(
                     "Theme is already up to date with active wallpaper: {}",
                     wp_path.display()
@@ -327,7 +573,10 @@ pub fn run_cli_mode_with_full_context(
             }
 
             println!("Generating Material You palette for: {}", wp_path.display());
-            let palette = crate::core::GeneratedPalette::from_image_path(wp_path)?;
+            let palette = crate::core::GeneratedPalette::from_image_path_with_options(
+                wp_path,
+                palette_options,
+            )?;
             (palette, source)
         }
     };
@@ -360,7 +609,7 @@ pub fn run_cli_mode_with_full_context(
             match rule.apply_from_templates_dir_in_batch(
                 &engine,
                 &render_ctx,
-                config.create_backups,
+                effective_create_backups,
                 effective_templates_dir,
                 safety_ctx.as_ref(),
             ) {
@@ -429,12 +678,18 @@ pub fn run_cli_mode_with_full_context(
         );
     }
 
-    // 4. Persist config changes (if --theme / --toggle-theme) and update cache only after apply succeeds
-    persist_cli_config(theme_modified, &config, custom_config_file)?;
+    // 4. Persist config changes (if --theme / --toggle-theme / --save) and update cache only after apply succeeds
+    persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
 
     let _state_lock = lock_state_file(&state_path_owned)?;
     let mut new_cache = AppStateCache::load_from_path(&state_path_owned).unwrap_or_default();
-    new_cache.update_source_with_fingerprint(&source, is_dark, &palette.seed_color, config_fp);
+    new_cache.update_source_with_options(
+        &source,
+        is_dark,
+        &palette.seed_color,
+        config_fp,
+        palette_options,
+    );
     new_cache.save_to_path(&state_path_owned)?;
 
     println!(
