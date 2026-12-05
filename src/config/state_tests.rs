@@ -16,6 +16,7 @@ fn test_state_cache_roundtrip() -> Result<()> {
         last_is_dark: Some(true),
         last_config_fingerprint: None,
         last_registry_sync_at: None,
+        ..Default::default()
     };
 
     cache.save_to_path(&file)?;
@@ -128,6 +129,7 @@ fn test_cache_invalidates_when_hash_missing_or_config_changes() {
         last_is_dark: Some(true),
         last_config_fingerprint: None,
         last_registry_sync_at: None,
+        ..Default::default()
     };
     assert!(!partial_cache.is_up_to_date(&source, true));
 
@@ -266,6 +268,158 @@ fn test_load_corrupt_state_returns_warning() -> Result<()> {
     let (cache, warning) = AppStateCache::load_with_warning_from_path(&file)?;
     assert_eq!(cache, AppStateCache::default());
     assert!(warning.is_some());
+
+    let _ = fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn test_state_cache_invalidates_on_variant_contrast_and_preset_fingerprint() -> Result<()> {
+    use crate::core::{PaletteOptions, SchemeVariant};
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_state_opts_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir)?;
+    let wall = temp_dir.join("wall.png");
+    fs::write(&wall, b"wallpaper-bytes")?;
+
+    let wall_source = CacheSource::Wallpaper(&wall);
+    let color = RgbColor::new(0x38, 0x5e, 0x72);
+    let vibrant_opts = PaletteOptions {
+        variant: SchemeVariant::Vibrant,
+        contrast_level: 0.25,
+    };
+
+    let mut cache = AppStateCache::default();
+    cache.update_source_with_options(&wall_source, true, &color, Some("fp1".into()), vibrant_opts);
+    assert!(cache.is_up_to_date_with_options(&wall_source, true, Some("fp1"), vibrant_opts));
+    assert!(!cache.is_up_to_date_with_options(
+        &wall_source,
+        true,
+        Some("fp1"),
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: 0.25,
+        }
+    ));
+    assert!(!cache.is_up_to_date_with_options(
+        &wall_source,
+        true,
+        Some("fp1"),
+        PaletteOptions {
+            variant: SchemeVariant::Vibrant,
+            contrast_level: 0.5,
+        }
+    ));
+    assert!(!cache.is_up_to_date_with_options(
+        &CacheSource::Preset {
+            name: "nord",
+            fingerprint: "builtin:nord:v1",
+        },
+        true,
+        Some("fp1"),
+        vibrant_opts
+    ));
+
+    // Normalize -0.0 contrast on update
+    cache.update_source_with_options(
+        &wall_source,
+        true,
+        &color,
+        Some("fp1".into()),
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: -0.0,
+        },
+    );
+    assert_eq!(cache.last_contrast_level, Some(0.0));
+    assert!(!cache.last_contrast_level.unwrap().is_sign_negative());
+
+    // Switch to Preset source
+    let preset_src = CacheSource::Preset {
+        name: "nord",
+        fingerprint: "local:nord:0000000000000001",
+    };
+    cache.update_source_with_options(&preset_src, true, &color, Some("fp1".into()), vibrant_opts);
+    assert_eq!(cache.last_wallpaper_path, None);
+    assert_eq!(cache.last_wallpaper_hash, None);
+    assert_eq!(cache.last_scheme_variant, None);
+    assert_eq!(cache.last_contrast_level, None);
+    assert_eq!(cache.last_preset.as_deref(), Some("nord"));
+    assert_eq!(
+        cache.last_preset_fingerprint.as_deref(),
+        Some("local:nord:0000000000000001")
+    );
+    assert!(cache.is_up_to_date_with_options(
+        &preset_src,
+        true,
+        Some("fp1"),
+        PaletteOptions::default()
+    ));
+    // Fingerprint edit invalidates preset cache
+    assert!(!cache.is_up_to_date_with_options(
+        &CacheSource::Preset {
+            name: "nord",
+            fingerprint: "local:nord:0000000000000002",
+        },
+        true,
+        Some("fp1"),
+        PaletteOptions::default()
+    ));
+    // Preset name change invalidates cache
+    assert!(!cache.is_up_to_date_with_options(
+        &CacheSource::Preset {
+            name: "catppuccin",
+            fingerprint: "local:nord:0000000000000001",
+        },
+        true,
+        Some("fp1"),
+        PaletteOptions::default()
+    ));
+    // Switching back to Wallpaper or Color invalidates preset cache
+    assert!(!cache.is_up_to_date_with_options(
+        &wall_source,
+        true,
+        Some("fp1"),
+        PaletteOptions::default()
+    ));
+    assert!(!cache.is_up_to_date_with_options(
+        &CacheSource::Color(color),
+        true,
+        Some("fp1"),
+        PaletteOptions::default()
+    ));
+
+    // Legacy v1.7.3 state.toml (without variant/contrast/preset fields)
+    let legacy_hash = AppStateCache::compute_hash(&wall).unwrap();
+    let legacy_toml = format!(
+        "last_wallpaper_path = {}\nlast_wallpaper_hash = \"{}\"\nlast_seed_color = \"#385e72\"\nlast_is_dark = true\n",
+        toml::Value::String(wall.display().to_string()),
+        legacy_hash
+    );
+    let legacy_file = temp_dir.join("legacy_state.toml");
+    fs::write(&legacy_file, legacy_toml)?;
+    let legacy = AppStateCache::load_from_path(&legacy_file)?;
+    assert!(legacy.is_up_to_date_with_options(&wall_source, true, None, PaletteOptions::default()));
+    assert!(!legacy.is_up_to_date_with_options(
+        &wall_source,
+        true,
+        None,
+        PaletteOptions {
+            variant: SchemeVariant::Vibrant,
+            contrast_level: 0.0,
+        }
+    ));
+    assert!(!legacy.is_up_to_date_with_options(
+        &wall_source,
+        true,
+        None,
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: 0.5,
+        }
+    ));
 
     let _ = fs::remove_dir_all(&temp_dir);
     Ok(())

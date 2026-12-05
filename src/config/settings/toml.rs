@@ -64,6 +64,17 @@ impl AppConfig {
 
         let create_backups = self.create_backups;
         let auto_update_rules = self.auto_update_rules;
+        let variant = self.scheme_variant.as_str();
+        let contrast_val = if self.contrast_level == 0.0 {
+            0.0
+        } else {
+            self.contrast_level
+        };
+        let contrast = ::toml::Value::Float(contrast_val).to_string();
+        let preset_line = match &self.preset {
+            Some(p) => format!("preset = {}", escape_toml_str(p)),
+            None => "# preset = \"catppuccin\"".to_string(),
+        };
 
         format!(
             r#"# ==============================================================================
@@ -126,6 +137,28 @@ wallpaper_backend = "{backend}"
 # Used when wallpaper_backend = "manual", or as fallback when auto-detection is unavailable.
 # Supports PNG, JPG, GIF (first frame extracted), and WebP.
 {manual_path_line}
+
+# [Color Engine & Presets]
+# Material 3 dynamic color scheme variant (used when generating from wallpaper or seed HEX).
+# Allowed options:
+#   "content"     - Content-derived palette matching the source image (default)
+#   "tonal-spot"  - Classic Material You pastel tonal palette
+#   "vibrant"     - High-chroma vibrant accents
+#   "expressive"  - Playful, detached accent hues
+#   "fidelity"    - High fidelity to the exact seed color
+#   "monochrome"  - Pure grayscale Material & ANSI palette
+#   "neutral"     - Low-chroma muted neutral palette
+#   "rainbow"     - Chromatic accents with neutral surfaces
+#   "fruit-salad" - Playful multi-hue accents
+scheme_variant = "{variant}"
+
+# Continuous contrast scaling level in range -1.0..=1.0 (0.0 = standard, 0.5 = medium, 1.0 = high).
+contrast_level = {contrast}
+
+# Active static color preset (overrides dynamic wallpaper/seed generation when set).
+# Run `termonet --list-presets` to inspect built-in presets and custom files in ~/.config/termonet/presets/.
+# Clear with `termonet --preset none --save` or comment out this line.
+{preset_line}
 
 # [Target Applications]
 # List of installed application IDs for which Termonet will generate Material You themes.

@@ -21,6 +21,9 @@ fn test_commented_toml_roundtrip() {
         enabled_programs: vec!["kitty".into(), "rofi".into()],
         create_backups: false,
         auto_update_rules: true,
+        scheme_variant: SchemeVariant::Content,
+        contrast_level: 0.0,
+        preset: None,
     };
 
     let commented = config.to_commented_toml();
@@ -94,7 +97,7 @@ enabled_programs = [
     assert!(!parsed.create_backups);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 3"));
+    assert!(upgraded.contains("Schema Version: 4"));
     assert!(upgraded.contains("create_backups = false"));
     assert!(upgraded.contains("auto_update_rules = true"));
     assert!(!upgraded.contains("alacritty"));
@@ -164,7 +167,7 @@ fn test_config_v3_defaults_have_empty_programs_and_auto_update_enabled() {
     assert!(config.enabled_programs.is_empty());
     assert!(config.auto_update_rules);
     let commented = config.to_commented_toml();
-    assert!(commented.contains("Schema Version: 3"));
+    assert!(commented.contains("Schema Version: 4"));
     assert!(commented.contains("auto_update_rules = true"));
 }
 
@@ -191,7 +194,7 @@ create_backups = true
     assert!(parsed.create_backups);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 3"));
+    assert!(upgraded.contains("Schema Version: 4"));
     assert!(upgraded.contains("auto_update_rules = true"));
     assert!(!AppConfig::needs_migration(&upgraded));
 
@@ -298,11 +301,119 @@ fn test_needs_migration_checks_only_header_and_preserves_minimal_config() {
     let minimal_with_legacy_text = "language = \"en\"\n# \"alacritty\" - Alacritty terminal note\n";
     assert!(!AppConfig::needs_migration(minimal_with_legacy_text));
 
+    let v4_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 4\n# ==============================================================================\nlanguage = \"en\"\n";
+    assert!(!AppConfig::needs_migration(v4_header));
+
     let v3_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 3\n# ==============================================================================\nlanguage = \"en\"\n";
-    assert!(!AppConfig::needs_migration(v3_header));
+    assert!(AppConfig::needs_migration(v3_header));
 
     let v2_header = "# ==============================================================================\n# Termonet Configuration\n# Schema Version: 2\n";
     assert!(AppConfig::needs_migration(v2_header));
+}
+
+#[test]
+fn test_config_v4_roundtrip_and_v3_migration() {
+    let v3_toml = r#"
+# ==============================================================================
+# Termonet Configuration
+# Schema Version: 3
+# ==============================================================================
+language = "en"
+tui_theme = "light"
+font_mode = "standard"
+display_server = "wayland"
+wallpaper_backend = "swww"
+enabled_programs = [
+    "kitty",
+    "waybar"
+]
+auto_update_rules = false
+create_backups = true
+"#;
+    assert!(AppConfig::needs_migration(v3_toml));
+
+    let parsed: AppConfig = ::toml::from_str(v3_toml).expect("parse v3 config");
+    assert_eq!(parsed.language, Language::En);
+    assert_eq!(parsed.tui_theme, TuiTheme::Light);
+    assert_eq!(parsed.enabled_programs, vec!["kitty", "waybar"]);
+    assert!(!parsed.auto_update_rules);
+    assert!(parsed.create_backups);
+    assert_eq!(parsed.scheme_variant, SchemeVariant::Content);
+    assert_eq!(parsed.contrast_level, 0.0);
+    assert_eq!(parsed.preset, None);
+
+    let upgraded = parsed.to_commented_toml();
+    assert!(upgraded.contains("Schema Version: 4"));
+    assert!(upgraded.contains("# [Color Engine & Presets]"));
+    assert!(upgraded.contains("scheme_variant = \"content\""));
+    assert!(upgraded.contains("contrast_level = 0.0"));
+    assert!(upgraded.contains("# preset = \"catppuccin\""));
+    assert!(!AppConfig::needs_migration(&upgraded));
+
+    let custom = AppConfig {
+        scheme_variant: SchemeVariant::Vibrant,
+        contrast_level: -0.25,
+        preset: Some("nord".to_string()),
+        ..Default::default()
+    };
+    let custom_toml = custom.to_commented_toml();
+    assert!(custom_toml.contains("scheme_variant = \"vibrant\""));
+    assert!(custom_toml.contains("contrast_level = -0.25"));
+    assert!(custom_toml.contains("preset = \"nord\""));
+
+    let reparsed: AppConfig =
+        ::toml::from_str(&custom_toml).expect("deserialize v4 commented TOML");
+    assert_eq!(reparsed, custom);
+}
+
+#[test]
+fn test_config_validation_rejects_bad_contrast_and_traversal_preset_and_normalizes_clear() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_cfg_validate_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    for (name, content) in [
+        ("bad_high.toml", "contrast_level = 1.5\n"),
+        ("bad_low.toml", "contrast_level = -1.5\n"),
+        ("bad_nan.toml", "contrast_level = nan\n"),
+        ("bad_inf.toml", "contrast_level = inf\n"),
+        ("bad_traversal.toml", "preset = \"../bad\"\n"),
+        ("bad_slash.toml", "preset = \"a/b\"\n"),
+    ] {
+        let p = temp_dir.join(name);
+        std::fs::write(&p, content).unwrap();
+        let res = AppConfig::load_from_path(&p);
+        assert!(
+            res.is_err(),
+            "Expected validation error for {name} ({content:?})"
+        );
+    }
+
+    for (name, content) in [
+        (
+            "clear_none.toml",
+            "preset = \"none\"\ncontrast_level = -0.0\n",
+        ),
+        ("clear_off.toml", "preset = \" OFF \"\n"),
+        ("clear_empty.toml", "preset = \"   \"\n"),
+    ] {
+        let p = temp_dir.join(name);
+        std::fs::write(&p, content).unwrap();
+        let loaded = AppConfig::load_from_path(&p).expect("clear preset should load");
+        assert_eq!(loaded.preset, None, "Expected None preset for {name}");
+        assert!(
+            !loaded.contrast_level.is_sign_negative(),
+            "Expected normalized +0.0 contrast for {name}"
+        );
+    }
+
+    let norm_path = temp_dir.join("norm_preset.toml");
+    std::fs::write(&norm_path, "preset = \"  Nord  \"\n").unwrap();
+    let loaded = AppConfig::load_from_path(&norm_path).expect("valid preset should load");
+    assert_eq!(loaded.preset.as_deref(), Some("nord"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[test]

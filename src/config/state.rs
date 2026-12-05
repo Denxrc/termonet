@@ -2,6 +2,7 @@
 
 use crate::config::AppPaths;
 use crate::core::color::RgbColor;
+use crate::core::{PaletteOptions, SchemeVariant};
 use crate::error::Result;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -13,10 +14,11 @@ use std::path::Path;
 pub enum CacheSource<'a> {
     Wallpaper(&'a Path),
     Color(RgbColor),
+    Preset { name: &'a str, fingerprint: &'a str },
 }
 
-/// State cache tracking the last applied wallpaper, theme mode, and config fingerprint.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// State cache tracking the last applied wallpaper/preset, engine options, theme mode, and config fingerprint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct AppStateCache {
     pub last_wallpaper_path: Option<String>,
     pub last_wallpaper_hash: Option<String>,
@@ -28,6 +30,14 @@ pub struct AppStateCache {
     pub last_config_fingerprint: Option<String>,
     #[serde(default)]
     pub last_registry_sync_at: Option<u64>,
+    #[serde(default)]
+    pub last_scheme_variant: Option<SchemeVariant>,
+    #[serde(default)]
+    pub last_contrast_level: Option<f64>,
+    #[serde(default)]
+    pub last_preset: Option<String>,
+    #[serde(default)]
+    pub last_preset_fingerprint: Option<String>,
 }
 
 impl AppStateCache {
@@ -116,7 +126,13 @@ impl AppStateCache {
 
     /// Updates cache with a specific source, theme mode, and seed color.
     pub fn update_source(&mut self, source: &CacheSource, is_dark: bool, seed_color: &RgbColor) {
-        self.update_source_with_fingerprint(source, is_dark, seed_color, None);
+        self.update_source_with_options(
+            source,
+            is_dark,
+            seed_color,
+            None,
+            PaletteOptions::default(),
+        );
     }
 
     /// Updates cache with a specific source, theme mode, seed color, and config/rules fingerprint.
@@ -127,17 +143,56 @@ impl AppStateCache {
         seed_color: &RgbColor,
         config_fingerprint: Option<String>,
     ) {
+        self.update_source_with_options(
+            source,
+            is_dark,
+            seed_color,
+            config_fingerprint,
+            PaletteOptions::default(),
+        );
+    }
+
+    /// Updates cache with a specific source, theme mode, seed color, config fingerprint, and palette engine options.
+    pub fn update_source_with_options(
+        &mut self,
+        source: &CacheSource,
+        is_dark: bool,
+        seed_color: &RgbColor,
+        config_fingerprint: Option<String>,
+        options: PaletteOptions,
+    ) {
         self.last_is_dark = Some(is_dark);
         self.last_seed_color = Some(seed_color.to_hex());
         self.last_config_fingerprint = config_fingerprint;
+        let normalized_contrast = if options.contrast_level == 0.0 {
+            0.0
+        } else {
+            options.contrast_level
+        };
         match source {
             CacheSource::Wallpaper(p) => {
                 self.last_wallpaper_path = Some(p.display().to_string());
                 self.last_wallpaper_hash = Self::compute_hash(p);
+                self.last_scheme_variant = Some(options.variant);
+                self.last_contrast_level = Some(normalized_contrast);
+                self.last_preset = None;
+                self.last_preset_fingerprint = None;
             }
             CacheSource::Color(_) => {
                 self.last_wallpaper_path = None;
                 self.last_wallpaper_hash = None;
+                self.last_scheme_variant = Some(options.variant);
+                self.last_contrast_level = Some(normalized_contrast);
+                self.last_preset = None;
+                self.last_preset_fingerprint = None;
+            }
+            CacheSource::Preset { name, fingerprint } => {
+                self.last_wallpaper_path = None;
+                self.last_wallpaper_hash = None;
+                self.last_scheme_variant = None;
+                self.last_contrast_level = None;
+                self.last_preset = Some((*name).to_string());
+                self.last_preset_fingerprint = Some((*fingerprint).to_string());
             }
         }
     }
@@ -214,31 +269,40 @@ impl AppStateCache {
         format!("{hash:016x}")
     }
 
-    /// Checks if source, theme mode, and optional config fingerprint match the cached state.
+    fn matches_palette_options(&self, options: PaletteOptions) -> bool {
+        let cached_variant = self.last_scheme_variant.unwrap_or_default();
+        let cached_contrast = self.last_contrast_level.unwrap_or(0.0);
+        if !cached_contrast.is_finite() {
+            return false;
+        }
+        let cached_milli = (cached_contrast * 1000.0).round() as i32;
+        cached_variant == options.variant && cached_milli == options.contrast_milli()
+    }
+
+    /// Checks if source, theme mode, optional config fingerprint, and palette engine options match the cached state.
     #[must_use]
-    pub fn is_up_to_date_with_config(
+    pub fn is_up_to_date_with_options(
         &self,
         source: &CacheSource,
         current_is_dark: bool,
         config_fingerprint: Option<&str>,
+        options: PaletteOptions,
     ) -> bool {
         if let Some(fp) = config_fingerprint
             && self.last_config_fingerprint.as_deref() != Some(fp)
         {
             return false;
         }
-        self.is_up_to_date(source, current_is_dark)
-    }
-
-    /// Checks if source and theme mode match the cached state.
-    #[must_use]
-    pub fn is_up_to_date(&self, source: &CacheSource, current_is_dark: bool) -> bool {
         if self.last_is_dark != Some(current_is_dark) {
             return false;
         }
 
         match source {
             CacheSource::Wallpaper(p) => {
+                if self.last_preset.is_some() || !self.matches_palette_options(options) {
+                    return false;
+                }
+
                 let path_str = p.to_string_lossy();
                 let matches_path = self.last_wallpaper_path.as_deref() == Some(path_str.as_ref())
                     || (self.last_wallpaper_path.as_ref().is_some_and(|last| {
@@ -260,14 +324,44 @@ impl AppStateCache {
                 }
             }
             CacheSource::Color(c) => {
-                if self.last_wallpaper_path.is_some() {
+                if self.last_wallpaper_path.is_some()
+                    || self.last_preset.is_some()
+                    || !self.matches_palette_options(options)
+                {
                     return false;
                 }
                 self.last_seed_color
                     .as_deref()
                     .is_some_and(|s| RgbColor::from_hex(s).is_ok_and(|saved| saved == *c))
             }
+            CacheSource::Preset { name, fingerprint } => {
+                self.last_wallpaper_path.is_none()
+                    && self.last_preset.as_deref() == Some(*name)
+                    && self.last_preset_fingerprint.as_deref() == Some(*fingerprint)
+            }
         }
+    }
+
+    /// Checks if source, theme mode, and optional config fingerprint match the cached state.
+    #[must_use]
+    pub fn is_up_to_date_with_config(
+        &self,
+        source: &CacheSource,
+        current_is_dark: bool,
+        config_fingerprint: Option<&str>,
+    ) -> bool {
+        self.is_up_to_date_with_options(
+            source,
+            current_is_dark,
+            config_fingerprint,
+            PaletteOptions::default(),
+        )
+    }
+
+    /// Checks if source and theme mode match the cached state.
+    #[must_use]
+    pub fn is_up_to_date(&self, source: &CacheSource, current_is_dark: bool) -> bool {
+        self.is_up_to_date_with_options(source, current_is_dark, None, PaletteOptions::default())
     }
 }
 

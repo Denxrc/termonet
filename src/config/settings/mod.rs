@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::config::AppPaths;
+use crate::core::presets::{is_preset_clear_keyword, validate_preset_name};
+use crate::core::{PaletteOptions, SchemeVariant};
 use crate::error::{Result, TermonetError};
 
 /// Supported interface languages.
@@ -194,14 +196,14 @@ pub enum WallpaperBackend {
 }
 
 /// Current configuration schema version.
-pub(super) const CONFIG_SCHEMA_VERSION: u32 = 3;
+pub(super) const CONFIG_SCHEMA_VERSION: u32 = 4;
 
 fn default_auto_update_rules() -> bool {
     true
 }
 
 /// Global Termonet configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
     pub language: Language,
@@ -223,6 +225,12 @@ pub struct AppConfig {
     pub create_backups: bool,
     #[serde(default = "default_auto_update_rules")]
     pub auto_update_rules: bool,
+    #[serde(default)]
+    pub scheme_variant: SchemeVariant,
+    #[serde(default)]
+    pub contrast_level: f64,
+    #[serde(default)]
+    pub preset: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -238,6 +246,9 @@ impl Default for AppConfig {
             manual_wallpaper_path: None,
             create_backups: false,
             auto_update_rules: default_auto_update_rules(),
+            scheme_variant: SchemeVariant::Content,
+            contrast_level: 0.0,
+            preset: None,
         }
     }
 }
@@ -259,14 +270,36 @@ impl AppConfig {
         is_generated && !has_current_schema
     }
 
+    /// Validates and normalizes color engine and preset settings in-place.
+    pub fn validate(&mut self) -> Result<()> {
+        self.contrast_level = PaletteOptions::validate_contrast(self.contrast_level)?;
+        if let Some(raw) = self.preset.take() {
+            if raw.trim().is_empty() || is_preset_clear_keyword(&raw) {
+                self.preset = None;
+            } else {
+                self.preset = Some(validate_preset_name(&raw)?);
+            }
+        }
+        Ok(())
+    }
+
     /// Loads configuration from an explicit file path.
     pub fn load_from_path(path: &std::path::Path) -> Result<Self> {
         let content = std::fs::read_to_string(path).map_err(|e| {
             TermonetError::Config(format!("Failed to read {}: {}", path.display(), e))
         })?;
 
-        let config: AppConfig = ::toml::from_str(&content).map_err(|e| {
+        let mut config: AppConfig = ::toml::from_str(&content).map_err(|e| {
             TermonetError::Config(format!("Failed to parse {}: {}", path.display(), e))
+        })?;
+
+        config.validate().map_err(|e| match e {
+            TermonetError::Config(msg) => TermonetError::Config(format!(
+                "Invalid configuration in {}: {}",
+                path.display(),
+                msg
+            )),
+            other => other,
         })?;
 
         Ok(config)
@@ -298,8 +331,17 @@ impl AppConfig {
             }
         };
 
-        let config: AppConfig = ::toml::from_str(&content).map_err(|e| {
+        let mut config: AppConfig = ::toml::from_str(&content).map_err(|e| {
             TermonetError::Config(format!("Failed to parse {}: {}", path.display(), e))
+        })?;
+
+        config.validate().map_err(|e| match e {
+            TermonetError::Config(msg) => TermonetError::Config(format!(
+                "Invalid configuration in {}: {}",
+                path.display(),
+                msg
+            )),
+            other => other,
         })?;
 
         // Automatic config evolution: migrate outdated config files seamlessly
@@ -311,15 +353,16 @@ impl AppConfig {
     }
 
     /// Saves the configuration to standard XDG path (`~/.config/termonet/config.toml`).
-    /// Automatically creates parent directories (`templates/`, `rules/`, `repos/`) if missing.
+    /// Automatically creates parent directories (`templates/`, `rules/`, `repos/`, `presets/`) if missing.
     pub fn save(&self) -> Result<PathBuf> {
         let path = AppPaths::config_file()?;
 
-        // Initialize templates, rules, and repos subdirectories
+        // Initialize templates, rules, repos, and presets subdirectories
         for dir in [
             AppPaths::templates_dir()?,
             AppPaths::rules_dir()?,
             AppPaths::repos_dir()?,
+            AppPaths::presets_dir()?,
         ] {
             std::fs::create_dir_all(&dir).map_err(|e| {
                 TermonetError::Config(format!(
