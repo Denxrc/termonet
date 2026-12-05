@@ -57,6 +57,11 @@ impl AppPaths {
         Ok(Self::config_dir()?.join("repos"))
     }
 
+    /// Returns the path to the user color presets directory (`~/.config/termonet/presets/`).
+    pub fn presets_dir() -> Result<PathBuf> {
+        Ok(Self::config_dir()?.join("presets"))
+    }
+
     /// Returns the path to the state directory (`~/.local/state/termonet/`).
     pub fn state_dir() -> Result<PathBuf> {
         let dirs = Self::project_dirs()?;
