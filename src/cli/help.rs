@@ -63,6 +63,28 @@ pub fn format_help_string() -> String {
     lines.push(
         "      --theme <MODE>       Set and apply theme mode ('dark' or 'light')".to_string(),
     );
+    lines.push(
+        "      --save               Persist passed settings (--variant, --contrast, --preset, --backup/--no-backup, --theme) to config.toml"
+            .to_string(),
+    );
+
+    lines.push(String::new());
+    lines.push("Color Engine & Presets:".to_string());
+    lines.push(
+        "      --variant <VARIANT>  Material 3 scheme variant (content, tonal-spot, vibrant, expressive, fidelity, monochrome, neutral, rainbow, fruit-salad)"
+            .to_string(),
+    );
+    lines.push(
+        "      --contrast <LEVEL>   Material 3 contrast level in [-1.0, 1.0] (default: 0.0)"
+            .to_string(),
+    );
+    lines.push(
+        "      --preset <NAME|none> Apply a built-in/local preset, or 'none'/'off' to clear"
+            .to_string(),
+    );
+    lines.push(
+        "      --list-presets       List built-in and local custom presets and exit".to_string(),
+    );
 
     #[cfg(feature = "registry")]
     {

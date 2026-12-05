@@ -23,8 +23,17 @@ pub use registry_cmd::{
 };
 use std::path::PathBuf;
 
+/// CLI preset selector passed via `--preset`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresetArg {
+    /// Explicit built-in or local preset name/alias.
+    Named(String),
+    /// Explicit keyword (`none` / `off`) clearing the active preset.
+    Clear,
+}
+
 /// Command line execution arguments.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct CliArgs {
     pub apply: bool,
     pub force: bool,
@@ -34,6 +43,10 @@ pub struct CliArgs {
     pub theme: Option<String>,
     pub no_backup: bool,
     pub backup: bool,
+    pub variant: Option<crate::core::SchemeVariant>,
+    pub contrast: Option<f64>,
+    pub preset: Option<PresetArg>,
+    pub save: bool,
 }
 
 /// Resolves the configured wallpaper path when `-w/--wallpaper` is not explicitly provided.

@@ -192,6 +192,14 @@ fn tui_disabled_error() -> TermonetError {
 fn dispatch_action(action: CliAction) -> Result<()> {
     let (cli_args, wallpaper_path, force_wizard) = match action {
         CliAction::Exit => return Ok(()),
+        CliAction::ListPresets => {
+            let (presets, warnings) = termonet::core::presets::list_presets();
+            println!(
+                "{}",
+                termonet::core::presets::format_preset_list(&presets, &warnings)
+            );
+            return Ok(());
+        }
         #[cfg(feature = "registry")]
         CliAction::ListRules => {
             handle_list_rules()?;

@@ -527,3 +527,226 @@ fn test_parse_cli_args_rejects_conflicting_backup_flags_and_accepts_dash_wallpap
         other => panic!("Expected CliAction::Run, got: {other:?}"),
     }
 }
+
+fn owned_args(raw: &[&str]) -> Vec<String> {
+    raw.iter().map(|s| (*s).to_string()).collect()
+}
+
+#[test]
+fn test_parse_variant_contrast_preset_and_inline_equals() {
+    let args = owned_args(&[
+        "termonet",
+        "--variant",
+        "vibrant",
+        "--contrast",
+        "-0.5",
+        "--apply",
+        "--save",
+    ]);
+    match parse_cli_args(&args).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.variant, Some(crate::core::SchemeVariant::Vibrant));
+            assert_eq!(cli_args.contrast, Some(-0.5));
+            assert!(cli_args.apply);
+            assert!(cli_args.save);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    let inline = owned_args(&[
+        "termonet",
+        "--variant=tonal-spot",
+        "--contrast=-0.5",
+        "--color=#385e72",
+        "--theme=dark",
+    ]);
+    match parse_cli_args(&inline).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(
+                cli_args.variant,
+                Some(crate::core::SchemeVariant::TonalSpot)
+            );
+            assert_eq!(cli_args.contrast, Some(-0.5));
+            assert_eq!(cli_args.color.as_deref(), Some("#385e72"));
+            assert_eq!(cli_args.theme.as_deref(), Some("dark"));
+            assert!(cli_args.apply);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    let pos_contrast = owned_args(&["termonet", "--contrast", "0.75", "--contrast", "-0.0"]);
+    match parse_cli_args(&pos_contrast).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            let c = cli_args.contrast.unwrap();
+            assert_eq!(c, 0.0);
+            assert!(!c.is_sign_negative(), "-0.0 must normalize to +0.0");
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    let preset_named = owned_args(&["termonet", "--preset", "catppuccin-mocha", "--save"]);
+    match parse_cli_args(&preset_named).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(
+                cli_args.preset,
+                Some(PresetArg::Named("catppuccin-mocha".to_string()))
+            );
+            assert!(cli_args.save);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    for clear_args in [
+        owned_args(&["termonet", "--preset=none"]),
+        owned_args(&["termonet", "--preset", "off"]),
+    ] {
+        match parse_cli_args(&clear_args).unwrap() {
+            CliAction::Run { cli_args, .. } => {
+                assert_eq!(cli_args.preset, Some(PresetArg::Clear));
+            }
+            other => panic!("Expected CliAction::Run, got: {other:?}"),
+        }
+    }
+
+    assert_eq!(
+        parse_cli_args(&owned_args(&["termonet", "--list-presets"])).unwrap(),
+        CliAction::ListPresets
+    );
+}
+
+#[test]
+fn test_parse_rejects_invalid_variant_contrast_and_preset() {
+    for bad in [
+        &["termonet", "--contrast", "1.5"][..],
+        &["termonet", "--contrast", "-1.1"],
+        &["termonet", "--contrast", "NaN"],
+        &["termonet", "--contrast", "inf"],
+        &["termonet", "--contrast", "abc"],
+        &["termonet", "--contrast", "--apply"],
+        &["termonet", "--contrast"],
+        &["termonet", "--variant", "invalid"],
+        &["termonet", "--variant=--apply"],
+        &["termonet", "--preset", "../bad"],
+        &["termonet", "--preset=a/b"],
+        &["termonet", "--preset", ""],
+        &["termonet", "--apply=true"],
+    ] {
+        let args = owned_args(bad);
+        assert!(
+            parse_cli_args(&args).is_err(),
+            "Expected parse error for {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn test_parse_unified_four_category_conflict_matrix() {
+    for bad in [
+        // Category C: palette sources
+        &["termonet", "-c", "#112233", "-w", "a.png"][..],
+        &["termonet", "-c", "#112233", "--preset", "nord"],
+        &["termonet", "-w", "a.png", "--preset", "nord"],
+        &["termonet", "a.png", "b.png"],
+        &["termonet", "-w", "a.png", "b.png"],
+        &["termonet", "-w", "a.png", "-w", "b.png"],
+        // Category B: triggers & --save
+        &["termonet", "--theme", "dark", "--toggle-theme"],
+        &["termonet", "--wizard", "-a"],
+        &["termonet", "-i", "--theme", "dark"],
+        &["termonet", "--init", "--toggle-theme"],
+        &["termonet", "--wizard", "--save"],
+        &["termonet", "--save"],
+        &["termonet", "-a", "--save"],
+        &["termonet", "-w", "a.png", "--variant", "vibrant", "--save"],
+        &[
+            "termonet",
+            "-c",
+            "#112233",
+            "--variant",
+            "vibrant",
+            "--save",
+        ],
+        // Category A: standalone actions
+        &["termonet", "--debug-wallpaper", "-a"],
+        &["termonet", "--list-presets", "-a"],
+        &["termonet", "--list-presets", "--list-rules"],
+        &["termonet", "--list-presets", "--save"],
+        &["termonet", "--list-rules", "--variant", "vibrant"],
+        // Category D: engine tuning vs named preset
+        &["termonet", "--preset", "nord", "--variant", "vibrant"],
+        &["termonet", "--preset", "nord", "--contrast", "0.5"],
+    ] {
+        let args = owned_args(bad);
+        assert!(
+            parse_cli_args(&args).is_err(),
+            "Expected conflict error for {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn test_parse_allows_preset_clear_with_engine_flags_and_save() {
+    let args1 = owned_args(&[
+        "termonet",
+        "--preset",
+        "none",
+        "--variant",
+        "vibrant",
+        "--contrast",
+        "0.5",
+        "--save",
+    ]);
+    match parse_cli_args(&args1).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.preset, Some(PresetArg::Clear));
+            assert_eq!(cli_args.variant, Some(crate::core::SchemeVariant::Vibrant));
+            assert_eq!(cli_args.contrast, Some(0.5));
+            assert!(cli_args.save);
+            assert!(!cli_args.apply);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    let args2 = owned_args(&[
+        "termonet",
+        "--preset",
+        "off",
+        "--variant",
+        "expressive",
+        "-a",
+        "--save",
+    ]);
+    match parse_cli_args(&args2).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.preset, Some(PresetArg::Clear));
+            assert_eq!(
+                cli_args.variant,
+                Some(crate::core::SchemeVariant::Expressive)
+            );
+            assert!(cli_args.apply);
+            assert!(cli_args.save);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    let args3 = owned_args(&["termonet", "--theme", "dark", "--save"]);
+    match parse_cli_args(&args3).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.theme.as_deref(), Some("dark"));
+            assert!(cli_args.apply);
+            assert!(cli_args.save);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+}
+
+#[test]
+fn test_help_output_documents_block_b_options() {
+    let help = format_help_string();
+    assert!(help.contains("Color Engine & Presets:"));
+    assert!(help.contains("--variant"));
+    assert!(help.contains("--contrast"));
+    assert!(help.contains("--preset"));
+    assert!(help.contains("--list-presets"));
+    assert!(help.contains("--save"));
+}
