@@ -3,19 +3,86 @@
 use std::borrow::Cow;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::config::AppPaths;
 use crate::core::GeneratedPalette;
-use crate::error::Result;
+use crate::error::{Result, TermonetError};
 use crate::template::backup::{ensure_master_backup, safe_write};
 use crate::template::engine::TemplateEngine;
 
-use super::ProgramRule;
 use super::inject::inject_import_cow;
-use super::safety::{
-    HookTrustLevel, PathSafetyContext, check_target_path_safety, classify_reload_cmd,
-};
+use super::loader::load_named_template_content_with_canon;
+use super::patch_ini::apply_ini_patch;
+use super::patch_json::apply_json_patch;
+use super::patch_marker::apply_marker_block_patch;
+use super::safety::{HookTrustLevel, PathSafetyContext, classify_reload_cmd};
+use super::{CommentStyle, ImportPosition, PatchFormat, ProgramRule, RuleFileTarget, WriteMode};
+
+fn expand_tilde_path(path: &Path) -> PathBuf {
+    AppPaths::expand_tilde(&path.to_string_lossy())
+}
+
+fn inject_target_import(
+    target_path: &Path,
+    import_line: &str,
+    position: ImportPosition,
+    comment_style: CommentStyle,
+    create_backups: bool,
+) -> Result<()> {
+    let (target_existed, original_content) = match fs::symlink_metadata(target_path) {
+        Ok(meta) => {
+            if meta.is_dir() || fs::metadata(target_path).is_ok_and(|m| m.is_dir()) {
+                return Err(TermonetError::Config(format!(
+                    "Cannot inject import: destination {} is a directory",
+                    target_path.display()
+                )));
+            }
+            ensure_master_backup(target_path, create_backups)?;
+            (true, fs::read_to_string(target_path)?)
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => (false, String::new()),
+        Err(e) => return Err(e.into()),
+    };
+
+    let updated_content =
+        inject_import_cow(&original_content, import_line, position, comment_style)?;
+
+    // Fast-path: when target already existed and the marker block is byte-identical,
+    // skip `safe_write` (avoids redundant lstat/stat and second file read).
+    if !(target_existed && matches!(updated_content, Cow::Borrowed(_))) {
+        safe_write(target_path, &updated_content, create_backups)?;
+    }
+
+    Ok(())
+}
+
+fn render_file_target(
+    rule_name: &str,
+    rule_id: &str,
+    file: &RuleFileTarget,
+    engine: &TemplateEngine,
+    ctx: &minijinja::Value,
+    templates_dir: Option<&Path>,
+    canon_tpl_dir: Option<&Path>,
+) -> Result<String> {
+    match (&file.template, &file.content) {
+        (Some(tpl_name), None) => {
+            let tpl_src = load_named_template_content_with_canon(
+                rule_id,
+                tpl_name,
+                templates_dir,
+                canon_tpl_dir,
+            )?;
+            engine.render_string_with_context(&tpl_src, ctx)
+        }
+        (None, Some(inline)) => engine.render_string_with_context(inline, ctx),
+        _ => Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' [[files]] entry for {} must specify either 'template' or 'content'",
+            file.output_path.display()
+        ))),
+    }
+}
 
 impl ProgramRule {
     /// Renders the template in memory, writes the output color palette,
@@ -74,51 +141,156 @@ impl ProgramRule {
         templates_dir: Option<&Path>,
         safety_ctx: Option<&PathSafetyContext>,
     ) -> Result<()> {
-        let canon_tpl_dir = safety_ctx.and_then(PathSafetyContext::canon_templates_dir);
-        let template_content =
-            self.load_template_content_with_canon(templates_dir, canon_tpl_dir)?;
-        let rendered = engine.render_string_with_context(&template_content, ctx)?;
+        self.validate()?;
+        let is_dark = TemplateEngine::context_is_dark(ctx);
 
-        let check_path = |p: &Path| -> Result<()> {
-            if let Some(sctx) = safety_ctx {
-                sctx.check_target_path(p)
-            } else {
-                check_target_path_safety(p)
+        let owned_safety_ctx;
+        let effective_safety = match safety_ctx {
+            Some(sctx) => sctx,
+            None => {
+                owned_safety_ctx = PathSafetyContext::resolve_with_templates_dir(templates_dir)?;
+                &owned_safety_ctx
             }
         };
+        let canon_tpl_dir = effective_safety.canon_templates_dir();
 
-        // 1. Write the rendered palette file (ephemeral generated target, no backup clutter needed)
-        let output_dest = self.resolve_output_path();
-        check_path(&output_dest)?;
-        safe_write(&output_dest, &rendered, false)?;
-
-        // 2. Inject import line into target config if configured
-        if let (Some(target_path), Some(import_line)) =
-            (self.resolve_target_config(), &self.import_line)
-        {
-            check_path(&target_path)?;
-            let comment_style = self.effective_comment_style();
-
-            let (target_existed, original_content) = match fs::symlink_metadata(&target_path) {
-                Ok(_) => {
-                    ensure_master_backup(&target_path, create_backups)?;
-                    (true, fs::read_to_string(&target_path)?)
+        // Pre-flight path safety check across every active destination before writing any file.
+        let primary_output = if self.has_primary_target() {
+            let dest = self.resolve_output_path();
+            effective_safety.check_target_path(&dest)?;
+            let target_cfg = if self.import_line.is_some() {
+                let resolved = self.resolve_target_config();
+                if let Some(ref cfg_path) = resolved {
+                    effective_safety.check_target_path(cfg_path)?;
                 }
-                Err(e) if e.kind() == ErrorKind::NotFound => (false, String::new()),
-                Err(e) => return Err(e.into()),
+                resolved
+            } else {
+                None
+            };
+            Some((dest, target_cfg))
+        } else {
+            None
+        };
+
+        for file in &self.files {
+            if !file.when.matches(is_dark) {
+                continue;
+            }
+            let dest = expand_tilde_path(&file.output_path);
+            effective_safety.check_target_path(&dest)?;
+            if let (Some(target_cfg), Some(_)) = (&file.target_config, &file.import_line) {
+                let target_path = expand_tilde_path(target_cfg);
+                effective_safety.check_target_path(&target_path)?;
+            }
+        }
+
+        for patch in &self.patches {
+            if !patch.when.matches(is_dark) {
+                continue;
+            }
+            let dest = expand_tilde_path(&patch.path);
+            effective_safety.check_target_path(&dest)?;
+        }
+
+        // 1. Primary target (if configured)
+        if let Some((output_dest, primary_target_cfg)) = primary_output {
+            let template_content =
+                self.load_template_content_with_canon(templates_dir, canon_tpl_dir)?;
+            let rendered = engine.render_string_with_context(&template_content, ctx)?;
+            safe_write(&output_dest, &rendered, false)?;
+
+            if let (Some(target_path), Some(import_line)) =
+                (primary_target_cfg.as_deref(), self.import_line.as_deref())
+            {
+                inject_target_import(
+                    target_path,
+                    import_line,
+                    self.import_position,
+                    self.effective_comment_style(),
+                    create_backups,
+                )?;
+            }
+        }
+
+        let rule_id = self.effective_id();
+
+        // 2. Additional [[files]] targets matching active dark/light mode
+        for file in &self.files {
+            if !file.when.matches(is_dark) {
+                continue;
+            }
+            let dest = expand_tilde_path(&file.output_path);
+            let should_write = match file.write_mode {
+                WriteMode::Overwrite => true,
+                WriteMode::CreateIfMissing => match fs::symlink_metadata(&dest) {
+                    Ok(meta) => {
+                        if meta.is_dir() || fs::metadata(&dest).is_ok_and(|m| m.is_dir()) {
+                            return Err(TermonetError::Config(format!(
+                                "Cannot write file: destination {} is a directory",
+                                dest.display()
+                            )));
+                        }
+                        false
+                    }
+                    Err(e) if e.kind() == ErrorKind::NotFound => true,
+                    Err(e) => return Err(e.into()),
+                },
             };
 
-            let updated_content = inject_import_cow(
-                &original_content,
-                import_line,
-                self.import_position,
-                comment_style,
-            )?;
+            if should_write {
+                let rendered = render_file_target(
+                    &self.name,
+                    &rule_id,
+                    file,
+                    engine,
+                    ctx,
+                    templates_dir,
+                    canon_tpl_dir,
+                )?;
+                safe_write(&dest, &rendered, false)?;
+            }
 
-            // Fast-path: when target already existed and the marker block is byte-identical,
-            // skip `safe_write` (avoids redundant lstat/stat and second file read).
-            if !(target_existed && matches!(updated_content, Cow::Borrowed(_))) {
-                safe_write(&target_path, &updated_content, create_backups)?;
+            if let (Some(target_cfg), Some(import_line)) = (&file.target_config, &file.import_line)
+            {
+                let target_path = expand_tilde_path(target_cfg);
+                let comment_style = file
+                    .comment_style
+                    .unwrap_or_else(|| CommentStyle::from_path(&target_path));
+                inject_target_import(
+                    &target_path,
+                    import_line,
+                    file.import_position,
+                    comment_style,
+                    create_backups,
+                )?;
+            }
+        }
+
+        // 3. Structured and marker-block [[patches]] matching active dark/light mode
+        for patch in &self.patches {
+            if !patch.when.matches(is_dark) {
+                continue;
+            }
+            let dest = expand_tilde_path(&patch.path);
+            match patch.format {
+                PatchFormat::Ini => {
+                    apply_ini_patch(patch, &dest, engine, ctx, create_backups)?;
+                }
+                PatchFormat::Json => {
+                    apply_json_patch(patch, &dest, engine, ctx, create_backups)?;
+                }
+                PatchFormat::MarkerBlock => {
+                    apply_marker_block_patch(
+                        &rule_id,
+                        patch,
+                        &dest,
+                        engine,
+                        ctx,
+                        templates_dir,
+                        canon_tpl_dir,
+                        create_backups,
+                    )?;
+                }
             }
         }
 

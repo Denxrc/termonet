@@ -66,7 +66,6 @@ fn render_ini_scalar(
 /// unrelated keys, line endings, and `=` spacing around updated keys.
 ///
 /// Returns `Cow::Borrowed(original)` when no modifications are required.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn patch_ini_content<'a>(
     original: &'a str,
     section: Option<&str>,
@@ -204,7 +203,6 @@ pub(super) fn patch_ini_content<'a>(
 ///
 /// Creates an immutable `.original` master backup prior to the first mutation when
 /// `create_backups` is `true`, and skips writing when the resulting file is byte-identical.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn apply_ini_patch(
     patch: &RulePatch,
     dest: &Path,

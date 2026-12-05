@@ -38,7 +38,6 @@ fn normalize_body_line_endings<'a>(body: &'a str, eol: &str) -> Cow<'a, str> {
 ///
 /// # Errors
 /// Returns `TermonetError::Template` if an opening marker exists without a matching closing marker.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn inject_marker_block_cow<'a>(
     content: &'a str,
     body: &str,
@@ -109,7 +108,6 @@ pub(super) fn inject_marker_block_cow<'a>(
 ///
 /// Creates an immutable `.original` master backup prior to the first mutation when
 /// `create_backups` is `true`, and skips writing when the resulting file is byte-identical.
-#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_marker_block_patch(
     rule_id: &str,

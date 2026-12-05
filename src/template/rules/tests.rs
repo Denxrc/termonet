@@ -1021,3 +1021,409 @@ path = "~/.config/app/app.conf"
         );
     }
 }
+
+#[test]
+fn test_apply_gtk3_multifile_and_ini_patch_dark_light_toggle() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_gtk3_apply_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let tpl_dir = temp_dir.join("templates");
+    let gtk_dir = temp_dir.join("gtk-3.0");
+    fs::create_dir_all(&tpl_dir).unwrap();
+    fs::create_dir_all(&gtk_dir).unwrap();
+
+    fs::write(
+        tpl_dir.join("gtk-3.tmpl"),
+        "@define-color surface {{ theme.surface.hex }};\n",
+    )
+    .unwrap();
+    let original_css = "window {\n    font-family: Inter;\n}\n";
+    let gtk_css = gtk_dir.join("gtk.css");
+    fs::write(&gtk_css, original_css).unwrap();
+
+    let original_ini = "[Settings]\ngtk-font-name=Inter 11\ngtk-theme-name=Breeze\n";
+    let settings_ini = gtk_dir.join("settings.ini");
+    fs::write(&settings_ini, original_ini).unwrap();
+
+    let colors_css = gtk_dir.join("colors-termonet.css");
+    let rule_toml = format!(
+        r#"
+version = 2
+name = "GTK 3"
+template = "gtk-3.tmpl"
+output_path = "{}"
+target_config = "{}"
+import_line = "@import 'colors-termonet.css';"
+import_position = "top"
+
+[[patches]]
+format = "ini"
+path = "{}"
+section = "Settings"
+
+[patches.set]
+gtk-theme-name = "{{% if is_dark %}}adw-gtk3-dark{{% else %}}adw-gtk3{{% endif %}}"
+gtk-application-prefer-dark-theme = "{{% if is_dark %}}true{{% else %}}false{{% endif %}}"
+"#,
+        colors_css.display(),
+        gtk_css.display(),
+        settings_ini.display(),
+    );
+    let rule = ProgramRule::from_toml(&rule_toml).unwrap();
+    let engine = TemplateEngine::new();
+    let palette =
+        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x33, 0x66, 0x99));
+
+    // Apply in dark mode with backups enabled
+    rule.apply_from_templates_dir(&engine, &palette, true, true, Some(&tpl_dir))
+        .unwrap();
+
+    let rendered_css = fs::read_to_string(&colors_css).unwrap();
+    assert!(rendered_css.contains("@define-color surface #"));
+
+    let updated_gtk_css = fs::read_to_string(&gtk_css).unwrap();
+    assert!(updated_gtk_css.contains("@import 'colors-termonet.css';"));
+    assert!(updated_gtk_css.contains("font-family: Inter;"));
+    assert_eq!(
+        fs::read_to_string(gtk_dir.join("gtk.css.original")).unwrap(),
+        original_css
+    );
+
+    let dark_ini = fs::read_to_string(&settings_ini).unwrap();
+    assert!(
+        dark_ini.contains("gtk-theme-name=adw-gtk3-dark"),
+        "dark_ini:\n{dark_ini}"
+    );
+    assert!(
+        dark_ini.contains("gtk-application-prefer-dark-theme=true"),
+        "dark_ini:\n{dark_ini}"
+    );
+    assert!(dark_ini.contains("gtk-font-name=Inter 11"));
+    assert_eq!(
+        fs::read_to_string(gtk_dir.join("settings.ini.original")).unwrap(),
+        original_ini
+    );
+
+    // Toggle to light mode and verify updated INI + immutable .original backup
+    rule.apply_from_templates_dir(&engine, &palette, false, true, Some(&tpl_dir))
+        .unwrap();
+
+    let light_ini = fs::read_to_string(&settings_ini).unwrap();
+    assert!(light_ini.contains("gtk-theme-name=adw-gtk3\n"));
+    assert!(light_ini.contains("gtk-application-prefer-dark-theme=false"));
+    assert!(light_ini.contains("gtk-font-name=Inter 11"));
+    assert_eq!(
+        fs::read_to_string(gtk_dir.join("settings.ini.original")).unwrap(),
+        original_ini
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_apply_vscodium_create_if_missing_and_jsonc_patch() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_vscodium_apply_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let tpl_dir = temp_dir.join("templates");
+    let ext_dir = temp_dir.join("ext");
+    let user_dir = temp_dir.join("User");
+    fs::create_dir_all(&tpl_dir).unwrap();
+    fs::create_dir_all(&user_dir).unwrap();
+
+    fs::write(
+        tpl_dir.join("vscodium-theme.tmpl"),
+        "{ \"mode\": \"{% if is_dark %}dark{% else %}light{% endif %}\", \"bg\": \"{{ theme.surface.hex }}\" }\n",
+    )
+    .unwrap();
+    fs::write(
+        tpl_dir.join("vscodium-package.tmpl"),
+        "{ \"name\": \"termonet-theme\", \"version\": \"1.0.0\" }\n",
+    )
+    .unwrap();
+
+    let settings_json = user_dir.join("settings.json");
+    fs::write(
+        &settings_json,
+        "{\n  // Keep user comment\n  \"editor.fontSize\": 14,\n  \"workbench.colorTheme\": \"Default Dark+\"\n}\n",
+    )
+    .unwrap();
+
+    let theme_path = ext_dir.join("themes/termonet-color-theme.json");
+    let package_path = ext_dir.join("package.json");
+    let rule_toml = format!(
+        r#"
+version = 2
+name = "VSCodium"
+template = "vscodium-theme.tmpl"
+output_path = "{}"
+
+[[files]]
+template = "vscodium-package.tmpl"
+output_path = "{}"
+write_mode = "create_if_missing"
+
+[[patches]]
+format = "json"
+path = "{}"
+
+[patches.set]
+"workbench.colorTheme" = "{{% if is_dark %}}Termonet Dark{{% else %}}Termonet Light{{% endif %}}"
+"#,
+        theme_path.display(),
+        package_path.display(),
+        settings_json.display(),
+    );
+
+    let rule = ProgramRule::from_toml(&rule_toml).unwrap();
+    let engine = TemplateEngine::new();
+    let palette =
+        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x22, 0x44, 0x88));
+
+    // Initial dark apply creates theme, package.json, and patches settings.json
+    rule.apply_from_templates_dir(&engine, &palette, true, true, Some(&tpl_dir))
+        .unwrap();
+
+    assert!(
+        fs::read_to_string(&theme_path)
+            .unwrap()
+            .contains("\"mode\": \"dark\"")
+    );
+    assert!(
+        fs::read_to_string(&package_path)
+            .unwrap()
+            .contains("\"name\": \"termonet-theme\"")
+    );
+    let settings_after_dark = fs::read_to_string(&settings_json).unwrap();
+    assert!(settings_after_dark.contains("// Keep user comment"));
+    assert!(settings_after_dark.contains("\"editor.fontSize\": 14"));
+    assert!(settings_after_dark.contains("\"workbench.colorTheme\": \"Termonet Dark\""));
+
+    // Modify package.json on disk, then re-apply in light mode
+    let custom_pkg = "{ \"name\": \"user-customized\" }\n";
+    fs::write(&package_path, custom_pkg).unwrap();
+
+    rule.apply_from_templates_dir(&engine, &palette, false, true, Some(&tpl_dir))
+        .unwrap();
+
+    assert_eq!(fs::read_to_string(&package_path).unwrap(), custom_pkg);
+    assert!(
+        fs::read_to_string(&theme_path)
+            .unwrap()
+            .contains("\"mode\": \"light\"")
+    );
+    let settings_after_light = fs::read_to_string(&settings_json).unwrap();
+    assert!(settings_after_light.contains("// Keep user comment"));
+    assert!(settings_after_light.contains("\"workbench.colorTheme\": \"Termonet Light\""));
+
+    // CreateIfMissing must fail when destination is an existing directory
+    let dir_dest = temp_dir.join("existing_dir");
+    fs::create_dir_all(&dir_dest).unwrap();
+    let dir_rule = ProgramRule::from_toml(&format!(
+        r#"
+version = 2
+name = "DirDest"
+
+[[files]]
+content = "hello"
+output_path = "{}"
+write_mode = "create_if_missing"
+"#,
+        dir_dest.display()
+    ))
+    .unwrap();
+    let dir_err = dir_rule.apply_from_templates_dir(&engine, &palette, true, false, Some(&tpl_dir));
+    assert!(matches!(
+        dir_err,
+        Err(crate::error::TermonetError::Config(_))
+    ));
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_apply_preflight_path_safety_aborts_before_any_writes() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_preflight_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let tpl_dir = temp_dir.join("templates");
+    fs::create_dir_all(&tpl_dir).unwrap();
+    fs::write(tpl_dir.join("a.tmpl"), "color={{ theme.primary.hex }}\n").unwrap();
+
+    let valid_output = temp_dir.join(".config/app/a.conf");
+    let forbidden_target = if AppPaths::home_dir().is_some() {
+        "~/.ssh/config"
+    } else {
+        "/etc/termonet_forbidden_test.conf"
+    };
+
+    // Case 1: forbidden [[files]][0] aborts before primary output_path is written
+    let bad_file_rule = ProgramRule::from_toml(&format!(
+        r#"
+version = 2
+name = "BadFileRule"
+template = "a.tmpl"
+output_path = "{}"
+
+[[files]]
+content = "Host *\n"
+output_path = "{}"
+"#,
+        valid_output.display(),
+        forbidden_target,
+    ))
+    .unwrap();
+
+    let engine = TemplateEngine::new();
+    let palette =
+        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x55, 0x22, 0x77));
+
+    let res_file =
+        bad_file_rule.apply_from_templates_dir(&engine, &palette, true, false, Some(&tpl_dir));
+    assert!(res_file.is_err(), "Forbidden [[files]][0] path must fail");
+    assert!(
+        !valid_output.exists(),
+        "Pre-flight safety check must abort before writing primary output_path"
+    );
+
+    // Case 2: forbidden [[patches]][0] aborts before primary output_path is written
+    let bad_patch_rule = ProgramRule::from_toml(&format!(
+        r#"
+version = 2
+name = "BadPatchRule"
+template = "a.tmpl"
+output_path = "{}"
+
+[[patches]]
+format = "ini"
+path = "{}"
+set = {{ key = "val" }}
+"#,
+        valid_output.display(),
+        forbidden_target,
+    ))
+    .unwrap();
+
+    let res_patch =
+        bad_patch_rule.apply_from_templates_dir(&engine, &palette, true, false, Some(&tpl_dir));
+    assert!(
+        res_patch.is_err(),
+        "Forbidden [[patches]][0] path must fail"
+    );
+    assert!(
+        !valid_output.exists(),
+        "Pre-flight safety check must abort before writing primary output_path"
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_apply_theme_condition_and_pure_patch_rule() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_when_pure_patch_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    let dark_file = temp_dir.join("dark.txt");
+    let light_file = temp_dir.join("light.txt");
+    let app_conf = temp_dir.join("app.conf");
+    fs::write(&app_conf, "base = 1\n").unwrap();
+
+    let conditional_rule = ProgramRule::from_toml(&format!(
+        r#"
+version = 2
+name = "ConditionalRule"
+
+[[files]]
+content = "dark-only\n"
+output_path = "{}"
+when = "dark"
+
+[[files]]
+content = "light-only\n"
+output_path = "{}"
+when = "light"
+
+[[patches]]
+format = "marker_block"
+path = "{}"
+content = "mode = dark"
+marker_id = "dark-sec"
+when = "dark"
+
+[[patches]]
+format = "marker_block"
+path = "{}"
+content = "mode = light"
+marker_id = "light-sec"
+when = "light"
+"#,
+        dark_file.display(),
+        light_file.display(),
+        app_conf.display(),
+        app_conf.display(),
+    ))
+    .unwrap();
+
+    let engine = TemplateEngine::new();
+    let palette =
+        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x10, 0x80, 0x40));
+
+    // Apply in dark mode: only dark file and dark patch execute
+    conditional_rule
+        .apply_from_templates_dir(&engine, &palette, true, false, None)
+        .unwrap();
+
+    assert_eq!(fs::read_to_string(&dark_file).unwrap(), "dark-only");
+    assert!(!light_file.exists());
+    let conf_dark = fs::read_to_string(&app_conf).unwrap();
+    assert!(conf_dark.contains("dark-sec"));
+    assert!(conf_dark.contains("mode = dark"));
+    assert!(!conf_dark.contains("light-sec"));
+
+    // Pure [[patches]] rule without top-level template/output_path or [[files]]
+    let ini_path = temp_dir.join("pure.ini");
+    fs::write(&ini_path, "[Theme]\nvariant=old\n").unwrap();
+    let pure_patch_rule = ProgramRule::from_toml(&format!(
+        r#"
+version = 2
+name = "PurePatch"
+
+[[patches]]
+format = "ini"
+path = "{}"
+section = "Theme"
+when = "light"
+
+[patches.set]
+variant = "termonet-light"
+"#,
+        ini_path.display(),
+    ))
+    .unwrap();
+
+    // Skipped in dark mode
+    pure_patch_rule
+        .apply_from_templates_dir(&engine, &palette, true, false, None)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&ini_path).unwrap(),
+        "[Theme]\nvariant=old\n"
+    );
+
+    // Applied cleanly in light mode
+    pure_patch_rule
+        .apply_from_templates_dir(&engine, &palette, false, false, None)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&ini_path).unwrap(),
+        "[Theme]\nvariant=termonet-light\n"
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

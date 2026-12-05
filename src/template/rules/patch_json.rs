@@ -88,7 +88,6 @@ fn skip_ws_and_comments(bytes: &[u8], mut pos: usize, limit: usize) -> Result<us
 ///
 /// Preserves string literals and escape sequences verbatim, and fails with
 /// `TermonetError::Config` on unterminated block comments or strings.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn strip_jsonc_to_json(input: &str) -> Result<String> {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
@@ -147,7 +146,6 @@ pub(super) fn strip_jsonc_to_json(input: &str) -> Result<String> {
 
 /// Recursively converts a `toml::Value` into `serde_json::Value`, rendering all string leaves
 /// through the MiniJinja template engine.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn render_toml_value_to_json(
     val: &toml::Value,
     engine: &TemplateEngine,
@@ -604,7 +602,6 @@ fn collect_object_edits(
 ///
 /// Keys are treated as literal JSON object keys (dotted keys are never split), while nested object
 /// values are recursively deep-merged. Returns `Cow::Borrowed(original)` when no changes occur.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn patch_jsonc_content<'a>(
     original: &'a str,
     updates: &serde_json::Map<String, serde_json::Value>,
@@ -674,7 +671,6 @@ pub(super) fn patch_jsonc_content<'a>(
 ///
 /// Creates an immutable `.original` master backup prior to the first mutation when
 /// `create_backups` is `true`, and skips writing when the resulting file is byte-identical.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn apply_json_patch(
     patch: &RulePatch,
     dest: &Path,
