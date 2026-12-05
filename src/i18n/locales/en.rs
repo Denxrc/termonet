@@ -63,6 +63,8 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     registry_modal_install_intro: "The following rules and templates will be downloaded:",
     registry_modal_field_output: "Output:  ",
     registry_modal_field_target: "Target:  ",
+    registry_modal_field_extra_file: "File:    ",
+    registry_modal_field_patch: "Patch:   ",
     registry_modal_field_hook: "Hook:    ",
     registry_modal_rule_label: "rule",
     registry_modal_template_label: "template",

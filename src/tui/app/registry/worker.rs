@@ -293,6 +293,15 @@ impl AppState {
             if let Some(ref target) = pv.target_config {
                 warning_lines.push(format!("target_config: {target}"));
             }
+            for file in &pv.extra_files {
+                warning_lines.push(format!("extra_file: {}", file.display_summary()));
+                if let Some(ref target) = file.target_config {
+                    warning_lines.push(format!("target_config: {target}"));
+                }
+            }
+            for patch in &pv.patches {
+                warning_lines.push(format!("patch: {}", patch.display_summary()));
+            }
             if let Some(ref cmd) = pv.reload_cmd {
                 let prefix = if pv.reload_trust == HookTrustLevel::Yellow {
                     "WARNING [Yellow] reload_cmd"

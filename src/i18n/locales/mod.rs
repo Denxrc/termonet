@@ -72,6 +72,8 @@ pub struct Translations {
     pub registry_modal_install_intro: &'static str,
     pub registry_modal_field_output: &'static str,
     pub registry_modal_field_target: &'static str,
+    pub registry_modal_field_extra_file: &'static str,
+    pub registry_modal_field_patch: &'static str,
     pub registry_modal_field_hook: &'static str,
     pub registry_modal_rule_label: &'static str,
     pub registry_modal_template_label: &'static str,

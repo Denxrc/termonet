@@ -127,7 +127,7 @@ pub(super) fn rules_to_local_catalog(rules: &[ProgramRule]) -> Vec<CatalogEntry>
             description: String::new(),
             description_ru: String::new(),
             status: CatalogStatus::LocalCustom,
-            output_path: Some(r.output_path.to_string_lossy().to_string()),
+            output_path: Some(r.primary_display_path()),
             target_config: r
                 .target_config
                 .as_ref()
@@ -342,6 +342,7 @@ pub struct ProgramItem {
     pub id: String,
     pub name: String,
     pub output_path: String,
+    pub extra_targets: Vec<String>,
     pub enabled: bool,
     pub reload_cmd: Option<String>,
     pub reload_desc: Option<String>,

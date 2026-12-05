@@ -46,6 +46,17 @@ pub enum WriteMode {
     CreateIfMissing,
 }
 
+impl WriteMode {
+    /// Returns the display tag for non-default write modes.
+    #[must_use]
+    pub const fn tag(self) -> Option<&'static str> {
+        match self {
+            Self::Overwrite => None,
+            Self::CreateIfMissing => Some("[create_if_missing]"),
+        }
+    }
+}
+
 /// Theme mode condition gating when an extra file target or patch applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -66,6 +77,16 @@ impl ThemeCondition {
             Self::Light => !is_dark,
         }
     }
+
+    /// Returns the display tag for non-default theme conditions.
+    #[must_use]
+    pub const fn tag(self) -> Option<&'static str> {
+        match self {
+            Self::Always => None,
+            Self::Dark => Some("[dark]"),
+            Self::Light => Some("[light]"),
+        }
+    }
 }
 
 /// Supported structured or marker-delimited patch formats for existing config files.
@@ -75,6 +96,56 @@ pub enum PatchFormat {
     Ini,
     Json,
     MarkerBlock,
+}
+
+impl PatchFormat {
+    /// Returns the display tag identifying the patch format.
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::Ini => "[patch:ini]",
+            Self::Json => "[patch:json]",
+            Self::MarkerBlock => "[patch:marker]",
+        }
+    }
+}
+
+/// Formats an extra file target path with non-default write mode and theme condition tags.
+#[must_use]
+pub fn format_file_target_summary(
+    output_path: &str,
+    write_mode: WriteMode,
+    when: ThemeCondition,
+) -> String {
+    let mut out = output_path.to_string();
+    if let Some(tag) = write_mode.tag() {
+        out.push(' ');
+        out.push_str(tag);
+    }
+    if let Some(tag) = when.tag() {
+        out.push(' ');
+        out.push_str(tag);
+    }
+    out
+}
+
+/// Formats a patch target path with format, creation policy, and theme condition tags.
+#[must_use]
+pub fn format_patch_target_summary(
+    path: &str,
+    format: PatchFormat,
+    create_if_missing: bool,
+    when: ThemeCondition,
+) -> String {
+    let mut out = format!("{path} {}", format.tag());
+    if !create_if_missing {
+        out.push_str(" [create_if_missing=false]");
+    }
+    if let Some(tag) = when.tag() {
+        out.push(' ');
+        out.push_str(tag);
+    }
+    out
 }
 
 /// Comment syntax variant used for enclosing Termonet marker blocks.
@@ -508,6 +579,38 @@ impl ProgramRule {
             }
         }
         names
+    }
+
+    /// Returns formatted display summaries for all secondary targets not covered by `primary_display_path()`.
+    #[must_use]
+    pub fn extra_display_targets(&self) -> Vec<String> {
+        let file_skip = usize::from(!self.has_primary_target() && !self.files.is_empty());
+        let patch_skip = usize::from(
+            !self.has_primary_target() && self.files.is_empty() && !self.patches.is_empty(),
+        );
+
+        let mut targets = Vec::with_capacity(
+            self.files.len().saturating_sub(file_skip)
+                + self.patches.len().saturating_sub(patch_skip),
+        );
+        for file in self.files.iter().skip(file_skip) {
+            let path = file.output_path.to_string_lossy();
+            targets.push(format_file_target_summary(
+                &path,
+                file.write_mode,
+                file.when,
+            ));
+        }
+        for patch in self.patches.iter().skip(patch_skip) {
+            let path = patch.path.to_string_lossy();
+            targets.push(format_patch_target_summary(
+                &path,
+                patch.format,
+                patch.create_if_missing,
+                patch.when,
+            ));
+        }
+        targets
     }
 
     /// Returns the canonical program ID (filename stem if set, otherwise sanitized lowercased `name`).

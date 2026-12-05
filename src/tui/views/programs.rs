@@ -162,6 +162,12 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
                 Span::raw(" "),
                 Span::styled(&program.output_path, Style::default().fg(text_muted)),
             ];
+            if !program.extra_targets.is_empty() {
+                row_spans.push(Span::styled(
+                    format!(" (+{})", program.extra_targets.len()),
+                    Style::default().fg(secondary_color),
+                ));
+            }
 
             match &program.catalog_status {
                 #[cfg(feature = "registry")]
@@ -296,6 +302,39 @@ pub fn render_confirm_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                         ),
                         Span::raw(" "),
                         Span::styled(target.as_str(), Style::default().fg(text_muted)),
+                    ]));
+                }
+                for file in &pv.extra_files {
+                    body_lines.push(Line::from(vec![
+                        Span::styled("    • ", Style::default().fg(text_dim)),
+                        Span::styled(
+                            t.registry_modal_field_extra_file,
+                            Style::default().fg(secondary_color),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(file.display_summary(), Style::default().fg(text_color)),
+                    ]));
+                    if let Some(ref target) = file.target_config {
+                        body_lines.push(Line::from(vec![
+                            Span::styled("      → ", Style::default().fg(text_dim)),
+                            Span::styled(
+                                t.registry_modal_field_target,
+                                Style::default().fg(secondary_color),
+                            ),
+                            Span::raw(" "),
+                            Span::styled(target.as_str(), Style::default().fg(text_muted)),
+                        ]));
+                    }
+                }
+                for patch in &pv.patches {
+                    body_lines.push(Line::from(vec![
+                        Span::styled("    • ", Style::default().fg(text_dim)),
+                        Span::styled(
+                            t.registry_modal_field_patch,
+                            Style::default().fg(secondary_color),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(patch.display_summary(), Style::default().fg(text_color)),
                     ]));
                 }
                 if let Some(ref cmd) = pv.reload_cmd {

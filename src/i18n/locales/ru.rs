@@ -63,6 +63,8 @@ pub const RU_TRANSLATIONS: Translations = Translations {
     registry_modal_install_intro: "Будут загружены правила и шаблоны из внешнего репозитория:",
     registry_modal_field_output: "Палитра: ",
     registry_modal_field_target: "Конфиг:  ",
+    registry_modal_field_extra_file: "Файл:    ",
+    registry_modal_field_patch: "Патч:    ",
     registry_modal_field_hook: "Хук:     ",
     registry_modal_rule_label: "правило",
     registry_modal_template_label: "шаблон",

@@ -123,11 +123,14 @@ impl AppState {
         };
 
         let hook_default = eff_cmd.is_some();
+        let output_path = rule.primary_display_path();
+        let extra_targets = rule.extra_display_targets();
 
         ProgramItem {
             id,
             name: rule.name.clone(),
-            output_path: rule.output_path.to_string_lossy().to_string(),
+            output_path,
+            extra_targets,
             enabled: is_enabled,
             reload_cmd: eff_cmd,
             reload_desc,

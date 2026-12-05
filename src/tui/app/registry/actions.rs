@@ -69,19 +69,30 @@ impl AppState {
             self.set_status(t.registry_local_remove_blocked.to_string(), true);
             return;
         }
-        let template_name = item
-            .rule
-            .as_ref()
-            .map(|r| r.template.clone())
-            .unwrap_or_else(|| format!("{}.tmpl", item.id));
+        let mut warning_lines = vec![
+            t.registry_modal_remove_desc.to_string(),
+            format!("• rules/{}.toml", item.id),
+        ];
+        match item.rule.as_ref() {
+            Some(rule) => {
+                let primary = rule.template.trim();
+                if !primary.is_empty() {
+                    warning_lines.push(format!("• templates/{primary}"));
+                }
+                for extra in rule.referenced_extra_template_names() {
+                    if extra != primary {
+                        warning_lines.push(format!("• templates/{extra}"));
+                    }
+                }
+            }
+            None => {
+                warning_lines.push(format!("• templates/{}.tmpl", item.id));
+            }
+        }
+        warning_lines.push(t.registry_modal_remove_safe.to_string());
         self.confirm_modal = Some(ConfirmModalState {
             title: t.registry_confirm_remove_title.to_string(),
-            warning_lines: vec![
-                t.registry_modal_remove_desc.to_string(),
-                format!("• rules/{}.toml", item.id),
-                format!("• templates/{}", template_name),
-                t.registry_modal_remove_safe.to_string(),
-            ],
+            warning_lines,
             action: ConfirmAction::RemoveProgram { id: item.id },
             scroll: 0,
             default_cancel: false,

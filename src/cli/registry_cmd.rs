@@ -120,6 +120,15 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
         if let Some(ref target) = p.target_config {
             writeln!(writer, "      target_config: {target}")?;
         }
+        for file in &p.extra_files {
+            writeln!(writer, "      extra_file:    {}", file.display_summary())?;
+            if let Some(ref target) = file.target_config {
+                writeln!(writer, "        target_config: {target}")?;
+            }
+        }
+        for patch in &p.patches {
+            writeln!(writer, "      patch:         {}", patch.display_summary())?;
+        }
         if let Some(ref cmd) = p.reload_cmd {
             if p.reload_trust == HookTrustLevel::Yellow {
                 writeln!(

@@ -149,6 +149,15 @@ pub struct PreviewFileTarget {
     pub when: ThemeCondition,
 }
 
+#[cfg(feature = "registry")]
+impl PreviewFileTarget {
+    /// Formats the extra file path with non-default write mode and theme condition tags.
+    #[must_use]
+    pub fn display_summary(&self) -> String {
+        crate::template::format_file_target_summary(&self.output_path, self.write_mode, self.when)
+    }
+}
+
 /// Pre-flight preview summary for a `[[patches]]` target.
 #[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +166,20 @@ pub struct PreviewPatchTarget {
     pub format: PatchFormat,
     pub create_if_missing: bool,
     pub when: ThemeCondition,
+}
+
+#[cfg(feature = "registry")]
+impl PreviewPatchTarget {
+    /// Formats the patch path with format, creation policy, and theme condition tags.
+    #[must_use]
+    pub fn display_summary(&self) -> String {
+        crate::template::format_patch_target_summary(
+            &self.path,
+            self.format,
+            self.create_if_missing,
+            self.when,
+        )
+    }
 }
 
 /// Installation and update status of a program in the unified catalog.

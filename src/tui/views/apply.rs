@@ -119,6 +119,13 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
             Span::styled(" ➔  ", Style::default().fg(secondary_color)),
             Span::styled(&prog.output_path, Style::default().fg(text_muted)),
         ]));
+        for extra in &prog.extra_targets {
+            summary_lines.push(Line::from(vec![
+                Span::raw("                     "),
+                Span::styled("↳ ", Style::default().fg(secondary_color)),
+                Span::styled(extra.as_str(), Style::default().fg(text_muted)),
+            ]));
+        }
     }
     if !has_active_programs {
         summary_lines.push(Line::from(vec![

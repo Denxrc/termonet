@@ -641,6 +641,7 @@ fn test_apply_theme_execution() {
         id: "testkitty".to_string(),
         name: "TestKitty".to_string(),
         output_path: temp_dir.join("colors-termonet.conf").display().to_string(),
+        extra_targets: Vec::new(),
         enabled: true,
         reload_cmd: None,
         reload_desc: None,
@@ -1269,6 +1270,7 @@ fn test_step_programs_renders_installed_available_update_and_local_badges() {
             id: "kitty".into(),
             name: "Kitty".into(),
             output_path: "~/.config/kitty/colors.conf".into(),
+            extra_targets: Vec::new(),
             enabled: true,
             reload_cmd: None,
             reload_desc: None,
@@ -1284,6 +1286,7 @@ fn test_step_programs_renders_installed_available_update_and_local_badges() {
             id: "foot".into(),
             name: "Foot".into(),
             output_path: "[official]".into(),
+            extra_targets: Vec::new(),
             enabled: false,
             reload_cmd: None,
             reload_desc: None,
@@ -1298,6 +1301,7 @@ fn test_step_programs_renders_installed_available_update_and_local_badges() {
             id: "mycustom".into(),
             name: "MyCustom".into(),
             output_path: "~/.config/custom.conf".into(),
+            extra_targets: Vec::new(),
             enabled: false,
             reload_cmd: None,
             reload_desc: None,
@@ -1806,6 +1810,7 @@ fn test_key_event_kind_filter_ignores_release() {
             id: "a".into(),
             name: "A".into(),
             output_path: "p1".into(),
+            extra_targets: Vec::new(),
             enabled: false,
             reload_cmd: None,
             reload_desc: None,
@@ -1817,6 +1822,7 @@ fn test_key_event_kind_filter_ignores_release() {
             id: "b".into(),
             name: "B".into(),
             output_path: "p2".into(),
+            extra_targets: Vec::new(),
             enabled: false,
             reload_cmd: None,
             reload_desc: None,
@@ -1959,6 +1965,7 @@ fn test_apply_theme_collects_errors_honors_custom_config_and_skips_state_on_part
             id: "bad".into(),
             name: "Bad".into(),
             output_path: temp_dir.join("bad-colors.conf").display().to_string(),
+            extra_targets: Vec::new(),
             enabled: true,
             reload_cmd: None,
             reload_desc: None,
@@ -1970,6 +1977,7 @@ fn test_apply_theme_collects_errors_honors_custom_config_and_skips_state_on_part
             id: "good".into(),
             name: "Good".into(),
             output_path: temp_dir.join("good-colors.conf").display().to_string(),
+            extra_targets: Vec::new(),
             enabled: true,
             reload_cmd: None,
             reload_desc: None,
@@ -2177,4 +2185,363 @@ fn test_async_registry_worker_polls_without_blocking() {
     assert!(state.registry_notice.is_some());
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_render_programs_shows_extra_targets_badge_and_pure_patch_cleanly() {
+    let multi_rule = crate::template::ProgramRule::from_toml(concat!(
+        "version = 2\n",
+        "name = \"MultiApp\"\n",
+        "template = \"multi.tmpl\"\n",
+        "output_path = \"~/.config/multi/colors.conf\"\n",
+        "[[files]]\n",
+        "template = \"multi-extra.tmpl\"\n",
+        "output_path = \"~/.config/multi/extra.css\"\n",
+        "when = \"dark\"\n",
+        "[[patches]]\n",
+        "format = \"json\"\n",
+        "path = \"~/.config/multi/settings.json\"\n",
+        "[patches.set]\n",
+        "theme = \"Termonet\"\n",
+    ))
+    .unwrap();
+    let pure_patch_rule = crate::template::ProgramRule::from_toml(concat!(
+        "version = 2\n",
+        "name = \"PatchOnly\"\n",
+        "[[patches]]\n",
+        "format = \"ini\"\n",
+        "path = \"~/.config/pure/settings.ini\"\n",
+        "section = \"Theme\"\n",
+        "[patches.set]\n",
+        "color = \"blue\"\n",
+    ))
+    .unwrap();
+
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.programs = vec![
+        AppState::build_program_item_from_rule(
+            multi_rule,
+            &[],
+            Some(crate::registry::CatalogStatus::LocalCustom),
+            crate::config::Language::En,
+        ),
+        AppState::build_program_item_from_rule(
+            pure_patch_rule,
+            &[],
+            Some(crate::registry::CatalogStatus::LocalCustom),
+            crate::config::Language::En,
+        ),
+    ];
+
+    assert_eq!(state.programs[0].extra_targets.len(), 2);
+    assert!(state.programs[1].extra_targets.is_empty());
+    assert_eq!(state.programs[1].output_path, "~/.config/pure/settings.ini");
+
+    let backend = TestBackend::new(110, 16);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| views::render_programs(f, f.area(), &state))
+        .unwrap();
+
+    let buf = terminal.backend().buffer();
+    let text: String = (0..16)
+        .flat_map(|y| (0..110).map(move |x| buf[(x, y)].symbol()))
+        .collect();
+    assert!(
+        text.contains("~/.config/multi/colors.conf (+2)"),
+        "Expected (+2) badge next to output_path, got:\n{text}"
+    );
+    assert!(
+        text.contains("~/.config/pure/settings.ini"),
+        "Expected pure patch target path rendered cleanly, got:\n{text}"
+    );
+    assert!(
+        !text.contains("(+0)"),
+        "Pure single-patch rule must not render (+0), got:\n{text}"
+    );
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_render_confirm_modal_displays_v2_extra_files_and_patches_en_and_ru() {
+    use crate::registry::{InstallPreview, PreparedInstall, PreviewFileTarget, PreviewPatchTarget};
+    use crate::template::{PatchFormat, ProgramRule, ThemeCondition, WriteMode};
+    use crate::tui::app::{ConfirmAction, ConfirmModalState};
+
+    let parsed_rule = ProgramRule::from_toml(concat!(
+        "version = 2\n",
+        "name = \"V2Modal\"\n",
+        "template = \"v2.tmpl\"\n",
+        "output_path = \"~/.config/v2/colors.conf\"\n",
+        "[[patches]]\n",
+        "format = \"ini\"\n",
+        "path = \"~/.config/v2/app.ini\"\n",
+        "section = \"Theme\"\n",
+        "[patches.set]\n",
+        "mode = \"dark\"\n",
+    ))
+    .unwrap();
+    let prepared = vec![PreparedInstall {
+        preview: InstallPreview {
+            id: "v2modal".into(),
+            repo: "official".into(),
+            name: "V2Modal".into(),
+            output_path: Some("~/.config/v2/colors.conf".into()),
+            target_config: Some("~/.config/v2/app.conf".into()),
+            extra_files: vec![PreviewFileTarget {
+                output_path: "~/.config/v2/extra.css".into(),
+                target_config: Some("~/.config/v2/style.css".into()),
+                write_mode: WriteMode::CreateIfMissing,
+                when: ThemeCondition::Dark,
+            }],
+            patches: vec![
+                PreviewPatchTarget {
+                    path: "~/.config/v2/app.ini".into(),
+                    format: PatchFormat::Ini,
+                    create_if_missing: true,
+                    when: ThemeCondition::Always,
+                },
+                PreviewPatchTarget {
+                    path: "~/.config/v2/settings.json".into(),
+                    format: PatchFormat::Json,
+                    create_if_missing: false,
+                    when: ThemeCondition::Light,
+                },
+            ],
+            reload_cmd: None,
+            reload_trust: crate::template::HookTrustLevel::Green,
+            has_local_conflict: false,
+            rule_version: 2,
+            template_version: 1,
+        },
+        rule_bytes: Vec::new(),
+        template_bytes: None,
+        extra_templates: Vec::new(),
+        parsed_rule,
+        upstream_rule_sha256: String::new(),
+    }];
+
+    for lang in [crate::config::Language::En, crate::config::Language::Ru] {
+        let mut state = AppState::new(AppConfig {
+            language: lang,
+            ..Default::default()
+        });
+        let t = get_translations(lang);
+        state.confirm_modal = Some(ConfirmModalState {
+            title: t.registry_confirm_install_title.to_string(),
+            warning_lines: Vec::new(),
+            action: ConfirmAction::InstallProgram {
+                id: "v2modal".into(),
+                prepared: prepared.clone(),
+            },
+            scroll: 0,
+            default_cancel: false,
+            focus_cancel: false,
+        });
+
+        let backend = TestBackend::new(110, 36);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| views::render_programs(f, f.area(), &state))
+            .unwrap();
+
+        let buf = terminal.backend().buffer();
+        let text: String = (0..36)
+            .flat_map(|y| (0..110).map(move |x| buf[(x, y)].symbol()))
+            .collect();
+
+        for expected in [
+            t.registry_modal_field_extra_file.trim(),
+            t.registry_modal_field_patch.trim(),
+            "~/.config/v2/extra.css",
+            "~/.config/v2/style.css",
+            "[create_if_missing]",
+            "[dark]",
+            "~/.config/v2/app.ini",
+            "[patch:ini]",
+            "~/.config/v2/settings.json",
+            "[patch:json]",
+            "[create_if_missing=false]",
+            "[light]",
+        ] {
+            assert!(
+                text.contains(expected),
+                "Expected modal ({lang:?}) to contain '{expected}', got:\n{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_render_apply_lists_extra_targets_indented_under_enabled_program() {
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.programs = vec![ProgramItem {
+        id: "v2app".into(),
+        name: "V2App".into(),
+        output_path: "~/.config/v2app/colors.conf".into(),
+        extra_targets: vec![
+            "~/.config/v2app/extra.css [dark]".into(),
+            "~/.config/v2app/settings.json [patch:json]".into(),
+        ],
+        enabled: true,
+        reload_cmd: None,
+        reload_desc: None,
+        hook_enabled: false,
+        rule: None,
+        catalog_status: None,
+    }];
+
+    let backend = TestBackend::new(100, 24);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|f| views::render_apply(f, f.area(), &state))
+        .unwrap();
+
+    let buf = terminal.backend().buffer();
+    let rows: Vec<String> = (0..24)
+        .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect::<String>())
+        .collect();
+    let full = rows.join("\n");
+
+    let main_row = rows
+        .iter()
+        .position(|r| r.contains("~/.config/v2app/colors.conf"))
+        .expect("main output_path row must be rendered");
+    let extra_row_1 = rows
+        .iter()
+        .position(|r| r.contains("~/.config/v2app/extra.css [dark]"))
+        .expect("first extra_target must be rendered");
+    let extra_row_2 = rows
+        .iter()
+        .position(|r| r.contains("~/.config/v2app/settings.json [patch:json]"))
+        .expect("second extra_target must be rendered");
+
+    assert!(extra_row_1 > main_row && extra_row_2 > extra_row_1);
+    assert!(
+        rows[extra_row_1].starts_with("│     "),
+        "extra_target row must be indented under enabled program, got: '{}'",
+        rows[extra_row_1]
+    );
+    assert!(full.contains("~/.config/v2app/settings.json [patch:json]"));
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_trigger_remove_program_lists_rule_primary_and_deduped_extra_templates() {
+    let full_rule = crate::template::ProgramRule::from_toml(concat!(
+        "version = 2\n",
+        "name = \"FullV2\"\n",
+        "template = \"full.tmpl\"\n",
+        "output_path = \"~/.config/full/colors.conf\"\n",
+        "[[files]]\n",
+        "template = \"full-extra.tmpl\"\n",
+        "output_path = \"~/.config/full/extra.conf\"\n",
+        "[[files]]\n",
+        "content = \"static = 1\"\n",
+        "output_path = \"~/.config/full/static.conf\"\n",
+        "[[patches]]\n",
+        "format = \"marker_block\"\n",
+        "path = \"~/.config/full/rc.conf\"\n",
+        "template = \"full-marker.tmpl\"\n",
+        "[[patches]]\n",
+        "format = \"marker_block\"\n",
+        "path = \"~/.config/full/rc2.conf\"\n",
+        "template = \"full-extra.tmpl\"\n",
+    ))
+    .unwrap();
+
+    let patch_only_rule = crate::template::ProgramRule::from_toml(concat!(
+        "version = 2\n",
+        "name = \"PatchOnly\"\n",
+        "[[patches]]\n",
+        "format = \"ini\"\n",
+        "path = \"~/.config/patchonly/app.ini\"\n",
+        "section = \"Theme\"\n",
+        "[patches.set]\n",
+        "theme = \"dark\"\n",
+    ))
+    .unwrap();
+
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        ..Default::default()
+    });
+    state.programs = vec![
+        AppState::build_program_item_from_rule(
+            full_rule,
+            &[],
+            Some(crate::registry::CatalogStatus::Installed {
+                repo: "official".into(),
+                update_available: None,
+                locally_modified: false,
+            }),
+            crate::config::Language::En,
+        ),
+        AppState::build_program_item_from_rule(
+            patch_only_rule,
+            &[],
+            Some(crate::registry::CatalogStatus::Installed {
+                repo: "official".into(),
+                update_available: None,
+                locally_modified: false,
+            }),
+            crate::config::Language::En,
+        ),
+    ];
+
+    state.selected_program_idx = 0;
+    state.trigger_remove_program();
+    let modal0 = state.confirm_modal.as_ref().unwrap();
+    assert!(
+        modal0
+            .warning_lines
+            .contains(&"• rules/fullv2.toml".to_string())
+    );
+    assert!(
+        modal0
+            .warning_lines
+            .contains(&"• templates/full.tmpl".to_string())
+    );
+    assert!(
+        modal0
+            .warning_lines
+            .contains(&"• templates/full-extra.tmpl".to_string())
+    );
+    assert!(
+        modal0
+            .warning_lines
+            .contains(&"• templates/full-marker.tmpl".to_string())
+    );
+    assert_eq!(
+        modal0
+            .warning_lines
+            .iter()
+            .filter(|l| l.as_str() == "• templates/full-extra.tmpl")
+            .count(),
+        1,
+        "Extra templates must be deduplicated"
+    );
+
+    state.selected_program_idx = 1;
+    state.trigger_remove_program();
+    let modal1 = state.confirm_modal.as_ref().unwrap();
+    assert!(
+        modal1
+            .warning_lines
+            .contains(&"• rules/patchonly.toml".to_string())
+    );
+    assert!(
+        !modal1
+            .warning_lines
+            .iter()
+            .any(|l| l.contains("templates/")),
+        "Pure INI patch rule without templates must not list empty template entries: {:?}",
+        modal1.warning_lines
+    );
 }

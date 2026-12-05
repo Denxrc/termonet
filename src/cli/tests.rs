@@ -523,3 +523,159 @@ fn test_cli_hooks_execute_concurrently_and_block_red_commands() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_cli_install_preview_displays_v2_extra_files_and_patches() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_v2_preview_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let paths = crate::registry::RegistryPaths {
+        repos_dir: temp_dir.join("repos"),
+        rules_dir: temp_dir.join("rules"),
+        templates_dir: temp_dir.join("templates"),
+        cache_dir: temp_dir.join("cache"),
+        installed_file: temp_dir.join("installed.toml"),
+        state_file: temp_dir.join("state.toml"),
+    };
+
+    let rule_txt = concat!(
+        "version = 2\n",
+        "name = \"V2App\"\n",
+        "template = \"v2app.tmpl\"\n",
+        "output_path = \"~/.config/v2app/colors.conf\"\n",
+        "target_config = \"~/.config/v2app/app.conf\"\n",
+        "import_line = \"include colors.conf\"\n",
+        "\n",
+        "[[files]]\n",
+        "template = \"v2app-extra.tmpl\"\n",
+        "output_path = \"~/.config/v2app/extra.css\"\n",
+        "target_config = \"~/.config/v2app/style.css\"\n",
+        "import_line = \"@import 'extra.css';\"\n",
+        "write_mode = \"create_if_missing\"\n",
+        "when = \"dark\"\n",
+        "\n",
+        "[[patches]]\n",
+        "format = \"ini\"\n",
+        "path = \"~/.config/v2app/settings.ini\"\n",
+        "section = \"Theme\"\n",
+        "[patches.set]\n",
+        "theme = \"Termonet\"\n",
+        "\n",
+        "[[patches]]\n",
+        "format = \"json\"\n",
+        "path = \"~/.config/v2app/settings.json\"\n",
+        "create_if_missing = false\n",
+        "when = \"light\"\n",
+        "[patches.set]\n",
+        "\"workbench.colorTheme\" = \"Termonet\"\n",
+    );
+    let primary_tmpl = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let extra_tmpl = "# termonet-version: 2\n/* {{ active.primary.hex }} */\n";
+    let r_sha = crate::registry::sha256_hex(rule_txt.as_bytes());
+    let t_sha = crate::registry::sha256_hex(primary_tmpl.as_bytes());
+    let e_sha = crate::registry::sha256_hex(extra_tmpl.as_bytes());
+
+    let manifest = format!(
+        concat!(
+            "schema_version = 2\n\n",
+            "[[programs]]\n",
+            "id = \"v2app\"\n",
+            "name = \"V2App\"\n",
+            "category = \"desktop\"\n",
+            "rule = \"rules/v2app.toml\"\n",
+            "template = \"templates/v2app.tmpl\"\n",
+            "rule_version = 2\n",
+            "template_version = 1\n",
+            "min_termonet_version = \"1.8.0\"\n",
+            "rule_sha256 = \"{r_sha}\"\n",
+            "template_sha256 = \"{t_sha}\"\n\n",
+            "[[programs.extra_templates]]\n",
+            "path = \"templates/v2app/extra.tmpl\"\n",
+            "filename = \"v2app-extra.tmpl\"\n",
+            "version = 2\n",
+            "sha256 = \"{e_sha}\"\n",
+        ),
+        r_sha = r_sha,
+        t_sha = t_sha,
+        e_sha = e_sha,
+    );
+
+    struct V2Mock {
+        manifest: String,
+        rule: String,
+        primary_tmpl: String,
+        extra_tmpl: String,
+    }
+    impl crate::registry::RegistryTransport for V2Mock {
+        fn fetch_text(&self, url: &str, _max_bytes: usize) -> crate::Result<String> {
+            if url.ends_with("/registry.toml") {
+                Ok(self.manifest.clone())
+            } else if url.ends_with("/rules/v2app.toml") {
+                Ok(self.rule.clone())
+            } else if url.ends_with("/templates/v2app.tmpl") {
+                Ok(self.primary_tmpl.clone())
+            } else if url.ends_with("/templates/v2app/extra.tmpl") {
+                Ok(self.extra_tmpl.clone())
+            } else {
+                Err(crate::TermonetError::Registry(format!("unexpected {url}")))
+            }
+        }
+    }
+
+    let svc = crate::registry::RegistryService::with_paths_and_transport(
+        paths,
+        V2Mock {
+            manifest,
+            rule: rule_txt.to_string(),
+            primary_tmpl: primary_tmpl.to_string(),
+            extra_tmpl: extra_tmpl.to_string(),
+        },
+        "1.8.0".into(),
+    );
+    svc.ensure_default_repo_config().unwrap();
+
+    let mut cfg = crate::config::AppConfig::default();
+    let cfg_file = temp_dir.join("config.toml");
+    cfg.save_to_path(&cfg_file).unwrap();
+
+    let mut input = std::io::Cursor::new(b"n\n");
+    let mut output = Vec::new();
+    let ok = crate::cli::execute_install_with_io(
+        &svc,
+        &["v2app".into()],
+        false,
+        false,
+        &mut cfg,
+        &cfg_file,
+        &mut input,
+        &mut output,
+    )
+    .unwrap();
+    assert!(!ok);
+
+    let out_str = String::from_utf8(output).unwrap();
+    for expected in [
+        "~/.config/v2app/colors.conf",
+        "~/.config/v2app/app.conf",
+        "~/.config/v2app/extra.css",
+        "~/.config/v2app/style.css",
+        "[create_if_missing]",
+        "[dark]",
+        "~/.config/v2app/settings.ini",
+        "[patch:ini]",
+        "~/.config/v2app/settings.json",
+        "[patch:json]",
+        "[create_if_missing=false]",
+        "[light]",
+    ] {
+        assert!(
+            out_str.contains(expected),
+            "Expected CLI install preview to contain '{expected}', got:\n{out_str}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
