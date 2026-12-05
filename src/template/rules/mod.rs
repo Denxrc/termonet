@@ -4,6 +4,9 @@ mod apply;
 mod inject;
 mod loader;
 mod patch_ini;
+mod patch_json;
+#[cfg(test)]
+mod patch_json_tests;
 mod patch_marker;
 #[cfg(test)]
 mod patch_tests;
