@@ -25,7 +25,7 @@
 
 **Termonet** извлекает доминантные цвета из активных обоев рабочего стола (или заданного HEX-цвета), рассчитывает гармонизированные светлую и тёмную схемы **Material You (Material 3)** вместе с 16-цветной ANSI-палитрой терминала и аккуратно внедряет их в конфиги приложений без повреждения пользовательских настроек. Утилита работает без root-прав и интерпретаторов вроде Python или Node.js, объединяя интерактивный TUI на `ratatui` и автономный CLI со скоростью отклика < 5 мс.
 
-> **Статус (`v1.7.3`)**: Интерактивный 4-шаговый TUI и мастер настройки, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Статус (`v1.7.3`)**: Интерактивный 4-шаговый TUI и мастер настройки, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), настройка вариантов и контрастности Material 3 (`--variant`, `--contrast`), встроенные и пользовательские двухрежимные пресеты (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -54,7 +54,7 @@ cargo build --release --locked
 install -Dm755 target/release/termonet ~/.local/bin/termonet
 ```
 
-Все опциональные подсистемы можно включать и отключать при компиляции через Cargo `[features]` (без нарушения совместимости `config.toml` Schema v3):
+Все опциональные подсистемы можно включать и отключать при компиляции через Cargo `[features]` (без нарушения совместимости `config.toml` Schema v4):
 
 | Флаг | По умолчанию | Транзитивные / опциональные зависимости | Включаемая функциональность |
 | :--- | :---: | :--- | :--- |
@@ -69,7 +69,7 @@ install -Dm755 target/release/termonet ~/.local/bin/termonet
 Практические рецепты сборки с `--no-default-features`:
 
 ```bash
-# Минимальный headless CLI (-c/--color, --apply, --toggle-theme, --theme, MiniJinja; без TUI/HTTP/декодирования картинок)
+# Минимальный headless CLI (-c/--color, --variant, --contrast, --preset, --list-presets, --save, --apply, --toggle-theme, --theme, MiniJinja; без TUI/HTTP/декодирования картинок)
 cargo build --release --locked --no-default-features
 
 # Headless CLI + ручная генерация из картинок (-w <PATH>, без TUI, реестра и опроса демонов)
@@ -113,32 +113,34 @@ cargo test --locked --no-default-features --features wayland
 
 | Принцип | Реализация в `v1.7.3` |
 | :--- | :--- |
-| **Ядро Material You** | `material-colors` (`Variant::Content`) сохраняет естественные оттенки в 19 семантических ролях MD3 и светлой/тёмной ANSI 16 палитрах через HCT. |
+| **Ядро Material You** | `material-colors` с 9 вариантами Material 3 (`content`..`fruit-salad`), непрерывным контрастом (`-1.0..=1.0`), 19 семантическими ролями MD3 и светлой/тёмной ANSI 16 палитрами с учётом контраста и монохрома через HCT. |
+| **Двухрежимные пресеты** | Встроенные `catppuccin`, `nord`, `gruvbox` и `tokyo-night` (тёмная/светлая схема через `--toggle-theme`) и свои TOML-пресеты с частичным переопределением в `~/.config/termonet/presets/*.toml`. |
 | **Быстрая обработка** | Сжатие в памяти до 128×128 (`image`), извлечение первого кадра GIF/WebP, квантование Celebi и zero-alloc сериализация HEX/RGB. |
 | **Внешний реестр шаблонов** | Чистый бинарник без вшитых конфигов; официальный [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `repos/*.toml` поверх `ureq`/`rustls`, проверка SHA-256 и еженедельное автообновление. |
 | **Адаптивный TUI и мастер** | 4-шаговый интерфейс на `ratatui` с 5px логотипом из полублоков Unicode, локализацией `RU`/`EN`, общим каталогом программ, модалками предупреждений и переключением мониторов (`Tab`/`m`). |
 | **Поиск обоев везде** | Параллельный опрос (`std::thread::scope`) для Wayland (`awww`, `swww`, `hyprpaper` сокет/конфиг, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma и X11 (`feh`, `nitrogen`). |
 | **Безопасные шаблоны** | Встроенный MiniJinja с многофайловыми правилами `[[files]]`, изолированными маркерами (`>>> termonet colors >>>`), структурными патчами `ini`/`json` (JSONC с сохранением комментариев через `serde_json`)/`marker_block` в `[[patches]]`, заменой импортов Pywal и вечным бэкапом `.original`. |
 | **Симлинки и кэш состояния** | `safe_write()` сохраняет симлинки и права доступа, пропускает лишние перезаписи, а `state.toml` исключает холостые срабатывания (`< 5 мс` на `--toggle-theme`). |
-| **Модульные feature-флаги** | 7 compile-time флагов Cargo (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`), отображаемых в `--version` (`+`/`-`) при сохранении инварианта схемы `config.toml` v3 во всех сборках. |
+| **Модульные feature-флаги** | 7 compile-time флагов Cargo (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`), отображаемых в `--version` (`+`/`-`) при сохранении инварианта схемы `config.toml` v4 во всех сборках (движок палитр и пресеты работают даже при `--no-default-features`). |
 
 ---
 
 ## ▸ Архитектура
 
 ```text
-Демон обоев / -w ПУТЬ / -c #HEX
+Демон обоев / -w ПУТЬ / -c #HEX / --preset ИМЯ
         │
         ▼
 ┌─────────────────────────────────────────────┐
 │  Ядро Termonet (src/core · src/wallpaper)   │  Чистый Rust · Без root · ~3.5 МБ
 │  · Параллельные провайдеры и санитайзер     │
-│  · 128x128 -> Celebi -> CAM16 + HCT         │
+│  · 128x128 -> Celebi -> MD3 Variant/Contrast│
+│  · Встроенные и локальные 2-режимные пресеты│
 │  · Защита от холостых запусков (state.toml) │
 └─────────────────────────────────────────────┘
         │
         ├──► Интерактивный TUI (src/tui: Палитра -> Программы -> Хуки -> Применение)
-        └──► Автономный CLI (src/cli: --apply / --toggle-theme / --theme / -c)
+        └──► Автономный CLI (src/cli: --apply / --toggle-theme / --theme / --save)
                 │
                 ▼
      MiniJinja -> safe_write() + маркеры / структурные патчи -> Отвязанные хуки перезапуска
@@ -157,8 +159,8 @@ termonet/
     ├── main.rs                 # Точка входа, маршрутизация CLI/реестра/TUI и недельная проверка обновлений
     ├── lib.rs & error.rs       # Корень крейта, feature-gated экспорты модулей и TermonetError (thiserror)
     ├── cli/                    # Строгий парсер CLI, справка/--version, headless-режим и команды реестра
-    ├── config/                 # Пути XDG, config.toml (Schema v3), детектор темы, state.toml
-    ├── core/                   # Обработка картинок (флаг "images"), HEX-парсер RgbColor, 19 ролей MD3 + ANSI 16
+    ├── config/                 # Пути XDG (presets/, repos/), config.toml (Schema v4), детектор темы, state.toml
+    ├── core/                   # Обработка картинок (флаг "images"), RgbColor, 9 вариантов/контраст MD3 + ANSI 16, пресеты
     ├── registry/               # Клиент реестра (флаг "registry"; типы каталога доступны также для "tui")
     ├── wallpaper/              # Трейт WallpaperProvider, бэкенды Wayland/DE/X11 (флаги "wallpaper", "wayland", "x11", "de")
     ├── template/               # Движок MiniJinja (SemiStrict), safe_write(), политика путей/хуков, маркеры и INI/JSON-патчинг
@@ -182,11 +184,26 @@ termonet --toggle-theme                 # Мгновенно переключи�
 termonet --theme dark                   # Явно установить и применить тему ('dark' или 'light')
 termonet -c "#385e72" -a                # Сгенерировать и применить палитру от HEX-цвета
 termonet --apply -w ~/Pictures/wall.png # Применить конкретный файл обоев в автономном режиме
+termonet --variant vibrant --contrast 0.5 -a         # Разовое переопределение варианта и контрастности Material 3
+termonet --variant vibrant --contrast 0.5 -a --save  # Применить и транзакционно сохранить в config.toml
+termonet --list-presets                 # Список встроенных и локальных пресетов
+termonet --preset catppuccin -a         # Применить двухрежимный Catppuccin (Mocha/Latte через --toggle-theme)
+termonet --preset nord --save           # Сохранить Nord как пресет по умолчанию без немедленного применения
+termonet --preset none --save           # Сбросить активный пресет и вернуться к динамической генерации
 termonet --list-rules                   # Список установленных, локальных и доступных программ
 termonet --install kitty                # Показать предупреждения, проверить SHA-256 и установить Kitty
 termonet --update-rules                 # Синхронизировать репо и обновить неизменённые правила
 termonet --debug-wallpaper              # Вывести диагностический отчёт всех менеджеров обоев
 ```
+
+### Движок Material 3, пресеты и единый контракт CLI
+
+- **Тонкая настройка Material 3**: Флаг `--variant <ВАРИАНТ>` поддерживает все 9 алгоритмов (`content` *(по умолчанию)*, `tonal-spot`, `vibrant`, `expressive`, `fidelity`, `monochrome`, `neutral`, `rainbow`, `fruit-salad`), а `--contrast <УРОВЕНЬ>` задаёт контрастность в диапазоне `-1.0..=1.0` (поддерживаются отрицательные значения: `--contrast -0.5` и `--contrast=-0.5`).
+- **Встроенные двухрежимные пресеты**: `catppuccin` (алиасы: `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `nord` (`nord-dark`, `nord-light`), `gruvbox` (`gruvbox-dark`, `gruvbox-light`) и `tokyo-night` (`tokyonight`, `tokyo_night`, `tokyo-night-day`). Каждый пресет содержит и тёмную, и светлую схемы, поэтому `termonet --toggle-theme` мгновенно переключает Mocha/Latte, Polar Night/Snow Storm, Dark/Light и Night/Day. Для просмотра всех встроенных и локальных пресетов используйте `--list-presets`, а для сброса — `--preset none` или `--preset off`.
+- **Единый контракт CLI и `--save`**:
+  - Переопределения в headless CLI (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) по умолчанию **разовые (one-shot)** и не изменяют `config.toml` без флага `--save` (например, `termonet --variant vibrant --contrast 0.5 -a --save` применяет и транзакционно сохраняет только при нуле ошибок; `termonet --preset nord --save` или `termonet --preset none --save` обновляют только `config.toml` без применения).
+  - Обычный интерактивный TUI (`termonet` без флагов) продолжает сохранять `config.toml` автоматически без необходимости указывать `--save`.
+  - Флаги `--variant`, `--contrast`, `--preset`, `--list-presets` и `--save` компилируются всегда и работают даже при сборке с `--no-default-features`.
 
 <details>
 <summary>Полная справка параметров командной строки (--help)</summary>
@@ -200,6 +217,13 @@ termonet --debug-wallpaper              # Вывести диагностиче�
   -c, --color <HEX>        Сгенерировать палитру напрямую из HEX-цвета (например, '#385e72')
       --toggle-theme       Мгновенно переключить тему (тёмная/светлая) и применить
       --theme <РЕЖИМ>      Установить и применить тему ('dark' или 'light')
+      --save               Сохранить переданные настройки (--variant, --contrast, --preset, --backup/--no-backup, --theme) в config.toml
+
+Движок цветов и пресеты:
+      --variant <ВАРИАНТ>  Вариант схемы Material 3 (content, tonal-spot, vibrant, expressive, fidelity, monochrome, neutral, rainbow, fruit-salad)
+      --contrast <УРОВЕНЬ> Уровень контрастности Material 3 в [-1.0, 1.0] (по умолчанию: 0.0)
+      --preset <ИМЯ|none>  Применить встроенный/локальный пресет или 'none'/'off' для сброса
+      --list-presets       Показать список встроенных и локальных пресетов и выйти
 
 Управление реестром и шаблонами:
       --list-rules         Показать установленные, локальные и доступные в репо программы
@@ -316,7 +340,7 @@ systemctl --user enable --now termonet.timer
 
 ## ▸ Конфигурация, репозитории и свои шаблоны
 
-Конфигурация с подробными комментариями хранится в `~/.config/termonet/config.toml` (схема v3; пропущенные ключи подставляются по умолчанию, а минимальные конфиги без автозаголовка не перезаписываются), источники шаблонов — в `~/.config/termonet/repos/*.toml`, а манифест установленных программ и кэш индексов — в `~/.local/state/termonet/installed.toml` и `~/.local/state/termonet/registry_cache/`:
+Конфигурация с подробными комментариями хранится в `~/.config/termonet/config.toml` (схема v4; пропущенные ключи подставляются по умолчанию, а минимальные конфиги без автозаголовка не перезаписываются), пользовательские пресеты — в `~/.config/termonet/presets/*.toml`, источники шаблонов — в `~/.config/termonet/repos/*.toml`, а манифест установленных программ и кэш индексов — в `~/.local/state/termonet/installed.toml` и `~/.local/state/termonet/registry_cache/`:
 
 ```toml
 language = "ru"              # "ru" | "en"
@@ -324,19 +348,22 @@ tui_theme = "dark"           # "dark" | "light" | "system"
 font_mode = "pixel"          # "pixel" | "standard"
 display_server = "wayland"   # "wayland" | "x11"
 wallpaper_backend = "auto"   # "auto", "awww", "swww", "hyprpaper", "wpaperd", "swaybg", "gnome", "kde", "feh", "nitrogen", "manual"
+scheme_variant = "content"   # "content" | "tonal-spot" | "vibrant" | "expressive" | "fidelity" | "monochrome" | "neutral" | "rainbow" | "fruit-salad"
+contrast_level = 0.0         # -1.0..=1.0
+# preset = "catppuccin"      # Опциональный статический пресет (перекрывает динамическую генерацию)
 enabled_programs = []
 auto_update_rules = true     # Еженедельная проверка (раз в 7 дней) при старте TUI или --apply
 create_backups = false
 ```
 
 <details>
-<summary>Полная комментированная схема config.toml (Schema v3) и свои репозитории</summary>
+<summary>Полная комментированная схема config.toml (Schema v4), свои пресеты и репозитории</summary>
 
 ```toml
 # ==============================================================================
 # Termonet Configuration
 # Путь: ~/.config/termonet/config.toml
-# Schema Version: 3
+# Schema Version: 4
 # ==============================================================================
 
 language = "ru"
@@ -351,9 +378,39 @@ wallpaper_backend = "auto"
 # Ручной путь к обоям (используется при wallpaper_backend = "manual" или как fallback)
 # manual_wallpaper_path = "/path/to/wallpaper.png"
 
+scheme_variant = "content"
+contrast_level = 0.0
+# preset = "catppuccin"
+
 enabled_programs = []
 auto_update_rules = true
 create_backups = false
+```
+
+Чтобы создать свой локальный пресет (или переопределить встроенный пресет с тем же ID), создайте файл `~/.config/termonet/presets/<id>.toml` (схема v1). Неуказанные роли автоматически выводятся из `seed` (и опциональных `variant` / `contrast`), а опциональные секции `[dark]`, `[light]`, `[terminal]` и `[terminal_light]` переопределяют конкретные цвета:
+
+```toml
+# ~/.config/termonet/presets/rose-pine.toml
+version = 1
+name = "Rosé Pine"
+description = "All natural pine, faux fur and a bit of soho vibes"
+seed = "#c4a7e7"
+
+[dark]
+background = "#191724"
+surface = "#1f1d2e"
+on_surface = "#e0def4"
+primary = "#c4a7e7"
+
+[light]
+background = "#faf4ed"
+surface = "#fffaf3"
+on_surface = "#575279"
+primary = "#907aa9"
+
+[terminal]
+color1 = "#eb6f92"
+color2 = "#31748f"
 ```
 
 Чтобы подключить свой репозиторий шаблонов, добавьте `.toml`-файл в `~/.config/termonet/repos/` (например, `my-rice.toml`):
@@ -464,10 +521,9 @@ enabled = true
 
 - [ ] **v2.0 — Продвинутая колористика, пресеты и визуальный контроль**
   - [x] Расширенные многофайловые правила (`[[files]]`), контекст `is_dark`/`mode`, структурные патчи `ini` / `json` (JSONC) / `marker_block` в `[[patches]]` и Registry v2 `extra_templates`
-  - [ ] Выбор варианта генерации Material 3 (`vibrant`, `expressive`, `tonal-spot`, `content`, `fidelity`, `monochrome`) через конфиг и `--variant`
-  - [ ] Настройка контрастности Material 3 (`-1.0`..`1.0`) через `--contrast`
-  - [ ] Интерактивный выбор seed-цвета из кандидатов и симулятор синтаксиса/контраста в TUI
-  - [ ] Встроенные статические пресеты (Catppuccin Mocha/Latte, Nord, Gruvbox, Tokyo Night) через `--preset <name>`
+  - [x] Выбор варианта генерации Material 3 (все 9 вариантов: `content`..`fruit-salad`) и непрерывная настройка контрастности (`-1.0..=1.0`) через Schema v4 конфиг, `--variant`, `--contrast` и `--save`
+  - [x] Встроенные двухрежимные пресеты (`catppuccin`, `nord`, `gruvbox`, `tokyo-night`) и локальные `~/.config/termonet/presets/*.toml` с частичным переопределением через `--preset <name|none>` и `--list-presets`
+  - [ ] Интерактивный выбор движка/пресетов, seed-цвета из кандидатов и симулятор синтаксиса/контраста в TUI
 - [ ] **v3.0+ — Системная экосистема и смелые идеи**
   - [ ] Синхронизация с XDG Desktop Portal (`org.freedesktop.appearance.color-scheme`) через D-Bus
   - [ ] Независимые профили тем для разных мониторов при разных обоях

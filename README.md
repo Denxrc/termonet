@@ -25,7 +25,7 @@
 
 **Termonet** extracts dominant colors from your active desktop wallpaper (or a direct HEX seed), derives harmonized **Material You (Material 3)** light/dark schemes alongside 16-color ANSI terminal palettes, and injects them safely into your application dotfiles without altering custom settings. It runs with zero root privileges and zero Python/Node runtime dependencies, exposing both an interactive `ratatui` dashboard and a sub-5ms headless CLI.
 
-> **Status (`v1.7.3`)**: Interactive 4-step TUI + onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Status (`v1.7.3`)**: Interactive 4-step TUI + onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), Material 3 scheme variants & contrast tuning (`--variant`, `--contrast`), built-in & custom dual-mode presets (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -54,7 +54,7 @@ cargo build --release --locked
 install -Dm755 target/release/termonet ~/.local/bin/termonet
 ```
 
-All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v3 compatibility):
+All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v4 compatibility):
 
 | Feature | Default | Transitive / Optional Dependencies | Enabled Capabilities |
 | :--- | :---: | :--- | :--- |
@@ -69,7 +69,7 @@ All optional subsystems can be toggled at compile time via Cargo `[features]` (w
 Common custom feature recipes with `--no-default-features`:
 
 ```bash
-# Minimal headless CLI (-c/--color, --apply, --toggle-theme, --theme, MiniJinja; no TUI/HTTP/image decoding)
+# Minimal headless CLI (-c/--color, --variant, --contrast, --preset, --list-presets, --save, --apply, --toggle-theme, --theme, MiniJinja; no TUI/HTTP/image decoding)
 cargo build --release --locked --no-default-features
 
 # Headless CLI + manual wallpaper extraction (-w <PATH>, no TUI/registry/daemon probing)
@@ -113,32 +113,34 @@ cargo test --locked --no-default-features --features wayland
 
 | Pillar | Implementation (`v1.7.3`) |
 | :--- | :--- |
-| **Material You Core** | `material-colors` (`Variant::Content`) preserving atmospheric tones across 19 MD3 semantic roles + light/dark ANSI 16 palettes via HCT. |
+| **Material You Core** | `material-colors` with 9 Material 3 variants (`content`..`fruit-salad`), continuous contrast (`-1.0..=1.0`), 19 MD3 semantic roles + contrast/monochrome-aware light/dark ANSI 16 palettes via HCT. |
+| **Dual-Mode Presets** | Built-in `catppuccin`, `nord`, `gruvbox`, and `tokyo-night` presets (dark/light via `--toggle-theme`) plus custom partial-override TOML presets in `~/.config/termonet/presets/*.toml`. |
 | **Fast Image Pipeline** | In-memory 128×128 downscaling (`image`), frame-0 GIF/WebP extraction, Celebi quantization, and stack-allocated HEX/RGB serialization. |
 | **External Apps Registry** | Zero built-in templates in the binary; official [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `repos/*.toml` with `ureq`/`rustls`, SHA-256 verification, in-memory pre-validation, and weekly auto-updates. |
 | **Responsive TUI & Wizard** | `ratatui` 4-step workflow with custom 5px Unicode half-block logo, `EN`/`RU` localization, unified installed/remote catalog, confirmation warnings, and live monitor cycling (`Tab`/`m`). |
 | **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing across Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`). |
 | **Non-Destructive Templates** | Embedded MiniJinja engine with `[[files]]` multi-file rules, isolated marker blocks (`>>> termonet colors >>>`), structured `ini`/`json` (comment-preserving JSONC via `serde_json`)/`marker_block` `[[patches]]`, legacy Pywal replacement, and `.original` master backups. |
 | **Symlink-Safe & Idempotent** | `safe_write()` resolves symlinks, preserves POSIX permissions, skips no-op writes, and `state.toml` fingerprints prevent idle reloads (`< 5 ms` on `--toggle-theme`). |
-| **Modular Feature Flags** | 7 compile-time Cargo flags (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v3 invariant across all builds. |
+| **Modular Feature Flags** | 7 compile-time Cargo flags (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v4 invariant across all builds (color engine & presets work even with `--no-default-features`). |
 
 ---
 
 ## ▸ Architecture
 
 ```text
-Wallpaper Daemon / -w PATH / -c #HEX
+Wallpaper Daemon / -w PATH / -c #HEX / --preset NAME
         │
         ▼
 ┌─────────────────────────────────────────────┐
 │  Termonet Core (src/core · src/wallpaper)   │  Pure Rust · No Root · ~3.5 MB
 │  · Concurrent providers + path sanitizer    │
-│  · 128x128 decode -> Celebi -> CAM16 + HCT  │
+│  · 128x128 -> Celebi -> MD3 Variant/Contrast│
+│  · Built-in & local dual-mode presets       │
 │  · state.toml fingerprint idempotency guard │
 └─────────────────────────────────────────────┘
         │
         ├──► Interactive TUI (src/tui: Palette -> Programs -> Hooks -> Apply)
-        └──► Headless CLI (src/cli: --apply / --toggle-theme / --theme / -c)
+        └──► Headless CLI (src/cli: --apply / --toggle-theme / --theme / --save)
                 │
                 ▼
      MiniJinja -> safe_write() + Markers / Structured Patches -> Detached Reload Hooks
@@ -157,8 +159,8 @@ termonet/
     ├── main.rs                 # Entry point, CLI/registry/TUI dispatch, weekly update check
     ├── lib.rs & error.rs       # Crate root, feature-gated module exports, and typed TermonetError (thiserror)
     ├── cli/                    # Strict CLI parser, help/version formatting, headless apply & registry commands
-    ├── config/                 # XDG paths, Schema v3 config.toml, system dark detector, state.toml
-    ├── core/                   # Image preprocessing (feature "images"), RgbColor HEX parser, 19-role MD3 + ANSI 16
+    ├── config/                 # XDG paths (presets/, repos/), Schema v4 config.toml, system dark detector, state.toml
+    ├── core/                   # Image preprocessing (feature "images"), RgbColor, 9-variant/contrast MD3 + ANSI 16, built-in & local presets
     ├── registry/               # Remote registry client (feature "registry"; types shared with "tui")
     ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends (features "wallpaper", "wayland", "x11", "de")
     ├── template/               # MiniJinja (SemiStrict), symlink-safe safe_write(), path/hook safety policies, marker & INI/JSON patching
@@ -182,11 +184,26 @@ termonet --toggle-theme                 # Instantly flip dark/light mode (< 5 ms
 termonet --theme dark                   # Set and apply explicit theme mode ('dark' or 'light')
 termonet -c "#385e72" -a                # Generate & apply palette directly from HEX color
 termonet --apply -w ~/Pictures/wall.png # Apply specific wallpaper in headless mode
+termonet --variant vibrant --contrast 0.5 -a         # One-shot Material 3 variant + contrast override
+termonet --variant vibrant --contrast 0.5 -a --save  # Apply and transactionally save to config.toml
+termonet --list-presets                 # List built-in and local custom presets
+termonet --preset catppuccin -a         # Apply dual-mode Catppuccin (Mocha/Latte via --toggle-theme)
+termonet --preset nord --save           # Save Nord as default preset without applying yet
+termonet --preset none --save           # Clear active preset and return to dynamic generation
 termonet --list-rules                   # List installed, local, and remote repository programs
 termonet --install kitty                # Preview warnings, verify SHA-256, and install Kitty
 termonet --update-rules                 # Sync repos and update unmodified installed programs
 termonet --debug-wallpaper              # Inspect raw outputs from all wallpaper providers
 ```
+
+### Material 3 Engine, Presets & Unified CLI Contract
+
+- **Material 3 engine tuning**: Pass `--variant <VARIANT>` (`content` *(default)*, `tonal-spot`, `vibrant`, `expressive`, `fidelity`, `monochrome`, `neutral`, `rainbow`, `fruit-salad`) and `--contrast <LEVEL>` (`-1.0..=1.0`, supporting negative values like `--contrast -0.5` or `--contrast=-0.5`).
+- **Built-in dual-mode presets**: `catppuccin` (`catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `nord` (`nord-dark`, `nord-light`), `gruvbox` (`gruvbox-dark`, `gruvbox-light`), and `tokyo-night` (`tokyonight`, `tokyo_night`, `tokyo-night-day`). Every preset ships both dark and light schemes, so `termonet --toggle-theme` switches Mocha/Latte, Polar Night/Snow Storm, Dark/Light, and Night/Day instantaneously. Use `--list-presets` to inspect all built-in and local presets, or `--preset none` / `--preset off` to return to dynamic generation.
+- **Unified CLI flag contract & `--save`**:
+  - Headless CLI overrides (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) are **one-shot by default** and never mutate `config.toml` unless `--save` is passed (e.g. `termonet --variant vibrant --contrast 0.5 -a --save` applies and saves transactionally only on zero errors; `termonet --preset nord --save` or `termonet --preset none --save` updates `config.toml` without applying).
+  - Ordinary interactive TUI (`termonet` without flags) continues to save `config.toml` automatically without needing `--save`.
+  - `--variant`, `--contrast`, `--preset`, `--list-presets`, and `--save` are always compiled and work even under `--no-default-features`.
 
 <details>
 <summary>Full CLI options reference (--help)</summary>
@@ -200,6 +217,13 @@ Headless / Automation Options:
   -c, --color <HEX>        Generate palette directly from seed HEX color (e.g. '#385e72')
       --toggle-theme       Instantly toggle between dark and light themes and apply
       --theme <MODE>       Set and apply theme mode ('dark' or 'light')
+      --save               Persist passed settings (--variant, --contrast, --preset, --backup/--no-backup, --theme) to config.toml
+
+Color Engine & Presets:
+      --variant <VARIANT>  Material 3 scheme variant (content, tonal-spot, vibrant, expressive, fidelity, monochrome, neutral, rainbow, fruit-salad)
+      --contrast <LEVEL>   Material 3 contrast level in [-1.0, 1.0] (default: 0.0)
+      --preset <NAME|none> Apply a built-in/local preset, or 'none'/'off' to clear
+      --list-presets       List built-in and local custom presets and exit
 
 Registry & Template Management:
       --list-rules         List installed, local custom, and repository programs
@@ -316,7 +340,7 @@ systemctl --user enable --now termonet.timer
 
 ## ▸ Configuration, Repositories & Custom Templates
 
-Termonet stores its commented configuration at `~/.config/termonet/config.toml` (Schema v3; missing keys use defaults, and minimal user configs without the generated header are preserved untouched), repository sources in `~/.config/termonet/repos/*.toml`, and registry state/cache in `~/.local/state/termonet/installed.toml` and `~/.local/state/termonet/registry_cache/`:
+Termonet stores its commented configuration at `~/.config/termonet/config.toml` (Schema v4; missing keys use defaults, and minimal user configs without the generated header are preserved untouched), custom color presets in `~/.config/termonet/presets/*.toml`, repository sources in `~/.config/termonet/repos/*.toml`, and registry state/cache in `~/.local/state/termonet/installed.toml` and `~/.local/state/termonet/registry_cache/`:
 
 ```toml
 language = "en"              # "ru" | "en"
@@ -324,19 +348,22 @@ tui_theme = "dark"           # "dark" | "light" | "system"
 font_mode = "pixel"          # "pixel" | "standard"
 display_server = "wayland"   # "wayland" | "x11"
 wallpaper_backend = "auto"   # "auto", "awww", "swww", "hyprpaper", "wpaperd", "swaybg", "gnome", "kde", "feh", "nitrogen", "manual"
+scheme_variant = "content"   # "content" | "tonal-spot" | "vibrant" | "expressive" | "fidelity" | "monochrome" | "neutral" | "rainbow" | "fruit-salad"
+contrast_level = 0.0         # -1.0..=1.0
+# preset = "catppuccin"      # Optional static preset (overrides dynamic wallpaper/seed generation)
 enabled_programs = []
 auto_update_rules = true     # Weekly check (7 days) on TUI startup or plain --apply
 create_backups = false
 ```
 
 <details>
-<summary>Full commented config.toml reference (Schema v3) & custom repositories</summary>
+<summary>Full commented config.toml reference (Schema v4), custom presets & repositories</summary>
 
 ```toml
 # ==============================================================================
 # Termonet Configuration
 # Path: ~/.config/termonet/config.toml
-# Schema Version: 3
+# Schema Version: 4
 # ==============================================================================
 
 language = "en"
@@ -351,9 +378,39 @@ wallpaper_backend = "auto"
 # Manual path to a wallpaper image file (used when wallpaper_backend = "manual" or as fallback)
 # manual_wallpaper_path = "/path/to/wallpaper.png"
 
+scheme_variant = "content"
+contrast_level = 0.0
+# preset = "catppuccin"
+
 enabled_programs = []
 auto_update_rules = true
 create_backups = false
+```
+
+To author a custom local preset (or override a built-in preset of the same ID), create `~/.config/termonet/presets/<id>.toml` (Schema v1). Unspecified slots are derived automatically from `seed` (plus optional `variant` / `contrast`), and optional `[dark]`, `[light]`, `[terminal]`, and `[terminal_light]` tables override individual colors:
+
+```toml
+# ~/.config/termonet/presets/rose-pine.toml
+version = 1
+name = "Rosé Pine"
+description = "All natural pine, faux fur and a bit of soho vibes"
+seed = "#c4a7e7"
+
+[dark]
+background = "#191724"
+surface = "#1f1d2e"
+on_surface = "#e0def4"
+primary = "#c4a7e7"
+
+[light]
+background = "#faf4ed"
+surface = "#fffaf3"
+on_surface = "#575279"
+primary = "#907aa9"
+
+[terminal]
+color1 = "#eb6f92"
+color2 = "#31748f"
 ```
 
 To add a custom template repository, place a `.toml` file inside `~/.config/termonet/repos/` (e.g. `my-rice.toml`):
@@ -464,10 +521,9 @@ Released versions (`v0.1.0` – `v1.7.3`) and detailed changelogs are available 
 
 - [ ] **v2.0 — Advanced Color Science, Presets & Visual UX**
   - [x] Extended multi-file rules (`[[files]]`), `is_dark`/`mode` template context, structured `ini` / `json` (JSONC) / `marker_block` `[[patches]]`, and Registry v2 `extra_templates`
-  - [ ] Material 3 scheme variant customization (`vibrant`, `expressive`, `tonal-spot`, `content`, `fidelity`, `monochrome`) via config & `--variant`
-  - [ ] Material 3 contrast adjustment (`-1.0` to `1.0`) via `--contrast`
-  - [ ] Interactive seed color candidate selector and code syntax/contrast mockup preview in TUI
-  - [ ] Built-in static presets (Catppuccin Mocha/Latte, Nord, Gruvbox, Tokyo Night) via `--preset <name>`
+  - [x] Material 3 scheme variant customization (all 9 variants: `content`..`fruit-salad`) & continuous contrast (`-1.0..=1.0`) via Schema v4 config, `--variant`, `--contrast`, and `--save`
+  - [x] Built-in dual-mode presets (`catppuccin`, `nord`, `gruvbox`, `tokyo-night`) and custom `~/.config/termonet/presets/*.toml` partial overrides via `--preset <name|none>` and `--list-presets`
+  - [ ] Interactive TUI engine/preset selector, seed color candidate picker, and code syntax/contrast mockup preview
 - [ ] **v3.0+ — Desktop Ecosystem & Bold Ideas**
   - [ ] XDG Desktop Portal synchronization (`org.freedesktop.appearance.color-scheme`) via D-Bus
   - [ ] Independent per-monitor theme profiles for distinct wallpapers

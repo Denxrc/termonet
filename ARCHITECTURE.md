@@ -75,14 +75,15 @@ src/
 │   └── registry_cmd.rs       # [feature = "registry"] CLI registry commands (--install, --update-rules, etc.)
 ├── config/                   # XDG filesystem paths and application configuration (always compiled)
 │   ├── mod.rs                # Public config re-exports
-│   ├── paths.rs              # AppPaths: XDG dirs (repos/, registry_cache/, installed.toml) and ~ expansion
-│   ├── settings/             # AppConfig schema (v3), migrations (`mod.rs`), commented TOML (`toml.rs`)
-│   └── state.rs              # AppStateCache persistence (~/.local/state/termonet/state.toml)
-├── core/                     # Pure domain: color types, quantization, and palette math (always compiled)
+│   ├── paths.rs              # AppPaths: XDG dirs (presets/, repos/, registry_cache/, installed.toml) and ~ expansion
+│   ├── settings/             # AppConfig schema (v4), validate(), v1..v3 -> v4 migrations (`mod.rs`), commented TOML (`toml.rs`)
+│   └── state.rs              # AppStateCache persistence (~/.local/state/termonet/state.toml; CacheSource::Preset & engine options)
+├── core/                     # Pure domain: color types, quantization, palette math, and presets (always compiled)
 │   ├── mod.rs                # Core module re-exports (gates `image` on `images`)
 │   ├── image.rs              # [feature = "images"] Image loading, animated GIF/WebP frame-0, downscaling
 │   ├── color.rs              # RgbColor (zero-alloc hex; `to_ratatui` gated on `tui`), MaterialScheme, TerminalPalette
-│   └── palette.rs            # GeneratedPalette (`from_seed_color` always; `from_image_*` gated on `images`)
+│   ├── palette.rs            # SchemeVariant (9), PaletteOptions, GeneratedPalette (`from_seed_color*` always; `from_image_*` on `images`)
+│   └── presets.rs            # 4 dual-mode built-in presets, local TOML partial-override loader, FNV-1a fingerprinting, name validation
 ├── registry/                 # [any(feature = "registry", feature = "tui")] External apps registry
 │   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, RegistryPaths
 │   ├── repos.rs              # [feature = "registry"] Repo configs, index sync, manifest cache, installed state
@@ -131,18 +132,19 @@ src/
 | `src/lib.rs` | Root crate definitions and re-exports of modules and global error types | `Result<T>`, `TermonetError` |
 | `src/error.rs` | Strongly-typed operational errors across I/O, parsing, imaging, templates, registry, and IPC | `enum TermonetError` (`Io`, `Image`, `TomlDe`, `TomlSer`, `Template`, `WallpaperNotFound`, `Config`, `Registry`) |
 | `src/process.rs` | Bounded subprocess execution (`5s` timeout, process-group `SIGKILL`) and detached hook pool | `run_command_with_timeout()`, detached background runner |
-| `src/cli/mod.rs` | Headless batch orchestration (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`) | `struct CliArgs`, `run_cli_mode(&CliArgs) -> Result<bool>`, `run_cli_mode_with_context()` |
-| `src/cli/parser.rs` | Strict CLI flag validation and dispatch action construction | `parse_cli_args()`, `enum CliAction` |
+| `src/cli/mod.rs` | Headless batch orchestration (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--preset`, `--save`, `--list-presets`) | `struct CliArgs`, `enum PresetArg`, `run_cli_mode()`, `run_cli_mode_with_all_context()`, `handle_list_presets()` |
+| `src/cli/parser.rs` | Strict CLI flag validation, 4-category conflict matrix, and dispatch action construction | `parse_cli_args()`, `enum CliAction` (`ListPresets`, `Run`, ...) |
 | `src/cli/help.rs` | Feature-aware `--help` and `--version` formatting | `format_version_string()`, `format_help_string()`, `print_help()` |
 | `src/cli/registry_cmd.rs` | CLI registry command execution (`--install`, `--update-rules`, `--list-rules`, `--sync-repos`) | `execute_install_with_io()`, `execute_remove_rule_with_io()` |
-| `src/config/state.rs` | Tracks last-applied wallpaper, config fingerprint, and `last_registry_sync_at` | `struct AppStateCache`, `is_up_to_date_with_config()`, `save()` |
+| `src/config/state.rs` | Tracks last-applied wallpaper/color/preset, engine options, config fingerprint, and `last_registry_sync_at` | `struct AppStateCache`, `enum CacheSource` (`Wallpaper`, `Color`, `Preset`), `is_up_to_date_with_options()`, `save()` |
 | `src/config/mod.rs` | Config module re-exports (`AppPaths`, `AppConfig`, enums) | Module re-exports |
-| `src/config/paths.rs` | Canonical XDG directories (`~/.config/termonet/`, `~/.local/state/termonet/`) and tilde expansion | `struct AppPaths`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
-| `src/config/settings/mod.rs` | Configuration schema (`v3`), migrations, load/save (`toml.rs` renders commented TOML) | `struct AppConfig`, `auto_update_rules`, `Language`, `TuiTheme`, `DisplayServer`, `WallpaperBackend` |
-| `src/core/mod.rs` | Core module re-exports (`GeneratedPalette`, `MaterialScheme`, `RgbColor`) | Module re-exports |
+| `src/config/paths.rs` | Canonical XDG directories (`~/.config/termonet/`, `~/.local/state/termonet/`) and tilde expansion | `struct AppPaths`, `presets_dir()`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
+| `src/config/settings/mod.rs` | Configuration schema (`v4`), `validate()`, v1..v3 -> v4 migrations, load/save (`toml.rs` renders commented TOML) | `struct AppConfig` (`scheme_variant`, `contrast_level`, `preset`, ...), `Language`, `TuiTheme`, `DisplayServer`, `WallpaperBackend` |
+| `src/core/mod.rs` | Core module re-exports (`GeneratedPalette`, `PaletteOptions`, `SchemeVariant`, `MaterialScheme`, `RgbColor`, `presets`) | Module re-exports |
 | `src/core/image.rs` | High-performance image loading, animated first-frame extraction (GIF/WebP), downscaling | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
 | `src/core/color.rs` | Zero-allocation RGB serialization, 19-role MD3 semantic scheme, ANSI terminal palette | `struct RgbColor`, `struct MaterialScheme` (19 roles), `struct TerminalPalette` |
-| `src/core/palette.rs` | Material You CAM16 extraction, Celebi quantization, light/dark scheme resolution | `struct GeneratedPalette`, `from_image_path()`, `from_seed_color()` |
+| `src/core/palette.rs` | Material You CAM16 extraction, Celebi quantization, 9-variant/contrast MD3 & ANSI 16 scaling | `enum SchemeVariant`, `struct PaletteOptions`, `struct GeneratedPalette`, `from_seed_color_with_options()` |
+| `src/core/presets.rs` | 4 built-in dual-mode presets, local `~/.config/termonet/presets/*.toml` loader (`deny_unknown_fields`), FNV-1a fingerprinting | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
 | `src/registry/mod.rs` | Transactional install/update/remove coordinator (`repos.rs`, `catalog.rs`, `adopt.rs`) | `struct RegistryService`, `trait RegistryOps`, `RegistryPaths` |
 | `src/registry/install.rs` | Package preparation, SHA-256/safety validation, cross-package template ownership, atomic commit & rollback | `prepare_install()`, `commit_install()`, `install_programs()` |
 | `src/registry/update.rs` | Installed package updates, weekly auto-update guard, and multi-file removal with rollback | `update_installed()`, `update_specific_ids()`, `remove_program()`, `maybe_auto_update()` |
@@ -204,11 +206,11 @@ flowchart LR
 
 | Subsystem | Compile-Time Gate | Behavior When Disabled |
 | :--- | :--- | :--- |
-| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, and `GeneratedPalette::from_image_*` are gated on `images`; `RgbColor::to_ratatui()` is gated on `tui`. | `RgbColor::from_hex()`, `GeneratedPalette::from_seed_color()`, `MaterialScheme`, and `TerminalPalette` remain always available. |
+| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, and `GeneratedPalette::from_image_*` are gated on `images`; `RgbColor::to_ratatui()` is gated on `tui`. | `RgbColor::from_hex()`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme`, and `TerminalPalette` remain always available. |
 | **`wallpaper`** (`src/wallpaper/`) | Whole module in `src/lib.rs` is gated on `wallpaper`; `wayland/` on `wayland`; `de.rs` on `de`; `FehProvider`/`NitrogenProvider` on `x11`. | `get_wallpaper_monitors()` returns `disabled_backend_error()` naming the missing feature when a gated backend is requested; `query_auto_monitors()` fails cleanly if none of `wayland`/`x11`/`de` are compiled. |
 | **`registry`** (`src/registry/`) | Module in `src/lib.rs` is gated on `any(feature = "registry", feature = "tui")`; `client`, `RegistryService`, `sha256_hex`, and CLI subcommands require `registry`. | When only `tui` is enabled without `registry`, `registry::types::{CatalogEntry, CatalogStatus}` compile so `AppState` renders local/installed programs without pulling `ureq` or `sha2`. |
 | **`tui`** (`src/tui/`) | Whole module in `src/lib.rs` is gated on `tui`; inside `tui`, registry actions/catalog sync are gated on `registry`, image decoding on `images`, and daemon probing on `wallpaper`. | Running `termonet` without `-a`/`--toggle-theme`/`--theme` returns `tui_disabled_error()` (`TermonetError::Config`). Inside `tui`, missing optional features surface localized status errors instead of failing to compile. |
-| **`cli`** (`src/cli/` & `src/main.rs`) | Always compiled (`cli`, `config`, `template`, `i18n`, `error`). `resolve_configured_wallpaper()` and `-w/--wallpaper` require `images`; `--debug-wallpaper` requires `wallpaper`; `--list-rules`/`--install`/`--remove-rule`/`--update-rules`/`--reset-rules`/`--sync-repos` require `registry`; `-i/--wizard` requires `tui`. | `format_version_string()` renders `termonet 1.7.3 (+tui +registry ...)` using `+`/`-` prefixes per flag; `format_help_string()` hides disabled option sections; invoking a disabled option returns an explicit `TermonetError::Config` naming the required Cargo feature. |
+| **`cli`** (`src/cli/` & `src/main.rs`) | Always compiled (`cli`, `config`, `template`, `i18n`, `error`). `--variant`, `--contrast`, `--preset`, `--list-presets`, and `--save` compile unconditionally. `resolve_configured_wallpaper()` and `-w/--wallpaper` require `images`; `--debug-wallpaper` requires `wallpaper`; `--list-rules`/`--install`/`--remove-rule`/`--update-rules`/`--reset-rules`/`--sync-repos` require `registry`; `-i/--wizard` requires `tui`. | `format_version_string()` renders `termonet 1.7.3 (+tui +registry ...)` using `+`/`-` prefixes per flag; `format_help_string()` hides disabled option sections; invoking a disabled option returns an explicit `TermonetError::Config` naming the required Cargo feature. |
 
 ---
 
@@ -249,21 +251,29 @@ flowchart TD
     S --> T["Print Success Summary -> Exit 0"]
 ```
 
+#### Unified CLI Flag Conflict Matrix (`src/cli/parser.rs`):
+`parse_cli_args()` enforces a 4-category conflict matrix (supporting both `--flag value` and `--flag=value`, plus negative numbers for `--contrast`):
+- **Category A (Standalone Actions)**: `--list-rules`, `--sync-repos`, `--install`, `--remove-rule`, `--update-rules`/`--reset-rules`, `--debug-wallpaper`, and `--list-presets` are mutually exclusive with each other and cannot be combined with run, palette, color engine, `--save`, or `--wizard` flags.
+- **Category B (Execution Triggers & `--save`)**: Rejects `--backup` + `--no-backup`, `--theme` + `--toggle-theme`, `-i/--wizard/--init` with `--apply`/`--theme`/`--toggle-theme`/`--save`, bare `--save` without any persistent option, and config-only `--save` combined with one-shot `-w/--wallpaper` or `-c/--color` (unless `-a/--apply` is also passed).
+- **Category C (Palette Sources)**: `-w/--wallpaper` (or positional path), `-c/--color`, and `--preset` are mutually exclusive (at most one per invocation).
+- **Category D (Engine Tuning vs Named Preset)**: `--variant` and `--contrast` cannot be combined with a named `--preset` (use `--preset none` / `off` to clear the preset and re-enable dynamic engine tuning).
+
 #### Pipeline Steps:
-1. **Pre-flight & Config Resolution**: Parses flags strictly (rejecting unknown options and conflicting `--backup` + `--no-backup`, supporting `--` and leading `-` after `-w`), loads `~/.config/termonet/config.toml` once, and applies `--backup` / `--no-backup` overrides.
+1. **Pre-flight, Config-Only `--save` & `persisted_config` Isolation**: Parses flags strictly, loads `~/.config/termonet/config.toml` once, and validates `AppConfig::validate()`. If `--save` is passed without `--apply`/`--toggle-theme`/`--theme`, `handle_config_only_save()` validates and persists only the requested persistent fields (`scheme_variant`, `contrast_level`, `preset`, `create_backups`) and exits without touching target app dotfiles. In apply mode, `run_cli_mode_with_all_context()` clones `persisted_config` separately from runtime overrides so one-shot CLI flags (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) never leak into `config.toml` unless `--save` is explicitly passed.
 2. **Theme Mode & Palette Source**:
    - `--theme <dark|light>` or `--toggle-theme` determines target `is_dark` in memory without mutating `config.toml` yet.
+   - Active `--preset <NAME>` (or persisted `config.preset`, unless overridden by `-w`, `-c`, or `--preset none`/`off`) resolves a dual-mode `ResolvedPreset` via `resolve_preset_from()` with its deterministic `fingerprint`.
    - `-c/--color <HEX>` validates the seed color and skips all wallpaper backend queries.
-   - `--toggle-theme` / `--theme` without `-w` reuses `last_seed_color` from `state.toml` (when `last_wallpaper_path` still exists or was a standalone color) to switch themes in milliseconds without re-decoding images.
+   - `--toggle-theme` / `--theme` without `-w` reuses `last_seed_color` from `state.toml` (when `last_wallpaper_path` still exists or was a standalone color) or the resolved preset to switch themes in milliseconds without re-decoding images.
    - Otherwise, `-w` (tilde-expanded without blind double-slash stripping) or the configured `WallpaperBackend` resolves the active wallpaper.
-3. **Idempotency Guard**: Compares the resolved source (`CacheSource::Wallpaper` or `CacheSource::Color`), target `is_dark`, and `config_fingerprint` against `~/.local/state/termonet/state.toml`. If unchanged and `--force` is absent, persists `config.toml` when `--theme` / `--toggle-theme` changed `tui_theme`, then exits immediately without image decoding or rule re-renders.
-4. **Color Derivation**: Either derives directly from the HEX seed (`from_seed_color`), or decodes the image within explicit safety limits (`16384x16384` / `256 MiB`), extracts frame 0 (for animated GIF/WebP), builds a `128x128` thumbnail, extracts the seed via Celebi quantization, and constructs full Material You (CAM16) light/dark and ANSI terminal palettes.
+3. **Idempotency Guard**: Compares the resolved source (`CacheSource::Wallpaper`, `CacheSource::Color`, or `CacheSource::Preset`), `PaletteOptions` (`scheme_variant`, `contrast_milli`), target `is_dark`, and `config_fingerprint` against `~/.local/state/termonet/state.toml`. If unchanged and `--force` is absent, persists `persisted_config` when `--theme` / `--toggle-theme` or `--save` modified persistent settings, then exits immediately without image decoding or rule re-renders.
+4. **Color Derivation**: Either uses the resolved preset palette, derives directly from the HEX seed (`from_seed_color_with_options`), or decodes the image within explicit safety limits (`16384x16384` / `256 MiB`), extracts frame 0 (for animated GIF/WebP), builds a `128x128` thumbnail, extracts the seed via Celebi quantization, and constructs full Material You (CAM16) light/dark and ANSI terminal palettes with the active `PaletteOptions`.
 5. **Rule Rendering, Multi-File Targets & Atomic Injection**:
    - Attempts every matching rule in `config.enabled_programs` (collecting failures into a `Vec` rather than aborting on the first error), builds a shared MiniJinja `PaletteContextObject` (`is_dark`, `mode`, `active`, `dark`, `light`, `terminal`, `seed_color`) once per batch, and resolves a shared `PathSafetyContext` before rendering.
    - Inside `apply_from_templates_dir_in_batch()`, validates the rule (`validate()`) and runs pre-flight `PathSafetyContext::check_target_path()` across **every** active destination (primary `output_path`/`target_config`, `[[files]]` matching `when`, and `[[patches]]` matching `when`) before writing any file on disk.
    - Applies the optional primary target (`safe_write()` + `inject_import_cow()` with `.original` master backup when `create_backups = true`), then writes active `[[files]]` (`WriteMode::Overwrite` or `CreateIfMissing`, external `template` or inline `content`), and finally executes active `[[patches]]` (`PatchFormat::Ini`, comment-preserving `PatchFormat::Json` via `serde_json`, or `PatchFormat::MarkerBlock`).
 6. **Hook Invocation**: Classifies non-empty `reload_cmd` via `classify_reload_cmd()` (hard-blocking `HookTrustLevel::Red` commands globally) and runs permitted hooks inside an isolated process group with bounded 5s timeout and `Stdio::null()`.
-7. **Transactional Persistence**: Only if zero rule errors occurred, persists updated `config.toml` (for `--theme` / `--toggle-theme`) and writes updated state and `last_config_fingerprint` under `state.toml.lock`. If any rule failed, returns `Err` without mutating `config.toml` or `state.toml`.
+7. **Transactional Persistence**: Only if zero rule errors occurred, persists `persisted_config` to `config.toml` (when `--theme`, `--toggle-theme`, or `--save` modified persistent fields) and writes updated state (`CacheSource`, `PaletteOptions`, `last_config_fingerprint`) under `state.toml.lock`. If any rule failed, returns `Err` without mutating `config.toml` or `state.toml`.
 
 ---
 
@@ -327,6 +337,10 @@ flowchart TD
   - `WizardStep::Programs`: Select default programs to theme.
   - `WizardStep::Finish`: Review settings and write initial `config.toml`.
 - **`TerminalGuard` (RAII & Panic Safety)**: `TerminalGuard::new()` installs a process-wide panic hook scoped by `TERMINAL_ACTIVE` (`AtomicBool`) and `Drop` invokes the same `restore_terminal_best_effort()` teardown (raw mode disable, cursor show, alternate screen leave) on early returns or panics.
+- **Session Override Isolation, Graceful Preset Fallback & Wizard Preservation**:
+  - `AppState` isolates CLI preview flags in session-only fields (`active_preset`, `active_preset_hash`, `session_scheme_variant`, `session_contrast_level`, `session_create_backups`) accessed via `effective_palette_options()` and `effective_create_backups()`, so launching TUI with `--variant`, `--contrast`, `--preset`, or `--no-backup` never leaks temporary overrides into `config.toml` while ordinary interactive TUI saves remain automatic.
+  - On TUI startup (`init_tui_palette_state`), a broken or missing `config.preset` degrades gracefully by setting `status_is_error = true` and falling back to wallpaper/default palette loading, whereas an explicit CLI `--preset <NAME>` fails fast with `Err`.
+  - In `complete_wizard_save()`, changing non-wallpaper settings (such as language or theme) preserves `config.preset`, `active_preset`, and `palette`; changing wallpaper backend or manual wallpaper path clears the preset and reloads the wallpaper.
 
 ---
 
@@ -406,6 +420,19 @@ The `MaterialScheme` struct contains exactly **19 semantic color roles** derived
 - **Terminal 16 ANSI Palette (`TerminalPalette`)**: Derived from HCT tonal slices to ensure high readability and contrast in terminal applications:
   - Normal (0..7): Black, Red, Green, Yellow, Blue, Magenta, Cyan, White.
   - Bright (8..15): Bright Black (Gray), Bright Red, Bright Green, Bright Yellow, Bright Blue, Bright Magenta, Bright Cyan, Bright White.
+
+#### Engine Options (`SchemeVariant` & `PaletteOptions` in `src/core/palette.rs`):
+- **`SchemeVariant`**: Supports all 9 single-source Material 3 dynamic algorithms (`Content` *(default)*, `TonalSpot`, `Vibrant`, `Expressive`, `Fidelity`, `Monochrome`, `Neutral`, `Rainbow`, `FruitSalad`), parsed case-insensitively with `tonal_spot`/`fruit_salad` underscore aliases.
+- **`PaletteOptions`**: Carries `(variant: SchemeVariant, contrast_level: f64)` with `validate_contrast()` enforcing finite values in `-1.0..=1.0`, normalizing `-0.0` to `0.0`, and providing `contrast_milli()` (`i32`) for deterministic cache comparison.
+- **Byte-for-Byte Compatibility at `(Content, 0.0)`**: `from_seed_color_with_options()` omits `.contrast_level()` on `ThemeBuilder` when `contrast == 0.0`, and ANSI 16 tone formulas evaluate to the exact legacy constants at `contrast == 0.0` (dark: `normal = 72.0`, `bright = 86.0`, `muted_black = 45.0`, `bright_white = 95.0`; light: `normal = 38.0`, `bright = 52.0`, `dark_gray = 20.0`, `soft_gray = 50.0`).
+- **ANSI 16 Contrast & Chroma Scaling**:
+  - `Monochrome` forces zero chroma (`0.0`) across all ANSI 16 slots; `Neutral` clamps chroma to `4.0..=14.0`; all other variants clamp to `16.0..=36.0`.
+  - Continuous `contrast_level` scales dark tones upward (`+contrast * 12 / 8 / 10 / 3`) and light tones downward (`-contrast * 14 / 12 / 8 / 10`) within clamped readability bounds.
+
+#### Built-In & Local Dual-Mode Presets (`src/core/presets.rs`):
+- **4 Curated Dual-Mode Built-Ins**: `catppuccin` (Mocha/Latte; aliases `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `nord` (Polar Night/Snow Storm; aliases `nord-dark`, `nord-light`), `gruvbox` (Dark/Light Medium; aliases `gruvbox-dark`, `gruvbox-light`), and `tokyo-night` (Night/Day; aliases `tokyonight`, `tokyo_night`, `tokyo-night-day`). Each provides full `dark`, `light`, `terminal`, and `terminal_light` palettes.
+- **Local TOML Partial-Override Loader**: Scans `~/.config/termonet/presets/*.toml` (`AppPaths::presets_dir()`) with `version = 1` and `#[serde(deny_unknown_fields)]`. Derives a base `GeneratedPalette` from `seed` (plus optional `variant`/`contrast`), then applies optional partial overrides in `[dark]`, `[light]`, `[terminal]`, and `[terminal_light]` (syncing terminal `background`/`foreground`/`cursor` when scheme roles are overridden). Local files take precedence over built-in presets of the same canonical ID.
+- **Validation & Content Fingerprinting**: `validate_preset_name()` normalizes ASCII lowercase, caps length at 64, reserves `"none"`/`"off"` for clearing, and rejects path traversal (`/`, `\`, `..`) and characters outside `[a-z0-9_-]`. Cache fingerprints use `"builtin:<id>:v1"` for built-ins and FNV-1a 64-bit raw-byte hashing (`"local:<id>:<fnv1a:016x>"`) for local files so any edit immediately invalidates `state.toml`.
 
 ---
 
@@ -642,7 +669,8 @@ Termonet adheres strictly to the FreeDesktop XDG Base Directory Specification vi
 | Directory / File | Standard Linux Location | Purpose |
 | :--- | :--- | :--- |
 | **Config Directory** | `~/.config/termonet/` | Base directory for user configuration and overrides |
-| **Config File** | `~/.config/termonet/config.toml` | Main user configuration |
+| **Config File** | `~/.config/termonet/config.toml` | Main user configuration (Schema v4) |
+| **Presets Directory** | `~/.config/termonet/presets/` | Custom local dual-mode TOML color presets (`AppPaths::presets_dir()`) |
 | **Repos Directory** | `~/.config/termonet/repos/` | Repository source definitions (`official.toml` + custom `*.toml`) |
 | **Templates Directory** | `~/.config/termonet/templates/` | Installed or custom MiniJinja templates (`*.tmpl`) |
 | **Rules Directory** | `~/.config/termonet/rules/` | Installed or custom program rules (`*.toml`) |
@@ -661,7 +689,7 @@ Paths starting with `~/` or bare `~` are expanded against the user's `$HOME` env
 Configuration persistence is managed in `src/config/settings/mod.rs` (with TOML rendering in `toml.rs`) under schema version:
 
 ```rust
-const CONFIG_SCHEMA_VERSION: u32 = 3;
+const CONFIG_SCHEMA_VERSION: u32 = 4;
 ```
 
 #### Configuration Structure (`AppConfig`):
@@ -677,11 +705,15 @@ pub struct AppConfig {
     pub manual_wallpaper_path: Option<String>,   // Path override if backend = "manual"
     pub create_backups: bool,                    // true creates .original and .bak
     pub auto_update_rules: bool,                 // true checks registry every 7 days (default: true)
+    pub scheme_variant: SchemeVariant,           // "content" | "tonal-spot" | "vibrant" | ... (default: Content)
+    pub contrast_level: f64,                     // -1.0..=1.0 (default: 0.0)
+    pub preset: Option<String>,                  // Optional static preset ID (default: None)
 }
 ```
 
-#### Automatic Migration & Legacy Adoption:
-- When an outdated Termonet header schema (`Schema Version: N` with `N < 3`) or missing configuration file is encountered, Termonet automatically upgrades to Schema v3 while preserving existing `enabled_programs`.
+#### Validation, Automatic Migration & Legacy Adoption:
+- `AppConfig::validate()` runs on `load_from_path()` to enforce `contrast_level` in `-1.0..=1.0` (normalizing `-0.0` to `0.0`) and validate/normalize `preset` (empty strings or `"none"`/`"off"` normalize to `None`; invalid/traversal IDs return `TermonetError::Config`).
+- When an outdated Termonet header schema (`Schema Version: N` with `N < 4`, covering v1/v2/v3 -> v4) or missing configuration file is encountered, Termonet automatically upgrades to Schema v4 while preserving existing `enabled_programs` and settings.
 - Minimal custom user configs without the `# Termonet Configuration` header are left untouched (`needs_migration()` returns `false`).
 - On first upgrade from `v1.5.x` (when `installed.toml` does not yet exist), `adopt_legacy_v1_5_assets()` inspects existing `kitty`/`waybar`/`rofi`/`hyprland` files against known `v1.5.2` SHA-256 digests and adopts unmodified defaults pinned to `official`.
 
@@ -699,14 +731,22 @@ The state caching layer (`src/config/state.rs`) prevents redundant processing:
 ```toml
 # ~/.local/state/termonet/state.toml
 last_wallpaper_path = "/home/user/Pictures/wallpaper.png"
-last_wallpaper_hash = "123456:1730000000000000000"
+last_wallpaper_hash = "123456:1730000000000000000:98765"
 last_seed_color = "#385e72"
 last_is_dark = true
 last_config_fingerprint = "0123456789abcdef"
+last_scheme_variant = "content"
+last_contrast_level = 0.0
+# In preset mode (CacheSource::Preset), wallpaper/engine fields are cleared and these are persisted:
+# last_preset = "catppuccin"
+# last_preset_fingerprint = "builtin:catppuccin:v1"
 ```
 
-#### Validation Logic (`AppStateCache::is_up_to_date`):
-1. **Strict Fingerprint & Source Check**: For wallpaper mode, requires matching `last_wallpaper_path` (direct or via `fs::canonicalize()` for symlinks/relative paths) **and** a valid present `last_wallpaper_hash` matching `(len:mtime_nanos)`; missing hash triggers invalidation. For `--color` mode, matches `last_seed_color`.
+#### Validation Logic (`AppStateCache::is_up_to_date_with_options`):
+1. **Strict Fingerprint, Source & Engine Check**:
+   - `CacheSource::Wallpaper(path)`: requires matching `last_wallpaper_path` (direct or via `fs::canonicalize()`), a valid `last_wallpaper_hash` matching `(len:mtime_nanos:ino)`, and matching `last_scheme_variant` + `last_contrast_level` (via milli-unit comparison).
+   - `CacheSource::Color(rgb)`: requires matching `last_seed_color` plus `last_scheme_variant` and `last_contrast_level` (and no active `last_preset`).
+   - `CacheSource::Preset { name, fingerprint }`: requires matching `last_preset` and `last_preset_fingerprint` (`builtin:<id>:v1` or `local:<id>:<fnv1a>`), so editing a local preset TOML file automatically invalidates the cache.
 2. **Theme & Config Fingerprint Match**: Verifies both `last_is_dark == is_dark` and `last_config_fingerprint == config_fingerprint` (derived from `enabled_programs`, rules, and templates so modifying rules or target selection invalidates cached state).
 3. **Bypass Flag**: The `-f` / `--force` CLI flag bypasses all cache checks.
 
