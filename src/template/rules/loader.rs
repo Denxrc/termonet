@@ -10,6 +10,79 @@ use crate::error::{Result, TermonetError};
 use super::ProgramRule;
 use super::safety::sanitize_rule_id;
 
+/// Validates and resolves `template_name` strictly inside `templates_dir`, rejecting
+/// absolute paths, parent traversal (`..`), and symlinks escaping `templates_dir`.
+pub(crate) fn resolve_named_template_path_with_canon(
+    rule_id: &str,
+    template_name: &str,
+    templates_dir: &Path,
+    precomputed_canon_dir: Option<&Path>,
+) -> Result<PathBuf> {
+    let rel = Path::new(template_name);
+    if template_name.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(TermonetError::Template(format!(
+            "Unsafe template path '{template_name}' in rule '{rule_id}': must be a relative path without '..' or root prefix"
+        )));
+    }
+
+    let file_path = templates_dir.join(rel);
+    let meta = fs::symlink_metadata(&file_path).map_err(|e| {
+        if e.kind() == ErrorKind::NotFound {
+            TermonetError::Template(format!(
+                "Template file '{template_name}' not found on disk (try reinstalling via 'termonet --install {rule_id}')"
+            ))
+        } else {
+            TermonetError::Io(e)
+        }
+    })?;
+
+    if meta.file_type().is_symlink() {
+        return Err(TermonetError::Template(format!(
+            "Refusing symlink template '{template_name}' in rule '{rule_id}'"
+        )));
+    }
+    if !meta.is_file() {
+        return Err(TermonetError::Template(format!(
+            "Template path '{}' is not a regular file",
+            file_path.display()
+        )));
+    }
+
+    let owned_canon;
+    let canon_dir = match precomputed_canon_dir {
+        Some(c) => c,
+        None => {
+            owned_canon = fs::canonicalize(templates_dir)?;
+            owned_canon.as_path()
+        }
+    };
+    let canon_file = fs::canonicalize(&file_path)?;
+    if !canon_file.starts_with(canon_dir) {
+        return Err(TermonetError::Template(format!(
+            "Template path '{template_name}' escapes templates directory"
+        )));
+    }
+
+    Ok(canon_file)
+}
+
+/// Loads raw template content for `template_name` strictly from `templates_dir`.
+pub(crate) fn load_named_template_content_with_canon(
+    rule_id: &str,
+    template_name: &str,
+    templates_dir: Option<&Path>,
+    precomputed_canon_dir: Option<&Path>,
+) -> Result<String> {
+    let Some(dir) = templates_dir else {
+        return Err(TermonetError::Template(format!(
+            "Template file '{template_name}' not found on disk (try reinstalling via 'termonet --install {rule_id}')"
+        )));
+    };
+    let file_path =
+        resolve_named_template_path_with_canon(rule_id, template_name, dir, precomputed_canon_dir)?;
+    fs::read_to_string(&file_path).map_err(TermonetError::from)
+}
+
 impl ProgramRule {
     /// Loads all available program rules from the user rules directory on disk.
     pub fn load_all() -> Result<Vec<Self>> {
@@ -126,60 +199,12 @@ impl ProgramRule {
         templates_dir: &Path,
         precomputed_canon_dir: Option<&Path>,
     ) -> Result<PathBuf> {
-        let rel = Path::new(&self.template);
-        if self.template.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_)))
-        {
-            return Err(TermonetError::Template(format!(
-                "Unsafe template path '{}' in rule '{}': must be a relative path without '..' or root prefix",
-                self.template,
-                self.effective_id()
-            )));
-        }
-
-        let file_path = templates_dir.join(rel);
-        let meta = fs::symlink_metadata(&file_path).map_err(|e| {
-            if e.kind() == ErrorKind::NotFound {
-                TermonetError::Template(format!(
-                    "Template file '{}' not found on disk (try reinstalling via 'termonet --install {}')",
-                    self.template,
-                    self.effective_id()
-                ))
-            } else {
-                TermonetError::Io(e)
-            }
-        })?;
-
-        if meta.file_type().is_symlink() {
-            return Err(TermonetError::Template(format!(
-                "Refusing symlink template '{}' in rule '{}'",
-                self.template,
-                self.effective_id()
-            )));
-        }
-        if !meta.is_file() {
-            return Err(TermonetError::Template(format!(
-                "Template path '{}' is not a regular file",
-                file_path.display()
-            )));
-        }
-
-        let owned_canon;
-        let canon_dir = match precomputed_canon_dir {
-            Some(c) => c,
-            None => {
-                owned_canon = fs::canonicalize(templates_dir)?;
-                owned_canon.as_path()
-            }
-        };
-        let canon_file = fs::canonicalize(&file_path)?;
-        if !canon_file.starts_with(canon_dir) {
-            return Err(TermonetError::Template(format!(
-                "Template path '{}' escapes templates directory",
-                self.template
-            )));
-        }
-
-        Ok(canon_file)
+        resolve_named_template_path_with_canon(
+            &self.effective_id(),
+            &self.template,
+            templates_dir,
+            precomputed_canon_dir,
+        )
     }
 
     /// Retrieves the raw template content for this rule from the user templates directory.
@@ -198,15 +223,12 @@ impl ProgramRule {
         templates_dir: Option<&Path>,
         precomputed_canon_dir: Option<&Path>,
     ) -> Result<String> {
-        let Some(dir) = templates_dir else {
-            return Err(TermonetError::Template(format!(
-                "Template file '{}' not found on disk (try reinstalling via 'termonet --install {}')",
-                self.template,
-                self.effective_id()
-            )));
-        };
-        let file_path = self.resolve_template_path_with_canon(dir, precomputed_canon_dir)?;
-        fs::read_to_string(&file_path).map_err(TermonetError::from)
+        load_named_template_content_with_canon(
+            &self.effective_id(),
+            &self.template,
+            templates_dir,
+            precomputed_canon_dir,
+        )
     }
 }
 

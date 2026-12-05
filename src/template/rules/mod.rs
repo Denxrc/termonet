@@ -3,6 +3,10 @@
 mod apply;
 mod inject;
 mod loader;
+mod patch_ini;
+mod patch_marker;
+#[cfg(test)]
+mod patch_tests;
 mod safety;
 #[cfg(test)]
 mod tests;
