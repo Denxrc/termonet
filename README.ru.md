@@ -408,8 +408,8 @@ enabled = true
    - **`[[files]]`**: записывает дополнительные файлы (`template = "..."` или встроенный `content = "..."`) по пути `output_path` с политикой `write_mode = "overwrite" | "create_if_missing"`, условием `when = "always" | "dark" | "light"` и опциональными `target_config` / `import_line` / `import_position` / `comment_style`.
    - **`[[patches]]`**: точечно обновляет существующие конфиги через `format = "ini" | "json" | "marker_block"`, `path`, `create_if_missing = true | false` и `when = "always" | "dark" | "light"`:
      - `ini`: построчное обновление ключей в опциональной секции `section` через `[patches.set]` с сохранением комментариев и отступов (значения поддерживают MiniJinja).
-     - `json`: патчинг JSON / JSONC с сохранением комментариев через `set` и пути с точками (буквальная точка экранируется как `\.`, например `"workbench\\.colorTheme"`).
-     - `marker_block`: многострочный `template` или `content` в блоке маркеров `CommentStyle` (`marker_id` опционален, по умолчанию `termonet:<rule_id>`).
+     - `json`: патчинг JSON / JSONC с сохранением комментариев через `set`: ключи трактуются как буквальные JSON-ключи (ключи с точками вроде `"workbench.colorTheme"` не разбиваются и не требуют экранирования), а вложенные TOML-таблицы (`[patches.set."..."]`) рекурсивно глубоко сливаются (deep-merge) во вложенные JSON-объекты.
+     - `marker_block`: многострочный `template` или `content` в блоке маркеров `CommentStyle` (`marker_id` опционален, по умолчанию `"termonet colors"`, допустимы `[a-zA-Z0-9 _-]` до 48 символов).
 
    ```toml
    # Пример: ~/.config/termonet/rules/vscodium.toml (правило только с [[patches]])
@@ -423,11 +423,16 @@ enabled = true
 
    [patches.set]
    "workbench.colorTheme" = "{% if is_dark %}Default Dark Modern{% else %}Default Light Modern{% endif %}"
-   "workbench.colorCustomizations.editor\\.background" = "{{ active.surface.hex }}"
+
+   [patches.set."workbench.colorCustomizations"]
+   "editor.background" = "{{ active.surface.hex }}"
    ```
 
    ```toml
    # Пример: GTK 3 — дополнительный CSS-файл + патч INI
+   version = 1
+   name = "GTK 3"
+
    [[files]]
    template = "gtk3.tmpl"
    output_path = "~/.config/gtk-3.0/colors-termonet.css"

@@ -441,7 +441,7 @@ flowchart TD
     FileWrite --> PatchesLoop["Цикл по [[patches]], где when.matches(is_dark)"]
     PatchesLoop --> PatchFmt{"Формат PatchFormat?"}
     PatchFmt -- "ini" --> Ini["patch_ini: сохранение комментариев/пробелов, .original, safe_write"]
-    PatchFmt -- "json" --> Json["patch_json: strip JSONC + проверка serde_json, точечный TextEdit, .original"]
+    PatchFmt -- "json" --> Json["patch_json: strip JSONC + проверка serde_json, deep-merge TextEdit, .original"]
     PatchFmt -- "marker_block" --> Marker["patch_marker: CommentStyle::begin/end_marker_for, защита #!, .original"]
     Ini & Json & Marker --> Done["Готово"]
 ```
@@ -450,8 +450,8 @@ flowchart TD
 - **Pre-flight безопасность (`PathSafetyContext`)**: `apply_from_templates_dir_in_batch()` один раз на пакет канонизирует `$HOME` и `templates_dir`, затем проверяет все активные пути (основной, `[[files]]`, `[[patches]]`) ещё до изменения первого файла на диске.
 - **Дополнительные файлы (`[[files]]`)**: каждый `RuleFileTarget` рендерит внешний `template` или встроенный `content`, фильтруется по `ThemeCondition` (`always`, `dark`, `light`) и режиму `WriteMode` (`overwrite` или `create_if_missing`, где через `symlink_metadata()` пропускаются уже существующие файлы), с опциональной инъекцией `import_line` в `target_config`.
 - **INI-патчер (`patch_ini.rs`)**: построчно обновляет ключи в опциональной секции `[section]` (`[patches.set]`), сохраняя комментарии, пустые строки, посторонние ключи, пробелы вокруг `=` и переводы строк (`\r\n`/`\n`). Создаёт недостающие секции/ключи, учитывает `create_if_missing`, делает `<file>.original` при `create_backups = true` и пропускает `safe_write()`, если вернулся `Cow::Borrowed`.
-- **JSON / JSONC-патчер (`patch_json.rs`)**: валидирует структуру через `strip_jsonc_to_json()` (`//`, `/* ... */`, висячие запятые) и `serde_json`, рендерит строковые значения через MiniJinja, разбирает пути с точками (с экранированием `\.`) и применяет точечные замены байтовых диапазонов `TextEdit` прямо к исходному тексту — сохраняя комментарии, порядок ключей и отступы при создании `.original` до первой правки.
-- **Патчер блоков маркеров (`patch_marker.rs`)**: оборачивает отрендеренный многострочный `template` или `content` в `CommentStyle::begin_marker_for(label)` / `end_marker_for(label)` (`marker_id` или `termonet:<rule_id>`). Сохраняет шебанг `#!` на первой строке при `ImportPosition::Top`, создаёт `.original` и пропускает запись при совпадении байтов.
+- **JSON / JSONC-патчер (`patch_json.rs`)**: валидирует структуру через `strip_jsonc_to_json()` (`//`, `/* ... */`, висячие запятые) и `serde_json`, рендерит строковые значения через MiniJinja, трактует все ключи как буквальные JSON-ключи (без разбиения по точкам) и рекурсивно глубоко сливает (deep-merge) вложенные TOML-таблицы (`toml::Value::Table`) во вложенные JSON-объекты, применяя точечные замены байтовых диапазонов `TextEdit` прямо к исходному тексту — сохраняя комментарии, порядок ключей и отступы при создании `.original` до первой правки.
+- **Патчер блоков маркеров (`patch_marker.rs`)**: оборачивает отрендеренный многострочный `template` или `content` в `CommentStyle::begin_marker_for(label)` / `end_marker_for(label)` (`marker_id` по умолчанию `"termonet colors"`, допустимы `[a-zA-Z0-9 _-]` длиной 1..=48 символов). Сохраняет шебанг `#!` на первой строке при `ImportPosition::Top`, создаёт `.original` и пропускает запись при совпадении байтов.
 
 ---
 

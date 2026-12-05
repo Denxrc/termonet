@@ -424,7 +424,7 @@ flowchart TD
     FileWrite --> PatchesLoop["Iterate [[patches]] where when.matches(is_dark)"]
     PatchesLoop --> PatchFmt{"PatchFormat?"}
     PatchFmt -- "ini" --> Ini["patch_ini: preserve comments/spacing, .original backup, safe_write"]
-    PatchFmt -- "json" --> Json["patch_json: strip JSONC comments + serde_json check, dotted TextEdit, .original backup"]
+    PatchFmt -- "json" --> Json["patch_json: strip JSONC comments + serde_json check, deep-merge TextEdit, .original backup"]
     PatchFmt -- "marker_block" --> Marker["patch_marker: CommentStyle::begin/end_marker_for, #! shebang-safe, .original backup"]
     Ini & Json & Marker --> Done["Complete"]
 ```
@@ -433,8 +433,8 @@ flowchart TD
 - **Pre-Flight Safety (`PathSafetyContext`)**: `apply_from_templates_dir_in_batch()` resolves canonicalized `$HOME` and `templates_dir` once per batch, then checks every active destination (primary, `[[files]]`, and `[[patches]]`) before mutating a single byte on disk.
 - **Additional File Targets (`[[files]]`)**: Each `RuleFileTarget` renders either an external `template` or inline `content`, gated by `ThemeCondition` (`always`, `dark`, `light`) and `WriteMode` (`overwrite` or `create_if_missing`, checking `symlink_metadata()` to skip existing files without clobbering user customizations), with optional `target_config` + `import_line` injection.
 - **INI Patcher (`patch_ini.rs`)**: Performs line-preserving updates inside an optional `[section]` (`[patches.set]`), preserving comments, blank lines, unrelated keys, `=` spacing, and CRLF/LF line endings. Inserts missing sections/keys cleanly, respects `create_if_missing`, creates `<file>.original` when `create_backups = true`, and skips `safe_write()` when `Cow::Borrowed` indicates byte-identity.
-- **JSON / JSONC Patcher (`patch_json.rs`)**: Validates syntax via `strip_jsonc_to_json()` (`//`, `/* ... */`, trailing commas) and `serde_json`, renders string leaves through MiniJinja, splits dotted keys with `\.` escaping, and applies surgical byte-span `TextEdit` replacements directly to the original buffer—preserving comments, key order, and indentation while creating `.original` before first mutation.
-- **Marker Block Patcher (`patch_marker.rs`)**: Wraps rendered multi-line `template` or inline `content` in `CommentStyle::begin_marker_for(label)` / `end_marker_for(label)` (using `marker_id` or `termonet:<rule_id>`). Preserves `#!` shebangs at line 0 for `ImportPosition::Top`, creates `.original` backups when enabled, and skips no-op writes.
+- **JSON / JSONC Patcher (`patch_json.rs`)**: Validates syntax via `strip_jsonc_to_json()` (`//`, `/* ... */`, trailing commas) and `serde_json`, renders string leaves through MiniJinja, treats all keys as literal JSON object keys (never splitting dotted keys) while recursively deep-merging nested TOML tables (`toml::Value::Table`) into nested JSON objects, and applies surgical byte-span `TextEdit` replacements directly to the original buffer—preserving comments, key order, and indentation while creating `.original` before first mutation.
+- **Marker Block Patcher (`patch_marker.rs`)**: Wraps rendered multi-line `template` or inline `content` in `CommentStyle::begin_marker_for(label)` / `end_marker_for(label)` (`marker_id` defaults to `"termonet colors"`, allowing `[a-zA-Z0-9 _-]` from 1 to 48 chars). Preserves `#!` shebangs at line 0 for `ImportPosition::Top`, creates `.original` backups when enabled, and skips no-op writes.
 
 ---
 

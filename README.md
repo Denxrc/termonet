@@ -408,8 +408,8 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
    - **`[[files]]`**: writes additional template files (`template = "..."` or inline `content = "..."`) to `output_path` with `write_mode = "overwrite" | "create_if_missing"`, `when = "always" | "dark" | "light"`, and optional `target_config` / `import_line` / `import_position` / `comment_style`.
    - **`[[patches]]`**: updates existing config files in place via `format = "ini" | "json" | "marker_block"`, `path`, `create_if_missing = true | false`, and `when = "always" | "dark" | "light"`:
      - `ini`: line- and comment-preserving key/value updates inside optional `section` using `[patches.set]` (values support MiniJinja expressions).
-     - `json`: comment-preserving JSON / JSONC patching via `set` with dotted key paths (escape literal dots with `\.`, e.g. `"workbench\\.colorTheme"`).
-     - `marker_block`: multi-line `template` or inline `content` wrapped in `CommentStyle` markers (`marker_id` optional, defaults to `termonet:<rule_id>`).
+     - `json`: comment-preserving JSON / JSONC patching via `set`, where keys are treated as literal JSON object keys (dotted keys like `"workbench.colorTheme"` are never split and require no escaping) and nested TOML tables (`[patches.set."..."]`) are recursively deep-merged into nested JSON objects.
+     - `marker_block`: multi-line `template` or inline `content` wrapped in `CommentStyle` markers (`marker_id` optional, defaults to `"termonet colors"`, allowing `[a-zA-Z0-9 _-]` up to 48 chars).
 
    ```toml
    # Example: ~/.config/termonet/rules/vscodium.toml (pure [[patches]] rule)
@@ -423,11 +423,16 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 
    [patches.set]
    "workbench.colorTheme" = "{% if is_dark %}Default Dark Modern{% else %}Default Light Modern{% endif %}"
-   "workbench.colorCustomizations.editor\\.background" = "{{ active.surface.hex }}"
+
+   [patches.set."workbench.colorCustomizations"]
+   "editor.background" = "{{ active.surface.hex }}"
    ```
 
    ```toml
    # Example: GTK 3 multi-file CSS + INI patch
+   version = 1
+   name = "GTK 3"
+
    [[files]]
    template = "gtk3.tmpl"
    output_path = "~/.config/gtk-3.0/colors-termonet.css"
