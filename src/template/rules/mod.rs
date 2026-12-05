@@ -15,10 +15,11 @@ pub use safety::{
 };
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::config::AppPaths;
-use crate::error::Result;
+use crate::error::{Result, TermonetError};
 
 /// Position where the import line should be injected into target config file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -27,6 +28,46 @@ pub enum ImportPosition {
     #[default]
     Top,
     Bottom,
+}
+
+/// How an extra rule file target in `[[files]]` is written to disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteMode {
+    #[default]
+    Overwrite,
+    CreateIfMissing,
+}
+
+/// Theme mode condition gating when an extra file target or patch applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeCondition {
+    #[default]
+    Always,
+    Dark,
+    Light,
+}
+
+impl ThemeCondition {
+    /// Returns `true` when this condition matches the active dark/light mode.
+    #[must_use]
+    pub const fn matches(self, is_dark: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Dark => is_dark,
+            Self::Light => !is_dark,
+        }
+    }
+}
+
+/// Supported structured or marker-delimited patch formats for existing config files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchFormat {
+    Ini,
+    Json,
+    MarkerBlock,
 }
 
 /// Comment syntax variant used for enclosing Termonet marker blocks.
@@ -74,14 +115,97 @@ impl CommentStyle {
             Self::DoubleDash => "-- <<< termonet colors <<<",
         }
     }
+
+    /// Formats an opening block marker with a custom label.
+    #[must_use]
+    pub fn begin_marker_for(self, label: &str) -> String {
+        match self {
+            Self::Hash => format!("# >>> {label} >>>"),
+            Self::BlockCss => format!("/* >>> {label} >>> */"),
+            Self::Slash => format!("// >>> {label} >>>"),
+            Self::DoubleDash => format!("-- >>> {label} >>>"),
+        }
+    }
+
+    /// Formats a closing block marker with a custom label.
+    #[must_use]
+    pub fn end_marker_for(self, label: &str) -> String {
+        match self {
+            Self::Hash => format!("# <<< {label} <<<"),
+            Self::BlockCss => format!("/* <<< {label} <<< */"),
+            Self::Slash => format!("// <<< {label} <<<"),
+            Self::DoubleDash => format!("-- <<< {label} <<<"),
+        }
+    }
 }
 
 fn default_rule_version() -> u32 {
     1
 }
 
-/// Rule definition for an individual target application.
+fn default_true() -> bool {
+    true
+}
+
+/// Additional file output target defined in `[[files]]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleFileTarget {
+    /// Filename of the external MiniJinja template (mutually exclusive with `content`).
+    pub template: Option<String>,
+    /// Inline template or static content string (mutually exclusive with `template`).
+    pub content: Option<String>,
+    /// Destination path where the rendered or static content should be saved.
+    pub output_path: PathBuf,
+    /// Write mode policy when the target file already exists.
+    #[serde(default)]
+    pub write_mode: WriteMode,
+    /// Theme mode condition gating when this file target is applied.
+    #[serde(default)]
+    pub when: ThemeCondition,
+    /// Optional target configuration file to inject `import_line` into.
+    pub target_config: Option<PathBuf>,
+    /// Optional import directive injected into `target_config`.
+    pub import_line: Option<String>,
+    /// Where to place `import_line` if not already present.
+    #[serde(default)]
+    pub import_position: ImportPosition,
+    /// Explicit comment style override. If `None`, deduced from `target_config` extension.
+    pub comment_style: Option<CommentStyle>,
+}
+
+/// Structured or marker-delimited patch operation defined in `[[patches]]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RulePatch {
+    /// Patch format (`ini`, `json`, or `marker_block`).
+    pub format: PatchFormat,
+    /// Target configuration file path to patch.
+    pub path: PathBuf,
+    /// Whether to create the target file if it does not exist yet (defaults to `true`).
+    #[serde(default = "default_true")]
+    pub create_if_missing: bool,
+    /// Theme mode condition gating when this patch is applied.
+    #[serde(default)]
+    pub when: ThemeCondition,
+    /// Optional INI section header name (for `ini` format).
+    pub section: Option<String>,
+    /// Key-value pairs to assign (for `ini` and `json` formats).
+    #[serde(default)]
+    pub set: BTreeMap<String, toml::Value>,
+    /// Filename of the external MiniJinja template (for `marker_block` format).
+    pub template: Option<String>,
+    /// Inline template or static content string (for `marker_block` format).
+    pub content: Option<String>,
+    /// Placement when inserting a fresh `marker_block`.
+    #[serde(default)]
+    pub position: ImportPosition,
+    /// Explicit comment style override for `marker_block`.
+    pub comment_style: Option<CommentStyle>,
+    /// Optional marker identifier label for `marker_block`.
+    pub marker_id: Option<String>,
+}
+
+/// Rule definition for an individual target application.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProgramRule {
     /// Canonical lowercase program identifier derived from `<id>.toml` filename (runtime metadata).
     #[serde(skip)]
@@ -95,9 +219,11 @@ pub struct ProgramRule {
     pub name: String,
 
     /// Filename of the minijinja template (e.g. "kitty.tmpl").
+    #[serde(default)]
     pub template: String,
 
     /// Destination path where the rendered color palette should be saved.
+    #[serde(default)]
     pub output_path: PathBuf,
 
     /// Optional target main configuration file to inject `import_line` into.
@@ -115,13 +241,266 @@ pub struct ProgramRule {
 
     /// Explicit comment style override. If `None`, deduced from `target_config` extension.
     pub comment_style: Option<CommentStyle>,
+
+    /// Additional file output targets applied alongside or instead of the primary target.
+    #[serde(default)]
+    pub files: Vec<RuleFileTarget>,
+
+    /// Structured or marker-block patches applied to existing configuration files.
+    #[serde(default)]
+    pub patches: Vec<RulePatch>,
+}
+
+fn is_valid_marker_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.trim().is_empty()
+        && id.len() <= 48
+        && id
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b' ' | b'_' | b'-'))
+}
+
+fn validate_template_or_content(
+    rule_name: &str,
+    scope: &str,
+    template: Option<&str>,
+    content: Option<&str>,
+) -> Result<()> {
+    match (template, content) {
+        (Some(_), Some(_)) => Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} cannot specify both 'template' and 'content'"
+        ))),
+        (None, None) => Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} must specify either 'template' or 'content'"
+        ))),
+        (Some(tpl), None) if tpl.trim().is_empty() => Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} has empty 'template'"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn validate_file_target(rule_name: &str, idx: usize, file: &RuleFileTarget) -> Result<()> {
+    let scope = format!("[[files]][{idx}]");
+    if file.output_path.to_string_lossy().trim().is_empty() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} must specify a non-empty 'output_path'"
+        )));
+    }
+    validate_template_or_content(
+        rule_name,
+        &scope,
+        file.template.as_deref(),
+        file.content.as_deref(),
+    )?;
+
+    match (&file.target_config, &file.import_line) {
+        (Some(target), Some(import_line)) => {
+            if target.to_string_lossy().trim().is_empty() {
+                return Err(TermonetError::Config(format!(
+                    "Rule '{rule_name}' {scope} has empty 'target_config'"
+                )));
+            }
+            if import_line.trim().is_empty() {
+                return Err(TermonetError::Config(format!(
+                    "Rule '{rule_name}' {scope} has empty 'import_line'"
+                )));
+            }
+        }
+        (None, None) => {}
+        _ => {
+            return Err(TermonetError::Config(format!(
+                "Rule '{rule_name}' {scope} must specify both 'target_config' and 'import_line' or neither"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_patch(rule_name: &str, idx: usize, patch: &RulePatch) -> Result<()> {
+    let scope = format!("[[patches]][{idx}]");
+    if patch.path.to_string_lossy().trim().is_empty() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} must specify a non-empty 'path'"
+        )));
+    }
+
+    if let Some(ref marker_id) = patch.marker_id
+        && !is_valid_marker_id(marker_id)
+    {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} has invalid 'marker_id': must match ^[a-zA-Z0-9 _-]{{1,48}}$ and not be blank"
+        )));
+    }
+
+    match patch.format {
+        PatchFormat::Ini => validate_ini_patch(rule_name, &scope, patch),
+        PatchFormat::Json => validate_json_patch(rule_name, &scope, patch),
+        PatchFormat::MarkerBlock => validate_marker_patch(rule_name, &scope, patch),
+    }
+}
+
+fn validate_ini_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result<()> {
+    if patch.set.is_empty() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (ini) must specify a non-empty 'set' table"
+        )));
+    }
+    if patch.template.is_some() || patch.content.is_some() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (ini) cannot specify 'template' or 'content'"
+        )));
+    }
+    if let Some(ref section) = patch.section
+        && (section.trim().is_empty()
+            || section.contains('\n')
+            || section.contains('\r')
+            || section.contains('[')
+            || section.contains(']'))
+    {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (ini) has invalid 'section'"
+        )));
+    }
+    for (key, val) in &patch.set {
+        if key.trim().is_empty() || key.contains('=') || key.contains('\n') || key.contains('\r') {
+            return Err(TermonetError::Config(format!(
+                "Rule '{rule_name}' {scope} (ini) has invalid key '{key}'"
+            )));
+        }
+        if matches!(val, toml::Value::Table(_) | toml::Value::Array(_)) {
+            return Err(TermonetError::Config(format!(
+                "Rule '{rule_name}' {scope} (ini) key '{key}' cannot hold a nested table or array"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_json_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result<()> {
+    if patch.section.is_some() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (json) cannot specify 'section'"
+        )));
+    }
+    if patch.template.is_some() || patch.content.is_some() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (json) cannot specify 'template' or 'content'"
+        )));
+    }
+    if patch.set.is_empty() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (json) must specify a non-empty 'set' table"
+        )));
+    }
+    for key in patch.set.keys() {
+        if key.is_empty() {
+            return Err(TermonetError::Config(format!(
+                "Rule '{rule_name}' {scope} (json) contains an empty key in 'set'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_marker_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result<()> {
+    if !patch.set.is_empty() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (marker_block) cannot specify 'set'"
+        )));
+    }
+    if patch.section.is_some() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (marker_block) cannot specify 'section'"
+        )));
+    }
+    validate_template_or_content(
+        rule_name,
+        scope,
+        patch.template.as_deref(),
+        patch.content.as_deref(),
+    )
 }
 
 impl ProgramRule {
-    /// Parses a single rule from TOML string.
+    /// Parses and validates a single rule from TOML string.
     pub fn from_toml(content: &str) -> Result<Self> {
         let rule: Self = toml::from_str(content)?;
+        rule.validate()?;
         Ok(rule)
+    }
+
+    /// Returns `true` if this rule configures a top-level primary `template` and `output_path`.
+    #[must_use]
+    pub fn has_primary_target(&self) -> bool {
+        !self.template.trim().is_empty() && !self.output_path.as_os_str().is_empty()
+    }
+
+    /// Validates rule schema invariants across primary target, `[[files]]`, and `[[patches]]`.
+    pub fn validate(&self) -> Result<()> {
+        if self.name.trim().is_empty() {
+            return Err(TermonetError::Config(
+                "Rule 'name' must not be empty".to_string(),
+            ));
+        }
+
+        let has_template = !self.template.trim().is_empty();
+        let has_output = !self.output_path.to_string_lossy().trim().is_empty();
+        if has_template != has_output {
+            return Err(TermonetError::Config(format!(
+                "Rule '{}' must specify both 'template' and 'output_path', or omit both",
+                self.name
+            )));
+        }
+
+        if !has_template && self.files.is_empty() && self.patches.is_empty() {
+            return Err(TermonetError::Config(format!(
+                "Rule '{}' must define a primary target, at least one '[[files]]' entry, or at least one '[[patches]]' entry",
+                self.name
+            )));
+        }
+
+        for (idx, file) in self.files.iter().enumerate() {
+            validate_file_target(&self.name, idx, file)?;
+        }
+        for (idx, patch) in self.patches.iter().enumerate() {
+            validate_patch(&self.name, idx, patch)?;
+        }
+
+        Ok(())
+    }
+
+    /// Returns a human-readable primary target path for TUI and registry display.
+    #[must_use]
+    pub fn primary_display_path(&self) -> String {
+        if self.has_primary_target() {
+            return self.output_path.to_string_lossy().into_owned();
+        }
+        if let Some(file) = self.files.first() {
+            return file.output_path.to_string_lossy().into_owned();
+        }
+        if let Some(patch) = self.patches.first() {
+            return patch.path.to_string_lossy().into_owned();
+        }
+        String::new()
+    }
+
+    /// Returns unique external template filenames referenced by `[[files]]` and `[[patches]]`.
+    #[must_use]
+    pub fn referenced_extra_template_names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        for tpl in self
+            .files
+            .iter()
+            .filter_map(|f| f.template.as_deref())
+            .chain(self.patches.iter().filter_map(|p| p.template.as_deref()))
+        {
+            if !tpl.trim().is_empty() && !names.contains(&tpl) {
+                names.push(tpl);
+            }
+        }
+        names
     }
 
     /// Returns the canonical program ID (filename stem if set, otherwise sanitized lowercased `name`).

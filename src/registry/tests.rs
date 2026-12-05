@@ -1062,6 +1062,8 @@ fn test_corrupt_installed_toml_fails_instead_of_wiping_manifest() {
             import_position: crate::template::ImportPosition::Bottom,
             reload_cmd: None,
             comment_style: None,
+            files: vec![],
+            patches: vec![],
         },
         upstream_rule_sha256: String::new(),
     };
@@ -1163,6 +1165,8 @@ fn test_commit_install_rolls_back_entire_batch_on_second_package_error() {
             import_position: crate::template::ImportPosition::Bottom,
             reload_cmd: None,
             comment_style: None,
+            files: vec![],
+            patches: vec![],
         },
         upstream_rule_sha256: String::new(),
     }

@@ -139,6 +139,8 @@ fn test_cli_theme_does_not_mutate_config_on_apply_failure() {
         import_position: crate::template::ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
 
     let args = CliArgs {
@@ -376,6 +378,8 @@ fn test_cli_partial_rule_failure_attempts_all_and_preserves_config_and_state() {
         import_position: crate::template::ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
     let good_rule = crate::template::ProgramRule {
         id: "good".to_string(),
@@ -388,6 +392,8 @@ fn test_cli_partial_rule_failure_attempts_all_and_preserves_config_and_state() {
         import_position: crate::template::ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
 
     let args = CliArgs {
@@ -447,6 +453,8 @@ fn test_cli_hooks_execute_concurrently_and_block_red_commands() {
         import_position: crate::template::ImportPosition::Bottom,
         reload_cmd: Some(cmd.to_string()),
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
 
     let a_started = temp_dir.join("a.started");

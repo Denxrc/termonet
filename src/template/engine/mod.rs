@@ -80,6 +80,16 @@ impl TemplateEngine {
         PaletteContextObject::from_palette(palette, is_dark)
     }
 
+    /// Reads the `is_dark` flag from a MiniJinja context `Value`, defaulting to `true` only if undefined.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub(crate) fn context_is_dark(ctx: &Value) -> bool {
+        match ctx.get_attr("is_dark") {
+            Ok(val) if !val.is_undefined() => val.is_true(),
+            _ => true,
+        }
+    }
+
     /// Validates MiniJinja template syntax without rendering it.
     ///
     /// # Errors

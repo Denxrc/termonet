@@ -622,6 +622,8 @@ fn test_apply_theme_execution() {
         import_position: crate::template::ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: Some(crate::template::CommentStyle::Hash),
+        files: vec![],
+        patches: vec![],
     };
 
     let config = AppConfig {
@@ -1924,6 +1926,8 @@ fn test_apply_theme_collects_errors_honors_custom_config_and_skips_state_on_part
         import_position: crate::template::ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
     let bad_rule = crate::template::ProgramRule {
         id: "bad".into(),
@@ -1936,6 +1940,8 @@ fn test_apply_theme_collects_errors_honors_custom_config_and_skips_state_on_part
         import_position: crate::template::ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
 
     let mut state = AppState::new(AppConfig {

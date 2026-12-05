@@ -64,6 +64,8 @@ const CONTEXT_KEYS: &[&str] = &[
     "terminal",
     "terminal_dark",
     "terminal_light",
+    "is_dark",
+    "mode",
 ];
 
 #[derive(Debug)]
@@ -203,6 +205,8 @@ impl Object for PaletteContextObject {
             }),
             "terminal_dark" => Some(self.terminal_dark.clone()),
             "terminal_light" => Some(self.terminal_light.clone()),
+            "is_dark" => Some(Value::from(self.is_dark)),
+            "mode" => Some(Value::from(if self.is_dark { "dark" } else { "light" })),
             _ => None,
         }
     }

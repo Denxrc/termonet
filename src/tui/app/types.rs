@@ -337,7 +337,7 @@ pub enum RegistryTaskResult {
 }
 
 /// Represents an application target in the TUI list, including its reload hook and registry status.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProgramItem {
     pub id: String,
     pub name: String,

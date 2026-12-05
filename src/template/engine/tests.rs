@@ -229,3 +229,29 @@ fn test_lazy_object_context_reuse_and_enumeration() {
     let r1_again = engine.render_string_with_context(t1, &ctx).unwrap();
     assert_eq!(r1_again, r1);
 }
+
+#[test]
+fn test_template_context_exposes_is_dark_and_mode() {
+    let engine = TemplateEngine::new();
+    let palette = GeneratedPalette::from_seed_color(MaterialRgb::new(0x21, 0x96, 0xf3));
+    let tpl = "{% if is_dark %}dark{% else %}light{% endif %}:{{ mode }}";
+
+    let ctx_dark = engine.build_context(&palette, true);
+    assert!(TemplateEngine::context_is_dark(&ctx_dark));
+    assert_eq!(
+        engine.render_string_with_context(tpl, &ctx_dark).unwrap(),
+        "dark:dark"
+    );
+
+    let ctx_light = engine.build_context(&palette, false);
+    assert!(!TemplateEngine::context_is_dark(&ctx_light));
+    assert_eq!(
+        engine.render_string_with_context(tpl, &ctx_light).unwrap(),
+        "light:light"
+    );
+
+    // Undefined context defaults to dark (true)
+    assert!(TemplateEngine::context_is_dark(
+        &minijinja::Value::UNDEFINED
+    ));
+}

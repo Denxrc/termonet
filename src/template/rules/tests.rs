@@ -169,6 +169,8 @@ fn test_execute_hook_command() {
         import_position: ImportPosition::Bottom,
         reload_cmd: Some("   ".into()),
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
     assert_eq!(rule_empty.effective_reload_cmd(), None);
     assert!(!rule_empty.execute_reload_hook());
@@ -202,6 +204,8 @@ fn test_spawn_hook_detached_is_non_blocking_and_apply_with_hook_detached() {
         import_position: ImportPosition::Bottom,
         reload_cmd: Some("sleep 1".into()),
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
 
     let palette =
@@ -334,6 +338,8 @@ fn test_load_template_content_reads_disk_only_and_errors_when_missing() {
         import_position: ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
 
     // Missing file on disk must fail with helpful error (no embedded fallback)
@@ -378,6 +384,8 @@ fn test_resolve_template_path_rejects_traversal_absolute_and_symlinks() {
         import_position: ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
 
     assert!(
@@ -469,6 +477,8 @@ fn test_apply_handles_broken_symlink_without_toctou() {
         import_position: ImportPosition::Bottom,
         reload_cmd: None,
         comment_style: None,
+        files: vec![],
+        patches: vec![],
     };
     let engine = TemplateEngine::new();
     let palette =
@@ -691,4 +701,323 @@ fn test_zero_alloc_classify_reload_cmd_case_insensitive_and_edge_cases() {
         classify_reload_cmd("kitten @ set-colors -a ~/.config/kitty/colors.conf"),
         HookTrustLevel::Green
     );
+}
+
+#[test]
+fn test_rule_v2_parses_files_and_patches_and_pure_patch_rule() {
+    // 1. GTK 3 rule: primary target + INI patch
+    let gtk3 = ProgramRule::from_toml(
+        r#"
+version = 2
+name = "GTK 3"
+template = "gtk-3.tmpl"
+output_path = "~/.config/gtk-3.0/colors.css"
+
+[[patches]]
+format = "ini"
+path = "~/.config/gtk-3.0/settings.ini"
+section = "Settings"
+set = { gtk-application-prefer-dark-theme = true }
+"#,
+    )
+    .unwrap();
+    assert!(gtk3.has_primary_target());
+    assert!(gtk3.referenced_extra_template_names().is_empty());
+    assert_eq!(gtk3.primary_display_path(), "~/.config/gtk-3.0/colors.css");
+    assert_eq!(gtk3.patches.len(), 1);
+    assert_eq!(gtk3.patches[0].format, PatchFormat::Ini);
+    assert!(gtk3.patches[0].create_if_missing);
+    assert_eq!(gtk3.patches[0].when, ThemeCondition::Always);
+
+    // 2. VSCodium rule: [[files]] (inline create_if_missing + template) + JSON patch
+    let vscodium = ProgramRule::from_toml(
+        r#"
+version = 2
+name = "VSCodium"
+
+[[files]]
+content = "{ \"name\": \"Termonet\" }"
+output_path = "~/.vscode-oss/extensions/termonet/themes/termonet.json"
+write_mode = "create_if_missing"
+when = "dark"
+
+[[files]]
+template = "vscodium-package.tmpl"
+output_path = "~/.vscode-oss/extensions/termonet/package.json"
+
+[[patches]]
+format = "json"
+path = "~/.config/VSCodium/User/settings.json"
+create_if_missing = false
+
+[patches.set]
+"workbench.colorTheme" = "Termonet"
+"#,
+    )
+    .unwrap();
+    assert!(!vscodium.has_primary_target());
+    assert_eq!(
+        vscodium.referenced_extra_template_names(),
+        vec!["vscodium-package.tmpl"]
+    );
+    assert_eq!(
+        vscodium.primary_display_path(),
+        "~/.vscode-oss/extensions/termonet/themes/termonet.json"
+    );
+    assert_eq!(vscodium.files[0].write_mode, WriteMode::CreateIfMissing);
+    assert_eq!(vscodium.files[0].when, ThemeCondition::Dark);
+    assert!(vscodium.files[0].when.matches(true));
+    assert!(!vscodium.files[0].when.matches(false));
+    assert_eq!(vscodium.patches[0].format, PatchFormat::Json);
+    assert!(!vscodium.patches[0].create_if_missing);
+
+    // 3. Pure [[patches]] rule without top-level template/output_path
+    let pure_patch = ProgramRule::from_toml(
+        r#"
+version = 2
+name = "Hyprland Marker"
+
+[[patches]]
+format = "marker_block"
+path = "~/.config/hypr/hyprland.conf"
+template = "hypr-patch.tmpl"
+position = "top"
+comment_style = "hash"
+marker_id = "termonet-hypr"
+when = "light"
+"#,
+    )
+    .unwrap();
+    assert!(!pure_patch.has_primary_target());
+    assert_eq!(
+        pure_patch.referenced_extra_template_names(),
+        vec!["hypr-patch.tmpl"]
+    );
+    assert_eq!(
+        pure_patch.primary_display_path(),
+        "~/.config/hypr/hyprland.conf"
+    );
+    assert_eq!(pure_patch.patches[0].format, PatchFormat::MarkerBlock);
+    assert_eq!(pure_patch.patches[0].when, ThemeCondition::Light);
+    assert!(pure_patch.patches[0].when.matches(false));
+    assert!(!pure_patch.patches[0].when.matches(true));
+
+    // CommentStyle::*_for matches default markers for "termonet colors" and formats custom labels
+    assert_eq!(
+        CommentStyle::Hash.begin_marker_for("termonet colors"),
+        CommentStyle::Hash.begin_marker()
+    );
+    assert_eq!(
+        CommentStyle::BlockCss.end_marker_for("termonet colors"),
+        CommentStyle::BlockCss.end_marker()
+    );
+    assert_eq!(
+        CommentStyle::Slash.begin_marker_for("custom-1"),
+        "// >>> custom-1 >>>"
+    );
+    assert_eq!(
+        CommentStyle::DoubleDash.end_marker_for("custom-1"),
+        "-- <<< custom-1 <<<"
+    );
+}
+
+#[test]
+fn test_rule_validation_rejects_invalid_v2_configurations() {
+    let invalid_cases = [
+        // (a) top-level template without output_path, and vice versa
+        r#"
+name = "MissingOutput"
+template = "a.tmpl"
+"#,
+        r#"
+name = "MissingTemplate"
+output_path = "~/.config/a/colors.conf"
+"#,
+        // (b) empty rule with neither primary target nor files/patches
+        r#"
+name = "EmptyRule"
+"#,
+        // (c) [[files]] with both template and content, or neither
+        r#"
+name = "FileBoth"
+[[files]]
+template = "a.tmpl"
+content = "raw"
+output_path = "~/.config/a/out.conf"
+"#,
+        r#"
+name = "FileNeither"
+[[files]]
+output_path = "~/.config/a/out.conf"
+"#,
+        // (d) [[files]] with target_config without import_line, or vice versa
+        r#"
+name = "FileMissingImport"
+[[files]]
+content = "x"
+output_path = "~/.config/a/out.conf"
+target_config = "~/.config/a/main.conf"
+"#,
+        r#"
+name = "FileMissingTarget"
+[[files]]
+content = "x"
+output_path = "~/.config/a/out.conf"
+import_line = "include out.conf"
+"#,
+        // (e) [[patches]] ini invalid configs
+        r#"
+name = "IniEmptySet"
+[[patches]]
+format = "ini"
+path = "~/.config/gtk-3.0/settings.ini"
+section = "Settings"
+"#,
+        r#"
+name = "IniNewlineSection"
+[[patches]]
+format = "ini"
+path = "~/.config/gtk-3.0/settings.ini"
+section = "Set\ntings"
+set = { a = "1" }
+"#,
+        r#"
+name = "IniBracketSection"
+[[patches]]
+format = "ini"
+path = "~/.config/gtk-3.0/settings.ini"
+section = "[Settings]"
+set = { a = "1" }
+"#,
+        r#"
+name = "IniEqKey"
+[[patches]]
+format = "ini"
+path = "~/.config/gtk-3.0/settings.ini"
+section = "Settings"
+set = { "a=b" = "1" }
+"#,
+        r#"
+name = "IniNewlineKey"
+[[patches]]
+format = "ini"
+path = "~/.config/gtk-3.0/settings.ini"
+section = "Settings"
+[patches.set]
+"a\nb" = "1"
+"#,
+        r#"
+name = "IniNestedTable"
+[[patches]]
+format = "ini"
+path = "~/.config/gtk-3.0/settings.ini"
+section = "Settings"
+[patches.set.nested]
+k = 1
+"#,
+        // (f) [[patches]] json invalid configs
+        r#"
+name = "JsonWithSection"
+[[patches]]
+format = "json"
+path = "~/.config/app/settings.json"
+section = "Settings"
+set = { k = "v" }
+"#,
+        r#"
+name = "JsonWithTemplate"
+[[patches]]
+format = "json"
+path = "~/.config/app/settings.json"
+template = "foo.tmpl"
+set = { k = "v" }
+"#,
+        r#"
+name = "JsonWithContent"
+[[patches]]
+format = "json"
+path = "~/.config/app/settings.json"
+content = "{}"
+set = { k = "v" }
+"#,
+        // (g) [[patches]] marker_block invalid configs
+        r#"
+name = "MarkerWithSet"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+content = "x"
+set = { k = "v" }
+"#,
+        r#"
+name = "MarkerBothTemplateAndContent"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+template = "a.tmpl"
+content = "x"
+"#,
+        r#"
+name = "MarkerBadIdNewline"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+content = "x"
+marker_id = "bad\n"
+"#,
+        r#"
+name = "MarkerBadIdComment"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+content = "x"
+marker_id = "a*/b"
+"#,
+        r#"
+name = "MarkerBadIdArrows"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+content = "x"
+marker_id = ">>>"
+"#,
+        r#"
+name = "MarkerEmptyId"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+content = "x"
+marker_id = ""
+"#,
+        r#"
+name = "MarkerWhitespaceId"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+content = "x"
+marker_id = "   "
+"#,
+        r#"
+name = "MarkerTooLongId"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+content = "x"
+marker_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+"#,
+        r#"
+name = "MarkerNeitherTemplateNorContent"
+[[patches]]
+format = "marker_block"
+path = "~/.config/app/app.conf"
+"#,
+    ];
+
+    for (idx, raw) in invalid_cases.iter().enumerate() {
+        let res = ProgramRule::from_toml(raw);
+        assert!(
+            matches!(res, Err(crate::error::TermonetError::Config(_))),
+            "Case #{idx} must return Err(TermonetError::Config(_)), got {res:?}:\n{raw}"
+        );
+    }
 }
