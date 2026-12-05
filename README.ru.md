@@ -118,7 +118,7 @@ cargo test --locked --no-default-features --features wayland
 | **Внешний реестр шаблонов** | Чистый бинарник без вшитых конфигов; официальный [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `repos/*.toml` поверх `ureq`/`rustls`, проверка SHA-256 и еженедельное автообновление. |
 | **Адаптивный TUI и мастер** | 4-шаговый интерфейс на `ratatui` с 5px логотипом из полублоков Unicode, локализацией `RU`/`EN`, общим каталогом программ, модалками предупреждений и переключением мониторов (`Tab`/`m`). |
 | **Поиск обоев везде** | Параллельный опрос (`std::thread::scope`) для Wayland (`awww`, `swww`, `hyprpaper` сокет/конфиг, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma и X11 (`feh`, `nitrogen`). |
-| **Безопасные шаблоны** | Встроенный MiniJinja с изолированными маркерами (`>>> termonet colors >>>`), заменой старых импортов Pywal и вечным бэкапом `.original` при включении. |
+| **Безопасные шаблоны** | Встроенный MiniJinja с многофайловыми правилами `[[files]]`, изолированными маркерами (`>>> termonet colors >>>`), структурными патчами `ini`/`json` (JSONC с сохранением комментариев через `serde_json`)/`marker_block` в `[[patches]]`, заменой импортов Pywal и вечным бэкапом `.original`. |
 | **Симлинки и кэш состояния** | `safe_write()` сохраняет симлинки и права доступа, пропускает лишние перезаписи, а `state.toml` исключает холостые срабатывания (`< 5 мс` на `--toggle-theme`). |
 | **Модульные feature-флаги** | 7 compile-time флагов Cargo (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`), отображаемых в `--version` (`+`/`-`) при сохранении инварианта схемы `config.toml` v3 во всех сборках. |
 
@@ -141,7 +141,7 @@ cargo test --locked --no-default-features --features wayland
         └──► Автономный CLI (src/cli: --apply / --toggle-theme / --theme / -c)
                 │
                 ▼
-     MiniJinja -> safe_write() + маркеры -> Отвязанные хуки перезапуска
+     MiniJinja -> safe_write() + маркеры / структурные патчи -> Отвязанные хуки перезапуска
 ```
 
 > [!TIP]
@@ -161,7 +161,7 @@ termonet/
     ├── core/                   # Обработка картинок (флаг "images"), HEX-парсер RgbColor, 19 ролей MD3 + ANSI 16
     ├── registry/               # Клиент реестра (флаг "registry"; типы каталога доступны также для "tui")
     ├── wallpaper/              # Трейт WallpaperProvider, бэкенды Wayland/DE/X11 (флаги "wallpaper", "wayland", "x11", "de")
-    ├── template/               # Движок MiniJinja (SemiStrict), safe_write(), политика путей/хуков, инъекция маркеров
+    ├── template/               # Движок MiniJinja (SemiStrict), safe_write(), политика путей/хуков, маркеры и INI/JSON-патчинг
     ├── process.rs              # Ограниченный запуск команд (таймаут 5с, процесс-группа SIGKILL, пул на 16 потоков)
     ├── tui/                    # Событийный цикл Ratatui, TerminalGuard с panic-hook, неблокирующий mpsc-воркер реестра
     └── i18n/                   # Словари локализации (русский и английский языки)
@@ -400,11 +400,54 @@ enabled = true
 3. **Доступные переменные и фильтры**:
    - **Активная тема (`active.*` / `theme.*`)** и явные **`dark.*`** / **`light.*`**: `primary`, `on_primary`, `primary_container`, `on_primary_container`, `secondary`, `on_secondary`, `secondary_container`, `on_secondary_container`, `tertiary`, `on_tertiary`, `error`, `on_error`, `surface`, `on_surface`, `surface_variant`, `on_surface_variant`, `background`, `on_background`, `outline`.
    - **Терминальные ANSI (`terminal.*`, `terminal_dark.*`, `terminal_light.*`)**: `color0`..`color15`, `background`, `foreground`, `cursor`, а также **`seed_color`**.
+   - **Контекст режима темы**: **`is_dark`** (`bool`: `true` / `false`) и **`mode`** (`"dark"` | `"light"`) для условной логики (`{% if is_dark %}...{% endif %}`) и подстановки в строки.
    - **Свойства цвета и фильтры**: `.hex` (`#adc6ff`), `.strip` (`adc6ff`), `.rgb` (`173, 198, 255`), `.r`/`.g`/`.b`, а также фильтры `| hex`, `| strip` (`stripped`), `| rgb`, `| hypr_rgb` (`rgb(adc6ff)`), `| hypr_rgba("ee")` (`rgba(adc6ffee)`).
 
-4. **Неразрушающая безопасность**:
-   - При `create_backups = true` перед первым изменением `target_config` один раз создаётся эталон `<file>.original`, а перед обновлениями — `<file>.bak`; сгенерированные палитры (`output_path`) пишутся атомарно через `safe_write()` без `.bak`-копий.
-   - Импорты изолируются блоком маркеров (`# >>> termonet colors >>> ... # <<< termonet colors <<<`), а старые импорты Pywal аккуратно заменяются на месте.
+4. **Многофайловые цели (`[[files]]`) и структурные патчи (`[[patches]]`)**:
+   Верхнеуровневые `template` и `output_path` можно опустить, если правило задаёт хотя бы один блок `[[files]]` или `[[patches]]`:
+   - **`[[files]]`**: записывает дополнительные файлы (`template = "..."` или встроенный `content = "..."`) по пути `output_path` с политикой `write_mode = "overwrite" | "create_if_missing"`, условием `when = "always" | "dark" | "light"` и опциональными `target_config` / `import_line` / `import_position` / `comment_style`.
+   - **`[[patches]]`**: точечно обновляет существующие конфиги через `format = "ini" | "json" | "marker_block"`, `path`, `create_if_missing = true | false` и `when = "always" | "dark" | "light"`:
+     - `ini`: построчное обновление ключей в опциональной секции `section` через `[patches.set]` с сохранением комментариев и отступов (значения поддерживают MiniJinja).
+     - `json`: патчинг JSON / JSONC с сохранением комментариев через `set` и пути с точками (буквальная точка экранируется как `\.`, например `"workbench\\.colorTheme"`).
+     - `marker_block`: многострочный `template` или `content` в блоке маркеров `CommentStyle` (`marker_id` опционален, по умолчанию `termonet:<rule_id>`).
+
+   ```toml
+   # Пример: ~/.config/termonet/rules/vscodium.toml (правило только с [[patches]])
+   version = 1
+   name = "VSCodium"
+
+   [[patches]]
+   format = "json"
+   path = "~/.config/VSCodium/User/settings.json"
+   create_if_missing = false
+
+   [patches.set]
+   "workbench.colorTheme" = "{% if is_dark %}Default Dark Modern{% else %}Default Light Modern{% endif %}"
+   "workbench.colorCustomizations.editor\\.background" = "{{ active.surface.hex }}"
+   ```
+
+   ```toml
+   # Пример: GTK 3 — дополнительный CSS-файл + патч INI
+   [[files]]
+   template = "gtk3.tmpl"
+   output_path = "~/.config/gtk-3.0/colors-termonet.css"
+   target_config = "~/.config/gtk-3.0/gtk.css"
+   import_line = "@import 'colors-termonet.css';"
+   import_position = "top"
+
+   [[patches]]
+   format = "ini"
+   path = "~/.config/gtk-3.0/settings.ini"
+   section = "Settings"
+
+   [patches.set]
+   gtk-application-prefer-dark-theme = "{% if is_dark %}1{% else %}0{% endif %}"
+   ```
+
+5. **Неразрушающая безопасность**:
+   - Все активные пути назначения (основной, `[[files]]`, `[[patches]]`) проходят pre-flight проверку `PathSafetyContext` ещё до записи первого файла.
+   - При `create_backups = true` перед первым изменением `target_config` или `[[patches]]` один раз создаётся эталон `<file>.original`, а перед обновлениями правил — `<file>.bak`; сгенерированные палитры (`output_path`) пишутся атомарно через `safe_write()` без `.bak`-копий.
+   - Импорты и блоки `marker_block` изолируются маркерами (`# >>> termonet colors >>> ... # <<< termonet colors <<<`), а старые импорты Pywal аккуратно заменяются на месте.
 
 </details>
 
@@ -414,9 +457,8 @@ enabled = true
 
 История вышедших релизов (`v0.1.0` – `v1.7.3`) и подробные списки изменений доступны в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
-- [ ] **v1.7.x — Расширение экосистемы и стабилизация**
-  - [ ] Живое тестирование и стабилизация бэкендов GNOME, KDE Plasma и X11 (`feh`, `nitrogen`)
 - [ ] **v2.0 — Продвинутая колористика, пресеты и визуальный контроль**
+  - [x] Расширенные многофайловые правила (`[[files]]`), контекст `is_dark`/`mode`, структурные патчи `ini` / `json` (JSONC) / `marker_block` в `[[patches]]` и Registry v2 `extra_templates`
   - [ ] Выбор варианта генерации Material 3 (`vibrant`, `expressive`, `tonal-spot`, `content`, `fidelity`, `monochrome`) через конфиг и `--variant`
   - [ ] Настройка контрастности Material 3 (`-1.0`..`1.0`) через `--contrast`
   - [ ] Интерактивный выбор seed-цвета из кандидатов и симулятор синтаксиса/контраста в TUI

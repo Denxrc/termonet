@@ -87,12 +87,12 @@ src/
 │   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, RegistryPaths
 │   ├── repos.rs              # [feature = "registry"] Repo configs, index sync, manifest cache, installed state
 │   ├── catalog.rs            # [feature = "registry"] Unified installed/local/available catalog builder
-│   ├── install.rs            # [feature = "registry"] Package preparation, validation, and atomic commit/rollback
-│   ├── update.rs             # [feature = "registry"] Updates, weekly auto-update guard, and removal
+│   ├── install.rs            # [feature = "registry"] Package preparation, v2 extra_templates, ownership & rollback
+│   ├── update.rs             # [feature = "registry"] Updates, weekly auto-update guard, and multi-file removal
 │   ├── adopt.rs              # [feature = "registry"] v1.5 -> v1.6+ unmodified asset adoption
 │   ├── storage.rs            # [feature = "registry"] Flock-locked file I/O helpers
 │   ├── client.rs             # [feature = "registry"] RegistryTransport trait + bounded HTTPS client (ureq + rustls)
-│   └── types.rs              # CatalogEntry/CatalogStatus (registry|tui); manifests, guards & sha2 (registry)
+│   └── types.rs              # CatalogEntry/CatalogStatus (registry|tui); v1/v2 manifests, extra_templates & sha2 (registry)
 ├── wallpaper/                # [feature = "wallpaper"] Wallpaper discovery, IPC protocols, and path sanitization
 │   ├── mod.rs                # get_current_wallpaper routing and query_auto_monitors priority sequence
 │   ├── monitor.rs            # MonitorWallpapers and multi-monitor resolution policies
@@ -103,8 +103,8 @@ src/
 ├── template/                 # MiniJinja template rendering, backups, and rule injection (always compiled)
 │   ├── mod.rs                # Template module re-exports
 │   ├── backup.rs             # Master backup (.original), safety backup (.bak), and safe_write
-│   ├── engine/               # TemplateEngine (`mod.rs`), `filters.rs`, and serialization `views.rs`
-│   └── rules/                # ProgramRule (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `safety.rs`
+│   ├── engine/               # TemplateEngine (`mod.rs`), `filters.rs`, and lazy PaletteContextObject (`views.rs`: `is_dark`/`mode`)
+│   └── rules/                # ProgramRule (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`
 ├── tui/                      # [feature = "tui"] Interactive terminal interface built with Ratatui & Crossterm
 │   ├── mod.rs                # run_tui event loop driver, 50ms polling, and footer rendering
 │   ├── terminal.rs           # TerminalGuard RAII wrapper (raw mode and alternate screen)
@@ -144,11 +144,11 @@ src/
 | `src/core/color.rs` | Zero-allocation RGB serialization, 19-role MD3 semantic scheme, ANSI terminal palette | `struct RgbColor`, `struct MaterialScheme` (19 roles), `struct TerminalPalette` |
 | `src/core/palette.rs` | Material You CAM16 extraction, Celebi quantization, light/dark scheme resolution | `struct GeneratedPalette`, `from_image_path()`, `from_seed_color()` |
 | `src/registry/mod.rs` | Transactional install/update/remove coordinator (`repos.rs`, `catalog.rs`, `adopt.rs`) | `struct RegistryService`, `trait RegistryOps`, `RegistryPaths` |
-| `src/registry/install.rs` | Package preparation, SHA-256/safety validation, atomic commit, and full rollback | `prepare_install()`, `commit_install()`, `install_programs()` |
-| `src/registry/update.rs` | Installed package updates, weekly auto-update guard, and removal | `update_installed()`, `update_specific_ids()`, `remove_program()`, `maybe_auto_update()` |
+| `src/registry/install.rs` | Package preparation, SHA-256/safety validation, cross-package template ownership, atomic commit & rollback | `prepare_install()`, `commit_install()`, `install_programs()` |
+| `src/registry/update.rs` | Installed package updates, weekly auto-update guard, and multi-file removal with rollback | `update_installed()`, `update_specific_ids()`, `remove_program()`, `maybe_auto_update()` |
 | `src/registry/storage.rs` | Flock-serialized atomic file helpers and modification checks | Locked manifest load/save & rollback helpers |
 | `src/registry/client.rs` | Bounded HTTPS client (`ureq` + `rustls`), timeouts, local HTTP test guard | `trait RegistryTransport`, `struct HttpTransport`, `MAX_MANIFEST_BYTES`, `MAX_ASSET_BYTES` |
-| `src/registry/types.rs` | Registry schemas, ID/path sanitizers, semver gating, SHA-256 helper | `RepoConfig`, `RegistryManifest`, `InstalledManifest`, `CatalogEntry`, `sha256_hex()` |
+| `src/registry/types.rs` | Registry schemas (v1/v2), `extra_templates`, ID/path sanitizers, semver gating, SHA-256 | `RepoConfig`, `RegistryManifest`, `RegistryTemplateAsset`, `InstalledTemplateAsset`, `PreviewFileTarget`, `PreviewPatchTarget` |
 | `src/wallpaper/mod.rs` | Resolves active wallpaper path based on backend settings and multi-monitor policy | `get_current_wallpaper()`, `get_wallpaper_monitors()`, `query_auto_monitors()` |
 | `src/wallpaper/monitor.rs` | Multi-monitor output storage and deduplication / primary monitor arbitration | `struct MonitorWallpapers`, `resolve_primary()` |
 | `src/wallpaper/path.rs` | Percent-decoding, URL stripping, geometry/crop flag cleaning, filesystem verification | `clean_wallpaper_path()`, `sanitize_wallpaper_path()`, `percent_decode()` |
@@ -156,10 +156,10 @@ src/
 | `src/wallpaper/wayland/mod.rs` | Wayland backend coordinator (`awww.rs`, `hyprpaper.rs`, `swaybg.rs`, `wpaperd.rs`) | `query_awww_or_swww()`, `query_hyprpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Implementations for GNOME (`gsettings`) and KDE Plasma (appletsrc config parser & theme resolution) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Template module re-exports | Module re-exports |
-| `src/template/engine/mod.rs` | MiniJinja engine (`mod.rs`), color formatting `filters.rs`, and context `views.rs` | `struct TemplateEngine`, `validate_syntax()`, `render_string()` |
+| `src/template/engine/mod.rs` | MiniJinja engine (`mod.rs`), color formatting `filters.rs`, and `PaletteContextObject` (`views.rs`: `is_dark`/`mode`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string()` |
 | `src/template/backup.rs` | Non-destructive file protection: immutable master `.original`, temporary `.bak`, atomic write | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
-| `src/template/rules/mod.rs` | Program rules (`mod.rs`), disk `loader.rs`, rendering `apply.rs`, marker `inject.rs` | `struct ProgramRule`, `effective_id()`, `enum CommentStyle`, `inject_import()` |
-| `src/template/rules/safety.rs` | Path safety checks, dangerous `reload_cmd` blocker, non-standard hook warning classification | Hook & destination path safety validation |
+| `src/template/rules/mod.rs` | Rule schema (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs` | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
+| `src/template/rules/safety.rs` | Batch path containment context, dangerous `reload_cmd` blocker, hook trust classification | `PathSafetyContext`, `check_target_path_safety()`, `classify_reload_cmd()` |
 | `src/tui/mod.rs` | Terminal UI event loop driver, 50ms polling, and footer status rendering (`tests.rs` alongside) | `run_tui()`, `render_footer()` |
 | `src/tui/terminal.rs` | RAII lifecycle guard managing alternate screen buffer and raw mode enter/exit | `struct TerminalGuard`, `struct TuiTerminal` |
 | `src/tui/font.rs` | 5px bitmap header logo generator rendered via Unicode half-blocks (█, ▀, ▄) | `struct PixelFont`, `render()`, `termonet_banner()` |
@@ -167,9 +167,9 @@ src/
 | `src/tui/views/mod.rs` | View re-exports | `render_apply`, `render_header`, `render_hooks`, `render_palette`, `render_programs`, `render_wizard` |
 | `src/tui/views/header.rs` | Responsive header logo, navigation tabs, and monitor badge | `render_header()` |
 | `src/tui/views/palette.rs` | Seed color, Material 3 role grid, ANSI 16 palette, manual path dialog | `render_palette()` |
-| `src/tui/views/programs.rs` | Unified installed/remote/local program list, badges, and confirmation modal renderer | `render_programs()`, `render_confirm_modal()` |
+| `src/tui/views/programs.rs` | Unified installed/remote/local list, `(+N)` extra target badges, v2 install/remove modals | `render_programs()`, `render_confirm_modal()` |
 | `src/tui/views/hooks.rs` | Checkable reload hook commands list | `render_hooks()` |
-| `src/tui/views/apply.rs` | Apply confirmation, execution summary, and live status feedback | `render_apply()` |
+| `src/tui/views/apply.rs` | Apply confirmation, indented `extra_targets` summary, and live status feedback | `render_apply()` |
 | `src/tui/views/wizard/mod.rs` | Onboarding wizard shell (`intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
 | `src/i18n/mod.rs` | Translation catalog dispatcher | `get_translations(Language)` |
 | `src/i18n/locales/mod.rs` | Localization schema (`mod.rs`) with English (`en.rs`) and Russian (`ru.rs`) catalogs | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
@@ -258,10 +258,10 @@ flowchart TD
    - Otherwise, `-w` (tilde-expanded without blind double-slash stripping) or the configured `WallpaperBackend` resolves the active wallpaper.
 3. **Idempotency Guard**: Compares the resolved source (`CacheSource::Wallpaper` or `CacheSource::Color`), target `is_dark`, and `config_fingerprint` against `~/.local/state/termonet/state.toml`. If unchanged and `--force` is absent, persists `config.toml` when `--theme` / `--toggle-theme` changed `tui_theme`, then exits immediately without image decoding or rule re-renders.
 4. **Color Derivation**: Either derives directly from the HEX seed (`from_seed_color`), or decodes the image within explicit safety limits (`16384x16384` / `256 MiB`), extracts frame 0 (for animated GIF/WebP), builds a `128x128` thumbnail, extracts the seed via Celebi quantization, and constructs full Material You (CAM16) light/dark and ANSI terminal palettes.
-5. **Rule Rendering & Atomic Injection**:
-   - Attempts every matching rule in `config.enabled_programs` (collecting failures into a `Vec` rather than aborting on the first error), validates paths via `resolve_template_path_in()` and `check_target_path_safety()`, and renders MiniJinja in `SemiStrict` mode.
-   - Writes rendered output file atomically via `safe_write()`.
-   - If `target_config` is configured: creates `.original` master backup when `create_backups = true`, locates existing marker block or injects a new block cleanly via `inject_import()` (failing on unclosed markers and preserving CRLF line endings), and writes updated target config.
+5. **Rule Rendering, Multi-File Targets & Atomic Injection**:
+   - Attempts every matching rule in `config.enabled_programs` (collecting failures into a `Vec` rather than aborting on the first error), builds a shared MiniJinja `PaletteContextObject` (`is_dark`, `mode`, `active`, `dark`, `light`, `terminal`, `seed_color`) once per batch, and resolves a shared `PathSafetyContext` before rendering.
+   - Inside `apply_from_templates_dir_in_batch()`, validates the rule (`validate()`) and runs pre-flight `PathSafetyContext::check_target_path()` across **every** active destination (primary `output_path`/`target_config`, `[[files]]` matching `when`, and `[[patches]]` matching `when`) before writing any file on disk.
+   - Applies the optional primary target (`safe_write()` + `inject_import_cow()` with `.original` master backup when `create_backups = true`), then writes active `[[files]]` (`WriteMode::Overwrite` or `CreateIfMissing`, external `template` or inline `content`), and finally executes active `[[patches]]` (`PatchFormat::Ini`, comment-preserving `PatchFormat::Json` via `serde_json`, or `PatchFormat::MarkerBlock`).
 6. **Hook Invocation**: Classifies non-empty `reload_cmd` via `classify_reload_cmd()` (hard-blocking `HookTrustLevel::Red` commands globally) and runs permitted hooks inside an isolated process group with bounded 5s timeout and `Stdio::null()`.
 7. **Transactional Persistence**: Only if zero rule errors occurred, persists updated `config.toml` (for `--theme` / `--toggle-theme`) and writes updated state and `last_config_fingerprint` under `state.toml.lock`. If any rule failed, returns `Err` without mutating `config.toml` or `state.toml`.
 
@@ -411,36 +411,30 @@ The `MaterialScheme` struct contains exactly **19 semantic color roles** derived
 
 ### 3.5 Template Rendering, Master Backup & Marker Injection
 
-Termonet avoids destructive configuration overwrites through an atomic injection and backup strategy:
+Termonet avoids destructive configuration overwrites through pre-flight containment checks, lazy MiniJinja rendering (`PaletteContextObject` exposing `is_dark` and `mode` alongside `active`, `theme`, `dark`, `light`, `terminal`, `terminal_dark`, `terminal_light`, and `seed_color`), atomic writes, and structured config patching:
 
 ```mermaid
 flowchart TD
-    Rule["ProgramRule (e.g. Kitty, Waybar)"] --> LoadTmpl["Load Template (~/.config/termonet/templates/*.tmpl)"]
-    LoadTmpl --> Jinja["MiniJinja Engine::render_string(palette, is_dark)"]
-    Jinja --> Rendered["Rendered Color Output String"]
-    
-    Rendered --> WriteOut["safe_write to output_path (e.g. colors-termonet.conf)"]
-    
-    WriteOut --> Target{"Has target_config (e.g. kitty.conf)?"}
-    Target -- No --> Done["Complete"]
-    Target -- Yes --> Exists{"target_config exists on disk?"}
-    
-    Exists -- No --> CreateNew["Initialize empty content & inject marker block"]
-    Exists -- Yes --> CheckMaster{"create_backups && <file>.original missing?"}
-    
-    CheckMaster -- Yes --> CreateMaster["Copy <file> -> <file>.original (Immutable master)"]
-    CheckMaster -- No --> ReadOrig["Read existing target config content"]
-    CreateMaster --> ReadOrig
-    CreateNew --> ReadOrig
-    
-    ReadOrig --> ParseMarkers{"Existing >>> termonet colors >>> block present?"}
-    ParseMarkers -- Yes --> ReplaceBlock["Replace content between begin and end markers"]
-    ParseMarkers -- No --> InjectNew["Append block at Top or Bottom according to import_position"]
-    
-    ReplaceBlock --> SafeWriteTarget["safe_write to target_config (Check content equality first)"]
-    InjectNew --> SafeWriteTarget
-    SafeWriteTarget --> Done
+    Rule["ProgramRule (primary, [[files]], [[patches]])"] --> PreFlight["validate() + PathSafetyContext pre-flight on all active paths"]
+    PreFlight --> Primary{"Has primary template + output_path?"}
+    Primary -- Yes --> WriteOut["Render MiniJinja (is_dark/mode) -> safe_write(output_path) + inject_target_import"]
+    Primary -- No --> FilesLoop
+    WriteOut --> FilesLoop["Iterate [[files]] where when.matches(is_dark)"]
+    FilesLoop --> FileWrite["WriteMode::Overwrite | CreateIfMissing -> render template/content -> safe_write + optional import"]
+    FileWrite --> PatchesLoop["Iterate [[patches]] where when.matches(is_dark)"]
+    PatchesLoop --> PatchFmt{"PatchFormat?"}
+    PatchFmt -- "ini" --> Ini["patch_ini: preserve comments/spacing, .original backup, safe_write"]
+    PatchFmt -- "json" --> Json["patch_json: strip JSONC comments + serde_json check, dotted TextEdit, .original backup"]
+    PatchFmt -- "marker_block" --> Marker["patch_marker: CommentStyle::begin/end_marker_for, #! shebang-safe, .original backup"]
+    Ini & Json & Marker --> Done["Complete"]
 ```
+
+#### Multi-File & Structured Patch Pipeline (`src/template/rules/`):
+- **Pre-Flight Safety (`PathSafetyContext`)**: `apply_from_templates_dir_in_batch()` resolves canonicalized `$HOME` and `templates_dir` once per batch, then checks every active destination (primary, `[[files]]`, and `[[patches]]`) before mutating a single byte on disk.
+- **Additional File Targets (`[[files]]`)**: Each `RuleFileTarget` renders either an external `template` or inline `content`, gated by `ThemeCondition` (`always`, `dark`, `light`) and `WriteMode` (`overwrite` or `create_if_missing`, checking `symlink_metadata()` to skip existing files without clobbering user customizations), with optional `target_config` + `import_line` injection.
+- **INI Patcher (`patch_ini.rs`)**: Performs line-preserving updates inside an optional `[section]` (`[patches.set]`), preserving comments, blank lines, unrelated keys, `=` spacing, and CRLF/LF line endings. Inserts missing sections/keys cleanly, respects `create_if_missing`, creates `<file>.original` when `create_backups = true`, and skips `safe_write()` when `Cow::Borrowed` indicates byte-identity.
+- **JSON / JSONC Patcher (`patch_json.rs`)**: Validates syntax via `strip_jsonc_to_json()` (`//`, `/* ... */`, trailing commas) and `serde_json`, renders string leaves through MiniJinja, splits dotted keys with `\.` escaping, and applies surgical byte-span `TextEdit` replacements directly to the original buffer—preserving comments, key order, and indentation while creating `.original` before first mutation.
+- **Marker Block Patcher (`patch_marker.rs`)**: Wraps rendered multi-line `template` or inline `content` in `CommentStyle::begin_marker_for(label)` / `end_marker_for(label)` (using `marker_id` or `termonet:<rule_id>`). Preserves `#!` shebangs at line 0 for `ImportPosition::Top`, creates `.original` backups when enabled, and skips no-op writes.
 
 ---
 
@@ -741,7 +735,7 @@ Every modification to the Termonet codebase must preserve these 8 core invariant
 
 ### 4. Safe Atomic File Operations & Target Path Policy
 - **Rule**: File writes must be atomic, collision-safe, and constrained to safe user configuration locations.
-- **Contract**: `atomic_write_bytes()` creates temporary files exclusively (`O_CREAT | O_EXCL`), applies original POSIX permissions prior to writing, calls `sync_all()` + atomic `rename()`, and uses an RAII cleanup guard on failure. `safe_write()` resolves symlinks via `fs::symlink_metadata()` + `fs::canonicalize()` (refusing dangling symlinks and directories) so symlinks themselves are never overwritten, skips writes when content matches byte-for-byte, and enforces `check_target_path_safety()` on rule targets (confining writes inside `$HOME` while blocking sensitive files/dirs such as `~/.ssh`, `~/.gnupg`, shell profiles, autostart, systemd, and Termonet's own config/state).
+- **Contract**: `atomic_write_bytes()` creates temporary files exclusively (`O_CREAT | O_EXCL`), applies original POSIX permissions prior to writing, calls `sync_all()` + atomic `rename()`, and uses an RAII cleanup guard on failure. `safe_write()` resolves symlinks via `fs::symlink_metadata()` + `fs::canonicalize()` (refusing dangling symlinks and directories) so symlinks themselves are never overwritten, skips writes when content matches byte-for-byte, and `PathSafetyContext` enforces `check_target_path_safety()` across every active destination (primary, `[[files]]`, and `[[patches]]`) before any write occurs—confining writes inside `$HOME` while blocking sensitive files/dirs such as `~/.ssh`, `~/.gnupg`, shell profiles, autostart, systemd, and Termonet's own config/state. Structured `[[patches]]` (`ini`, `json`, `marker_block`) likewise invoke `ensure_master_backup()` prior to first mutation when `create_backups = true`.
 
 ### 5. Path Sanitization & Validation
 - **Rule**: No wallpaper path from external daemons or user input may be passed to the image processing engine without full sanitization.
@@ -756,9 +750,9 @@ Every modification to the Termonet codebase must preserve these 8 core invariant
 - **Contract**:
   - **Transport & SSRF Bounds**: Remote repositories require case-insensitive HTTPS (`https_only(true)`). Plaintext HTTP is allowed solely for loopback hosts (`localhost`, `127.0.0.1`, `[::1]` with port `> 0`) via `is_allowed_local_http()` (rejecting `@` userinfo bypasses). Redirects are validated manually up to 3 hops (preventing HTTPS-to-HTTP downgrades). Payloads are capped at `2 MiB` (`registry.toml`) and `512 KiB` (assets), reject empty/whitespace bodies, enforce 5s connect / 10s read / 30s overall timeouts, and redact userinfo/queries/fragments in errors (`sanitize_url_for_error`).
   - **Identifier & Path Sanitization**: All program IDs, rule IDs, and file references pass `validate_program_id()`, `sanitize_relative_repo_path()`, and `sanitize_single_filename()` (rejecting empty names, `.`, `..`, `/`, `\`, NUL, `%`, `?`, `#`, and control characters).
-  - **In-Memory Pre-Flight & Hook Classification**: `prepare_install()` verifies `min_termonet_version` (`is_version_compatible()` with SemVer pre-release/build support), downloads assets into memory, verifies case-insensitive `sha256_hex()` digests, validates MiniJinja syntax in `SemiStrict` mode, checks `check_target_path_safety()`, and classifies `reload_cmd` via `classify_reload_cmd()` — hard-blocking `HookTrustLevel::Red` commands globally across both registry and local rules (`execute_hook_command` / `spawn_hook_detached`).
-  - **Concurrency & Transactional Rollback**: Mutations to `installed.toml` and `state.toml` serialize on `.toml.lock` `flock` sidecars (`5s` timeout); corrupt `installed.toml` fails explicitly instead of resetting to default. `commit_install()` re-checks local conflicts under lock and maintains a rollback journal across the whole batch (plus `config.save_to_path` rollback on CLI `--install` failure).
-  - **Universal Install Guard & Visual Yellow Warnings**: CLI (`--install`, `--update-rules` reporting `skipped_hook_changed`), TUI `Step::Programs`, and `WizardStep::Finish` display explicit `output_path`, `target_config`, `reload_cmd`, and conflict warnings; non-standard `HookTrustLevel::Yellow` hooks and modified/`skipped_hook_changed` updates default TUI modal focus to **Cancel**.
+  - **Registry v2 (`schema_version` 1 | 2) & Pre-Flight Integrity**: `RegistryManifest` accepts `schema_version` `1` (requiring top-level `template` and `template_sha256`) and `2` (allowing optional primary template and `extra_templates: Vec<RegistryTemplateAsset>`). `prepare_install()` verifies `min_termonet_version`, downloads all assets into memory, verifies case-insensitive `sha256_hex()` digests, ensures every template referenced by `referenced_extra_template_names()` is declared by the package, validates MiniJinja syntax in `SemiStrict` mode (including inline `content` and `patch.set` leaves via `validate_toml_value_jinja()`), checks `PathSafetyContext` across all primary, `[[files]]`, and `[[patches]]` paths, and classifies `reload_cmd` via `classify_reload_cmd()` — hard-blocking `HookTrustLevel::Red` commands globally.
+  - **Concurrency, Cross-Package Ownership & Multi-File Rollback**: Mutations to `installed.toml` and `state.toml` serialize on `.toml.lock` `flock` sidecars (`5s` timeout); corrupt `installed.toml` fails explicitly instead of resetting to default. `commit_install()` enforces exclusive ownership of every local filename under `templates/` across all installed packages (preventing cross-package collisions), prunes obsolete templates from older versions of the same package, and maintains a multi-file rollback journal restoring rules, templates, `extra_templates`, and `installed.toml` on any write/manifest failure (`remove_program()` uses the same multi-file rollback semantics).
+  - **Universal Install Guard & Visual Yellow Warnings**: CLI (`--install` with `PreviewFileTarget`/`PreviewPatchTarget`, `--update-rules` reporting `skipped_hook_changed`), TUI `Step::Programs` (`(+N)` badges and v2 modals), `Step::Apply` (`extra_targets`), and `WizardStep::Finish` display explicit `output_path`, `target_config`, extra files/patches, `reload_cmd`, and conflict warnings; non-standard `HookTrustLevel::Yellow` hooks and modified/`skipped_hook_changed` updates default TUI modal focus to **Cancel**.
 
 ### 8. Configuration Schema & Feature-Matrix Stability
 - **Rule**: Toggling any subset of Cargo `[features]` must never break `config.toml` / `state.toml` compatibility or cause silent misbehavior.
@@ -851,7 +845,7 @@ Default and community application configs are no longer embedded in the `termone
    border={{ active.outline.strip }}ff
    ```
 2. **Create the Rule TOML File in `termonet-apps`**:
-   Create `rules/fuzzel.toml` with `template = "<id>.tmpl"`:
+   Create `rules/fuzzel.toml` with `template = "<id>.tmpl"` (or omit top-level `template` and `output_path` for rules using only `[[files]]` / `[[patches]]`; templates can also branch on `is_dark` and `mode`):
    ```toml
    version = 1
    name = "Fuzzel"
@@ -862,6 +856,7 @@ Default and community application configs are no longer embedded in the `termone
    import_position = "top"
    comment_style = "hash"
    ```
+   For multi-file or structured patching rules (`[[files]]`, `[[patches]]` with `ini`/`json`/`marker_block`), declare any secondary templates in `registry.toml` (`schema_version = 2`) under `[[programs.extra_templates]]`.
 3. **Regenerate & Validate `registry.toml`**:
    ```bash
    python3 scripts/generate_registry.py

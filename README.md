@@ -118,7 +118,7 @@ cargo test --locked --no-default-features --features wayland
 | **External Apps Registry** | Zero built-in templates in the binary; official [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `repos/*.toml` with `ureq`/`rustls`, SHA-256 verification, in-memory pre-validation, and weekly auto-updates. |
 | **Responsive TUI & Wizard** | `ratatui` 4-step workflow with custom 5px Unicode half-block logo, `EN`/`RU` localization, unified installed/remote catalog, confirmation warnings, and live monitor cycling (`Tab`/`m`). |
 | **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing across Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`). |
-| **Non-Destructive Templates** | Embedded MiniJinja engine with isolated marker blocks (`>>> termonet colors >>>`), legacy Pywal replacement, and `.original` master backups when enabled. |
+| **Non-Destructive Templates** | Embedded MiniJinja engine with `[[files]]` multi-file rules, isolated marker blocks (`>>> termonet colors >>>`), structured `ini`/`json` (comment-preserving JSONC via `serde_json`)/`marker_block` `[[patches]]`, legacy Pywal replacement, and `.original` master backups. |
 | **Symlink-Safe & Idempotent** | `safe_write()` resolves symlinks, preserves POSIX permissions, skips no-op writes, and `state.toml` fingerprints prevent idle reloads (`< 5 ms` on `--toggle-theme`). |
 | **Modular Feature Flags** | 7 compile-time Cargo flags (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v3 invariant across all builds. |
 
@@ -141,7 +141,7 @@ Wallpaper Daemon / -w PATH / -c #HEX
         └──► Headless CLI (src/cli: --apply / --toggle-theme / --theme / -c)
                 │
                 ▼
-     MiniJinja -> safe_write() + Marker Injection -> Detached Reload Hooks
+     MiniJinja -> safe_write() + Markers / Structured Patches -> Detached Reload Hooks
 ```
 
 > [!TIP]
@@ -161,7 +161,7 @@ termonet/
     ├── core/                   # Image preprocessing (feature "images"), RgbColor HEX parser, 19-role MD3 + ANSI 16
     ├── registry/               # Remote registry client (feature "registry"; types shared with "tui")
     ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends (features "wallpaper", "wayland", "x11", "de")
-    ├── template/               # MiniJinja (SemiStrict), symlink-safe safe_write(), path/hook safety policies, marker injection
+    ├── template/               # MiniJinja (SemiStrict), symlink-safe safe_write(), path/hook safety policies, marker & INI/JSON patching
     ├── process.rs              # Bounded subprocess runner (5s timeout, process-group SIGKILL, 16-slot detached pool)
     ├── tui/                    # Event-driven Ratatui loop, TerminalGuard panic-hook RAII, non-blocking mpsc registry worker
     └── i18n/                   # English and Russian localization catalogs
@@ -400,11 +400,54 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 3. **Available template variables & filters**:
    - **Active theme (`active.*` / `theme.*`)** plus explicit **`dark.*`** & **`light.*`**: `primary`, `on_primary`, `primary_container`, `on_primary_container`, `secondary`, `on_secondary`, `secondary_container`, `on_secondary_container`, `tertiary`, `on_tertiary`, `error`, `on_error`, `surface`, `on_surface`, `surface_variant`, `on_surface_variant`, `background`, `on_background`, `outline`.
    - **Terminal ANSI (`terminal.*`, `terminal_dark.*`, `terminal_light.*`)**: `color0`..`color15`, `background`, `foreground`, `cursor`, plus **`seed_color`**.
+   - **Theme mode context**: **`is_dark`** (`bool`: `true` / `false`) and **`mode`** (`"dark"` | `"light"`) for conditional logic (`{% if is_dark %}...{% endif %}`) and string interpolation.
    - **Color properties & filters**: `.hex` (`#adc6ff`), `.strip` (`adc6ff`), `.rgb` (`173, 198, 255`), `.r`/`.g`/`.b`, and filters `| hex`, `| strip` (`stripped`), `| rgb`, `| hypr_rgb` (`rgb(adc6ff)`), `| hypr_rgba("ee")` (`rgba(adc6ffee)`).
 
-4. **Non-destructive safety**:
-   - When `create_backups = true`, Termonet creates an immutable `<file>.original` once before the first `target_config` edit and a `<file>.bak` prior to updates; generated palette files (`output_path`) are written atomically via `safe_write()` without `.bak` clutter.
-   - Imports are isolated between language-aware markers (`# >>> termonet colors >>> ... # <<< termonet colors <<<`), replacing legacy Pywal imports cleanly in place.
+4. **Multi-file targets (`[[files]]`) & structured patches (`[[patches]]`)**:
+   Top-level `template` and `output_path` are optional when a rule defines at least one `[[files]]` or `[[patches]]` entry:
+   - **`[[files]]`**: writes additional template files (`template = "..."` or inline `content = "..."`) to `output_path` with `write_mode = "overwrite" | "create_if_missing"`, `when = "always" | "dark" | "light"`, and optional `target_config` / `import_line` / `import_position` / `comment_style`.
+   - **`[[patches]]`**: updates existing config files in place via `format = "ini" | "json" | "marker_block"`, `path`, `create_if_missing = true | false`, and `when = "always" | "dark" | "light"`:
+     - `ini`: line- and comment-preserving key/value updates inside optional `section` using `[patches.set]` (values support MiniJinja expressions).
+     - `json`: comment-preserving JSON / JSONC patching via `set` with dotted key paths (escape literal dots with `\.`, e.g. `"workbench\\.colorTheme"`).
+     - `marker_block`: multi-line `template` or inline `content` wrapped in `CommentStyle` markers (`marker_id` optional, defaults to `termonet:<rule_id>`).
+
+   ```toml
+   # Example: ~/.config/termonet/rules/vscodium.toml (pure [[patches]] rule)
+   version = 1
+   name = "VSCodium"
+
+   [[patches]]
+   format = "json"
+   path = "~/.config/VSCodium/User/settings.json"
+   create_if_missing = false
+
+   [patches.set]
+   "workbench.colorTheme" = "{% if is_dark %}Default Dark Modern{% else %}Default Light Modern{% endif %}"
+   "workbench.colorCustomizations.editor\\.background" = "{{ active.surface.hex }}"
+   ```
+
+   ```toml
+   # Example: GTK 3 multi-file CSS + INI patch
+   [[files]]
+   template = "gtk3.tmpl"
+   output_path = "~/.config/gtk-3.0/colors-termonet.css"
+   target_config = "~/.config/gtk-3.0/gtk.css"
+   import_line = "@import 'colors-termonet.css';"
+   import_position = "top"
+
+   [[patches]]
+   format = "ini"
+   path = "~/.config/gtk-3.0/settings.ini"
+   section = "Settings"
+
+   [patches.set]
+   gtk-application-prefer-dark-theme = "{% if is_dark %}1{% else %}0{% endif %}"
+   ```
+
+5. **Non-destructive safety**:
+   - All active destinations (primary, `[[files]]`, `[[patches]]`) pass pre-flight `PathSafetyContext` containment checks before any file is touched.
+   - When `create_backups = true`, Termonet creates an immutable `<file>.original` once before the first `target_config` or `[[patches]]` mutation and `<file>.bak` prior to rule updates; generated palette files (`output_path`) are written atomically via `safe_write()` without `.bak` clutter.
+   - Imports and `marker_block` patches are isolated between language-aware markers (`# >>> termonet colors >>> ... # <<< termonet colors <<<`), replacing legacy Pywal imports cleanly in place.
 
 </details>
 
@@ -414,9 +457,8 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 
 Released versions (`v0.1.0` – `v1.7.3`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
-- [ ] **v1.7.x — Ecosystem Expansion & Stabilization**
-  - [ ] Real-world testing and stabilization on GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`)
 - [ ] **v2.0 — Advanced Color Science, Presets & Visual UX**
+  - [x] Extended multi-file rules (`[[files]]`), `is_dark`/`mode` template context, structured `ini` / `json` (JSONC) / `marker_block` `[[patches]]`, and Registry v2 `extra_templates`
   - [ ] Material 3 scheme variant customization (`vibrant`, `expressive`, `tonal-spot`, `content`, `fidelity`, `monochrome`) via config & `--variant`
   - [ ] Material 3 contrast adjustment (`-1.0` to `1.0`) via `--contrast`
   - [ ] Interactive seed color candidate selector and code syntax/contrast mockup preview in TUI

@@ -97,12 +97,12 @@ src/
 │   ├── repos.rs              # Управление репозиториями и индексация каталогов (index.toml)
 │   ├── catalog.rs            # Слияние каталогов и фильтрация установленных/доступных шаблонов
 │   ├── adopt.rs              # Безопасный перехват (adoption) существующих пользовательских конфигов
-│   ├── install.rs            # Пайплайн установки шаблона с транзакционным откатом
-│   ├── update.rs             # Проверка обновлений и применение обновлений установленных шаблонов
+│   ├── install.rs            # Пайплайн установки v2 (extra_templates, владение файлами, транзакционный откат)
+│   ├── update.rs             # Проверка обновлений, недельное автообновление и многофайловое удаление с откатом
 │   ├── storage.rs            # [feature = "registry"] Работа с `installed.toml` под `flock` и миграция v1.5
 │   ├── client.rs             # [feature = "registry"] Трейт RegistryTransport и HTTPS-клиент (ureq + rustls)
 │   ├── client_tests.rs       # Тесты HTTPS-транспорта и разбора ответов реестра
-│   ├── types.rs              # CatalogEntry/CatalogStatus (registry|tui); манифесты, санитайзеры и sha2 (registry)
+│   ├── types.rs              # CatalogEntry/CatalogStatus (registry|tui); манифесты v1/v2, extra_templates и sha2 (registry)
 │   └── types_tests.rs        # Тесты типов каталога и санитайзеров манифестов
 ├── wallpaper/                # [feature = "wallpaper"] Поиск обоев, протоколы IPC и санитизация путей
 │   ├── mod.rs                # Маршрутизация get_current_wallpaper и приоритеты query_auto_monitors
@@ -119,8 +119,8 @@ src/
 │   ├── mod.rs                # Реэкспорты модуля шаблонов
 │   ├── backup.rs             # Эталонный бэкап (.original), страховочный (.bak) и safe_write
 │   ├── backup_tests.rs       # Тесты создания бэкапов, атомарной записи и отката
-│   ├── engine/               # TemplateEngine (MiniJinja: `mod.rs`, `filters.rs`, `views.rs`, `tests.rs`)
-│   └── rules/                # Правила программ (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `safety.rs`, `tests.rs`)
+│   ├── engine/               # TemplateEngine (MiniJinja: `mod.rs`, `filters.rs`, `views.rs` с `is_dark`/`mode`, `tests.rs`)
+│   └── rules/                # Правила (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`, `tests.rs`, `patch*_tests.rs`)
 ├── tui/                      # [feature = "tui"] Интерактивный терминальный интерфейс на Ratatui и Crossterm
 │   ├── mod.rs                # Цикл событий run_tui, опрос 50 мс и рендер нижней панели подсказок
 │   ├── terminal.rs           # RAII-обертка TerminalGuard (raw mode и alternate screen)
@@ -164,10 +164,10 @@ src/
 | `src/core/color.rs` | Zero-alloc сериализация RGB, 19-ролевая схема MD3, парсер HEX, палитра ANSI | `struct RgbColor`, `from_hex()`, `struct MaterialScheme`, `struct TerminalPalette` |
 | `src/core/palette.rs` | Извлечение цветов CAM16, квантование Celebi, генерация светлой/темной схем | `struct GeneratedPalette`, `from_image_path()`, `from_seed_color()` |
 | `src/registry/mod.rs` | Координатор реестра, 7-дневное автообновление и реэкспорты операций | `struct RegistryService`, `trait RegistryOps` |
-| `src/registry/{repos,catalog,adopt,install,update}.rs` | Репозитории, каталог, перехват конфигов, транзакционная установка и обновление SHA-256 | `prepare_install()`, `commit_install()`, пайплайны реестра |
+| `src/registry/{repos,catalog,adopt,install,update}.rs` | Репозитории, каталог, перехват, установка v2 (`extra_templates`, кросс-пакетное владение, откат), удаление | `prepare_install()`, `commit_install()`, `remove_program()` |
 | `src/registry/storage.rs` | Работа с `installed.toml` под блокировкой `flock` и миграция v1.5.2 | Блокируемое чтение/запись манифестов |
 | `src/registry/client.rs` | Ограниченный HTTPS-клиент (`ureq` + `rustls`), таймауты, лимиты размера | `trait RegistryTransport`, `struct HttpTransport`, `MAX_MANIFEST_BYTES`, `MAX_ASSET_BYTES` |
-| `src/registry/types.rs` | Схемы реестра, санитайзеры ID/путей, semver-проверка и SHA-256 | `RepoConfig`, `RegistryManifest`, `InstalledManifest`, `CatalogEntry`, `sha256_hex()` |
+| `src/registry/types.rs` | Схемы реестра (v1/v2), `extra_templates`, санитайзеры ID/путей, semver, SHA-256 | `RepoConfig`, `RegistryManifest`, `RegistryTemplateAsset`, `InstalledTemplateAsset`, `PreviewFileTarget`, `PreviewPatchTarget` |
 | `src/wallpaper/mod.rs` | Определение пути к обоям с учетом бэкенда и мультимониторной политики | `get_current_wallpaper()`, `get_wallpaper_monitors()`, `query_auto_monitors()` |
 | `src/wallpaper/monitor.rs` | Хранение путей по мониторам, дедупликация и выбор главного экрана | `struct MonitorWallpapers`, `resolve_primary()` |
 | `src/wallpaper/path.rs` | Percent-декодирование, удаление `file://`, очистка тегов геометрии, проверка файла на диске | `clean_wallpaper_path()`, `sanitize_wallpaper_path()`, `percent_decode()` |
@@ -175,10 +175,10 @@ src/
 | `src/wallpaper/wayland/mod.rs` | Интеграции `awww`/`swww`, `hyprpaper` (UNIX-сокет + конфиг), `swaybg`, `wpaperd` | `query_awww_or_swww()`, `query_hyprpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Интеграции GNOME (`gsettings`) и KDE Plasma (парсер `appletsrc` и пакетов тем) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Реэкспорты модуля шаблонов | Реэкспорты модуля |
-| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `views.rs`, `tests.rs`) | `struct TemplateEngine`, `validate_syntax()`, `render_string()` |
+| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `PaletteContextObject` в `views.rs` с `is_dark`/`mode`, `tests.rs`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string()` |
 | `src/template/backup.rs` | Защита конфигов: вечный `.original`, временный `.bak`, атомарная запись | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
-| `src/template/rules/` | Правила программ (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `tests.rs`) | `struct ProgramRule`, `effective_id()`, `CommentStyle`, `inject_import()` |
-| `src/template/rules/safety.rs` | Проверки безопасности путей, блокировка опасных `reload_cmd` и классификация хуков | Политики валидации путей назначения и команд перезапуска |
+| `src/template/rules/` | Схема правил (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`) | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
+| `src/template/rules/safety.rs` | Контекст проверки путей, блокировка опасных `reload_cmd` и классификация хуков | `PathSafetyContext`, `check_target_path_safety()`, `classify_reload_cmd()` |
 | `src/tui/mod.rs` | Драйвер цикла событий TUI (опрос 50 мс) и рендер нижней панели подсказок (`tests.rs` рядом) | `run_tui()`, `render_footer()` |
 | `src/tui/terminal.rs` | RAII-обертка для безопасного входа/выхода из raw mode и alternate screen | `struct TerminalGuard`, `struct TuiTerminal` |
 | `src/tui/font.rs` | Генератор 5px битового логотипа на полублоках Unicode (█, ▀, ▄) | `struct PixelFont`, `render()`, `termonet_banner()` |
@@ -186,9 +186,9 @@ src/
 | `src/tui/views/mod.rs` | Реэкспорты представлений TUI | `render_apply`, `render_header`, `render_hooks`, `render_palette`, `render_programs`, `render_wizard` |
 | `src/tui/views/header.rs` | Адаптивная шапка, вкладки шагов и индикатор активного монитора | `render_header()` |
 | `src/tui/views/palette.rs` | Seed-цвет, сетка Material 3, 16 цветов ANSI и модальное окно пути/HEX | `render_palette()` |
-| `src/tui/views/programs.rs` | Общий список программ/реестра, бейджи и рендер модалки подтверждения | `render_programs()`, `render_confirm_modal()` |
+| `src/tui/views/programs.rs` | Общий список программ/реестра, бейджи `(+N)`, модалки установки/удаления v2 | `render_programs()`, `render_confirm_modal()` |
 | `src/tui/views/hooks.rs` | Список команд перезапуска с чекбоксами | `render_hooks()` |
-| `src/tui/views/apply.rs` | Сводка перед записью, подтверждение и отображение статуса | `render_apply()` |
+| `src/tui/views/apply.rs` | Сводка перед записью (с вложенными `extra_targets`), подтверждение и статус | `render_apply()` |
 | `src/tui/views/wizard/` | Пошаговый мастер настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
 | `src/i18n/mod.rs` | Диспетчер локализации | `get_translations(Language)` |
 | `src/i18n/locales/` | Словари для английского (`en.rs`) и русского (`ru.rs`) языков, `mod.rs` | `struct Translations` |
@@ -277,10 +277,10 @@ flowchart TD
    - В остальных случаях используется путь из `-w` или опрос активного `WallpaperBackend`.
 3. **Защита от холостых запусков**: сверяет источник (`CacheSource::Wallpaper` или `CacheSource::Color`), целевой `is_dark` и `config_fingerprint` с `~/.local/state/termonet/state.toml`. При совпадении и отсутствии `--force` сохраняет `config.toml` (если `--theme` / `--toggle-theme` изменили `tui_theme`) и завершает работу без декодирования и рендера правил.
 4. **Генерация палитры**: либо напрямую из seed-цвета (`from_seed_color`), либо декодирование картинки с жёсткими лимитами (`16384x16384` / `256 MiB`), извлечение первого кадра (для GIF/WebP), `thumbnail(128, 128)`, квантование Celebi и расчёт Material You (CAM16) и 16 цветов ANSI.
-5. **Рендеринг и атомарная инъекция**:
-   - Применяет **все** совпадающие правила из `config.enabled_programs` (собирая ошибки в `Vec`, а не обрывая цикл на первом сбое), проверяет пути через `resolve_template_path_in()` и `check_target_path_safety()`, рендерит шаблоны MiniJinja в режиме `SemiStrict`.
-   - Атомарно записывает выходные файлы через `safe_write()`.
-   - Если задан `target_config`: при `create_backups = true` создает эталон `.original`, обновляет блок между маркерами через `inject_import()` (возвращая ошибку на незакрытом маркере и сохраняя `\r\n`) и записывает конфиг.
+5. **Рендеринг, многофайловые цели и атомарная инъекция**:
+   - Применяет **все** совпадающие правила из `config.enabled_programs` (собирая ошибки в `Vec`, а не обрывая цикл на первом сбое), один раз на пакет строит контекст `PaletteContextObject` (`is_dark`, `mode`, `active`, `dark`, `light`, `terminal`, `seed_color`) и подготавливает `PathSafetyContext`.
+   - В `apply_from_templates_dir_in_batch()` сначала выполняет `validate()` и pre-flight проверку `PathSafetyContext::check_target_path()` для **всех** активных путей (основного `output_path`/`target_config`, `[[files]]` с подходящим `when` и `[[patches]]` с подходящим `when`) до записи любого файла.
+   - Затем применяет опциональную основную цель (`safe_write()` + `inject_import_cow()` с `.original` при `create_backups = true`), записывает активные `[[files]]` (`WriteMode::Overwrite` или `CreateIfMissing`, внешний `template` или встроенный `content`) и выполняет активные `[[patches]]` (`PatchFormat::Ini`, JSON/JSONC-патчер `PatchFormat::Json` через `serde_json` с сохранением комментариев или `PatchFormat::MarkerBlock`).
 6. **Запуск хуков**: классифицирует непустой `reload_cmd` через `classify_reload_cmd()` (глобально блокируя `HookTrustLevel::Red`) и запускает допустимые хуки в отдельной процесс-группе с таймаутом 5с и `Stdio::null()`.
 7. **Транзакционное сохранение**: только при отсутствии ошибок во всех правилах сохраняются `config.toml` (если `--theme`/`--toggle-theme`) и `state.toml` под блокировкой `state.toml.lock`; при частичном сбое оба файла остаются нетронутыми.
 
@@ -428,34 +428,30 @@ flowchart LR
 
 ### 3.5 Рендеринг шаблонов, эталонные бэкапы и инъекция маркеров
 
+Termonet исключает повреждение конфигов благодаря pre-flight проверке границ путей, ленивому контексту MiniJinja (`PaletteContextObject` с полями `is_dark` и `mode` наряду с `active`, `theme`, `dark`, `light`, `terminal`, `terminal_dark`, `terminal_light` и `seed_color`), атомарной записи и структурному патчингу:
+
 ```mermaid
 flowchart TD
-    Rule["ProgramRule (напр. Kitty, Waybar)"] --> LoadTmpl["Чтение шаблона (~/.config/termonet/templates/*.tmpl)"]
-    LoadTmpl --> Jinja["MiniJinja Engine::render_string(palette, is_dark)"]
-    Jinja --> Rendered["Отрендеренный текст палитры"]
-    
-    Rendered --> WriteOut["safe_write в output_path (без .bak)"]
-    
-    WriteOut --> Target{"Задан target_config (напр. kitty.conf)?"}
-    Target -- Нет --> Done["Готово"]
-    Target -- Да --> Exists{"target_config существует на диске?"}
-    
-    Exists -- Нет --> CreateNew["Пустое содержимое + вставка блока маркеров"]
-    Exists -- Да --> CheckMaster{"create_backups && нет <file>.original?"}
-    
-    CheckMaster -- Да --> CreateMaster["Копия <file> -> <file>.original (неизменяемый эталон)"]
-    CheckMaster -- Нет --> ReadOrig["Чтение существующего target_config"]
-    CreateMaster --> ReadOrig
-    CreateNew --> ReadOrig
-    
-    ReadOrig --> ParseMarkers{"Есть блок >>> termonet colors >>>?"}
-    ParseMarkers -- Да --> ReplaceBlock["Замена содержимого строго между маркерами"]
-    ParseMarkers -- Нет --> InjectNew["Вставка блока в Top или Bottom по import_position"]
-    
-    ReplaceBlock --> SafeWriteTarget["safe_write в target_config (с пропуском идентичных записей)"]
-    InjectNew --> SafeWriteTarget
-    SafeWriteTarget --> Done
+    Rule["ProgramRule (основная цель, [[files]], [[patches]])"] --> PreFlight["validate() + pre-flight PathSafetyContext для всех активных путей"]
+    PreFlight --> Primary{"Есть основной template + output_path?"}
+    Primary -- Да --> WriteOut["Рендер MiniJinja (is_dark/mode) -> safe_write(output_path) + inject_target_import"]
+    Primary -- Нет --> FilesLoop
+    WriteOut --> FilesLoop["Цикл по [[files]], где when.matches(is_dark)"]
+    FilesLoop --> FileWrite["WriteMode::Overwrite | CreateIfMissing -> рендер template/content -> safe_write + импорт"]
+    FileWrite --> PatchesLoop["Цикл по [[patches]], где when.matches(is_dark)"]
+    PatchesLoop --> PatchFmt{"Формат PatchFormat?"}
+    PatchFmt -- "ini" --> Ini["patch_ini: сохранение комментариев/пробелов, .original, safe_write"]
+    PatchFmt -- "json" --> Json["patch_json: strip JSONC + проверка serde_json, точечный TextEdit, .original"]
+    PatchFmt -- "marker_block" --> Marker["patch_marker: CommentStyle::begin/end_marker_for, защита #!, .original"]
+    Ini & Json & Marker --> Done["Готово"]
 ```
+
+#### Конвейер многофайловых целей и структурных патчей (`src/template/rules/`):
+- **Pre-flight безопасность (`PathSafetyContext`)**: `apply_from_templates_dir_in_batch()` один раз на пакет канонизирует `$HOME` и `templates_dir`, затем проверяет все активные пути (основной, `[[files]]`, `[[patches]]`) ещё до изменения первого файла на диске.
+- **Дополнительные файлы (`[[files]]`)**: каждый `RuleFileTarget` рендерит внешний `template` или встроенный `content`, фильтруется по `ThemeCondition` (`always`, `dark`, `light`) и режиму `WriteMode` (`overwrite` или `create_if_missing`, где через `symlink_metadata()` пропускаются уже существующие файлы), с опциональной инъекцией `import_line` в `target_config`.
+- **INI-патчер (`patch_ini.rs`)**: построчно обновляет ключи в опциональной секции `[section]` (`[patches.set]`), сохраняя комментарии, пустые строки, посторонние ключи, пробелы вокруг `=` и переводы строк (`\r\n`/`\n`). Создаёт недостающие секции/ключи, учитывает `create_if_missing`, делает `<file>.original` при `create_backups = true` и пропускает `safe_write()`, если вернулся `Cow::Borrowed`.
+- **JSON / JSONC-патчер (`patch_json.rs`)**: валидирует структуру через `strip_jsonc_to_json()` (`//`, `/* ... */`, висячие запятые) и `serde_json`, рендерит строковые значения через MiniJinja, разбирает пути с точками (с экранированием `\.`) и применяет точечные замены байтовых диапазонов `TextEdit` прямо к исходному тексту — сохраняя комментарии, порядок ключей и отступы при создании `.original` до первой правки.
+- **Патчер блоков маркеров (`patch_marker.rs`)**: оборачивает отрендеренный многострочный `template` или `content` в `CommentStyle::begin_marker_for(label)` / `end_marker_for(label)` (`marker_id` или `termonet:<rule_id>`). Сохраняет шебанг `#!` на первой строке при `ImportPosition::Top`, создаёт `.original` и пропускает запись при совпадении байтов.
 
 ---
 
@@ -602,15 +598,15 @@ flowchart TD
 1. **Zero-Panic в рабочем коде**: в production-коде запрещены `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, `unimplemented!()`. Все ошибки пробрасываются через `crate::error::Result<T>` и `TermonetError`.
 2. **Неизменяемость эталонного бэкапа (`.original`)**: при `create_backups = true` файл `<name>.original` создается строго один раз при первой модификации `target_config` и никогда не перезаписывается.
 3. **Изоляция блоков маркеров**: содержимое вне `# >>> termonet colors >>> ... # <<< termonet colors <<<` (и аналогов для CSS/JS/Lua) никогда не изменяется и не удаляется.
-4. **Безопасная атомарная запись (`safe_write`) и политика путей**: `atomic_write_bytes()` создает временный файл эксклюзивно (`O_EXCL`), выставляет права до записи, вызывает `sync_all()` + атомарный `rename()` и очищает временный файл через RAII-гард; `safe_write()` разрешает симлинки через `symlink_metadata()` + `canonicalize()` (отклоняя битые симлинки и каталоги) и пропускает запись при побайтовом совпадении; `check_target_path_safety()` ограничивает запись директорией `$HOME`, блокируя конфиги оболочек, ключи (`~/.ssh`, `~/.gnupg`), автозапуск и собственные файлы Termonet.
+4. **Безопасная атомарная запись (`safe_write`) и политика путей**: `atomic_write_bytes()` создает временный файл эксклюзивно (`O_EXCL`), выставляет права до записи, вызывает `sync_all()` + атомарный `rename()` и очищает временный файл через RAII-гард; `safe_write()` разрешает симлинки через `symlink_metadata()` + `canonicalize()` (отклоняя битые симлинки и каталоги) и пропускает запись при побайтовом совпадении; `PathSafetyContext` проверяет все активные пути (основной, `[[files]]`, `[[patches]]`) через `check_target_path_safety()` до первой записи, ограничивая их директорией `$HOME` и блокируя конфиги оболочек, ключи (`~/.ssh`, `~/.gnupg`), автозапуск и собственные файлы Termonet. Структурные `[[patches]]` (`ini`, `json`, `marker_block`) также вызывают `ensure_master_backup()` до первого изменения при `create_backups = true`.
 5. **Обязательная санитизация путей**: ни один внешний путь из демонов или ввода не передается в декодер изображений напрямую — только через `clean_wallpaper_path()` / `validate_wallpaper_path()` с побайтовым percent-декодированием (сохраняющим non-UTF-8 пути Unix через `OsString::from_vec`) и проверкой существования файла на диске.
 6. **Неблокирующий IPC и изоляция подпроцессов**: UNIX-сокеты используют таймаут `<= 150 мс` и останавливаются по разделителю; внешние команды (`sh -c`, `gsettings`, `dbus-send`, запросы демонов) выполняются через `src/process.rs` в изолированной процесс-группе (`process_group(0)`), с лимитом вывода `1 MiB`, жёстким таймаутом `2–5 с` и завершением группы (`libc::kill(-pgid, SIGKILL)`). Фоновые TUI-хуки ограничены пулом из 16 потоков, а сетевые операции реестра в TUI работают через фоновые `std::thread` + `mpsc::Receiver`.
 7. **Безопасность внешнего реестра, pre-flight валидация и Universal Install Guard**:
    - **Транспорт и защита от SSRF**: удалённые репозитории используют регистронезависимый HTTPS (`https_only(true)`). HTTP разрешён только для loopback (`localhost`, `127.0.0.1`, `[::1]` с портом `> 0`) через `is_allowed_local_http()` с запретом userinfo (`@`); редиректы проверяются вручную до 3 переходов (без даунгрейда с HTTPS на HTTP). Объём ограничен `2 MiB` (`registry.toml`) и `512 KiB` (правила/шаблоны), пустые ответы отклоняются, действует общий таймаут 30с (5с connect / 10с read), а userinfo/query/fragment вырезаются из текстов ошибок (`sanitize_url_for_error`).
    - **Санитизация идентификаторов и имён файлов**: все ID и пути проходят `validate_program_id()`, `sanitize_relative_repo_path()` и `sanitize_single_filename()` (запрещены `.`, `..`, `/`, `\`, NUL, `%`, `?`, `#` и управляющие символы).
-   - **Pre-flight проверка и классификация хуков**: `prepare_install()` проверяет `min_termonet_version` (SemVer с пре-релизами), сверяет SHA-256 без учёта регистра, парсит `ProgramRule::from_toml()`, валидирует MiniJinja (`SemiStrict`), проверяет `check_target_path_safety()` и классифицирует `reload_cmd` (`HookTrustLevel::Red` блокируется глобально как для реестра, так и для локальных правил).
-   - **Блокировки и транзакционный откат**: изменения `installed.toml` и `state.toml` сериализуются через `flock` (`.toml.lock`, таймаут 5с), повреждённый `installed.toml` возвращает явную ошибку. `commit_install()` перепроверяет локальные конфликты под блокировкой и откатывает всю пакетную транзакцию (включая `installed.toml`), а CLI откатывает установку при ошибке сохранения `config.toml`.
-   - **Universal Install Guard и жёлтые предупреждения**: CLI (`--install`, `--update-rules` со `skipped_hook_changed`), `Step::Programs` и `WizardStep::Finish` выводят `output_path`, `target_config`, `reload_cmd` и конфликты; для нестандартных хуков (`Yellow`) и обновлений с изменённым хуком фокус модального окна TUI по умолчанию устанавливается на **Отмена**.
+   - **Registry v2 (`schema_version` 1 | 2) и pre-flight валидация**: `RegistryManifest` поддерживает `schema_version` `1` (требует верхнеуровневые `template` и `template_sha256`) и `2` (опциональный основной шаблон и `extra_templates: Vec<RegistryTemplateAsset>`). `prepare_install()` проверяет `min_termonet_version`, загружает ассеты в память, сверяет SHA-256 без учёта регистра, проверяет наличие всех шаблонов из `referenced_extra_template_names()`, валидирует MiniJinja (`SemiStrict`, включая встроенный `content` и значения `patch.set` через `validate_toml_value_jinja()`), проверяет `PathSafetyContext` по всем путям основного, `[[files]]` и `[[patches]]` блоков и классифицирует `reload_cmd` (`HookTrustLevel::Red` блокируется глобально).
+   - **Блокировки, кросс-пакетное владение и многофайловый откат**: изменения `installed.toml` и `state.toml` сериализуются через `flock` (`.toml.lock`, таймаут 5с), повреждённый `installed.toml` возвращает явную ошибку. `commit_install()` гарантирует эксклюзивное владение именами файлов внутри `templates/` между всеми установленными пакетами, удаляет устаревшие шаблоны предыдущей версии обновляемого пакета и ведёт журнал многофайлового отката (правила, шаблоны, `extra_templates`, `installed.toml`), а `remove_program()` использует аналогичный откат при удалении.
+   - **Universal Install Guard и жёлтые предупреждения**: CLI (`--install` с `PreviewFileTarget`/`PreviewPatchTarget`, `--update-rules` со `skipped_hook_changed`), `Step::Programs` (бейджи `(+N)` и модалки v2), `Step::Apply` (`extra_targets`) и `WizardStep::Finish` выводят `output_path`, `target_config`, дополнительные файлы/патчи, `reload_cmd` и конфликты; для нестандартных хуков (`Yellow`) и обновлений с изменённым хуком фокус модального окна TUI по умолчанию устанавливается на **Отмена**.
 8. **Стабильность схемы конфигурации и матрицы фич**: отключение любого подмножества флагов Cargo не должно ломать совместимость `config.toml` / `state.toml` или приводить к паникам и тихим пропускам. `AppConfig` и его enum-ы всегда доступны под `--no-default-features`, вызов отключённого CLI-флага или бэкенда обоев возвращает явный `TermonetError::Config` / `TermonetError::WallpaperNotFound` с указанием недостающего флага, а `--version` выводит точное состояние `+`/`-` всех 7 флагов.
 
 ---
@@ -631,7 +627,7 @@ flowchart TD
 
 Дефолтные и сторонние шаблоны больше не вшиваются в бинарник, а распространяются через внешний репозиторий [`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) (и кастомные источники в `~/.config/termonet/repos/*.toml`):
 1. Создайте шаблон `templates/<id>.tmpl` в `termonet-apps` с заголовком `# termonet-version: 1` (в стиле комментариев языка).
-2. Создайте правило `rules/<id>.toml` с `version = 1`, `name`, `template = "<id>.tmpl"`, `output_path` и опциональными `target_config`, `import_line`, `import_position`, `comment_style`, `reload_cmd`.
+2. Создайте правило `rules/<id>.toml` с `version = 1`, `name`, `template = "<id>.tmpl"`, `output_path` и опциональными `target_config`, `import_line`, `import_position`, `comment_style`, `reload_cmd` (верхнеуровневые `template` и `output_path` можно опустить, если правило использует только `[[files]]` и/или `[[patches]]`, а шаблоны могут опираться на `is_dark` и `mode`). Для дополнительных шаблонов в `registry.toml` (`schema_version = 2`) перечислите их в `[[programs.extra_templates]]`.
 3. Пересоберите и проверьте индекс: `python3 scripts/generate_registry.py && python3 scripts/generate_registry.py --check`.
 4. При обновлении существующего правила или шаблона увеличьте `version` / `termonet-version` и пересоберите `registry.toml` — `termonet --update-rules` автоматически проверит SHA-256 и обновит неизменённые локальные файлы (или создаст `.bak` с `--force` / `--reset-rules`).
 
