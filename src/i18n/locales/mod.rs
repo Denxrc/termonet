@@ -16,6 +16,7 @@ pub struct Translations {
 
     // Step 1: Palette
     pub wallpaper_source: &'static str,
+    pub preset_source: &'static str,
     pub no_wallpaper: &'static str,
     pub display_label: &'static str,
     pub seed_color: &'static str,

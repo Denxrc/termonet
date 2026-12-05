@@ -9,6 +9,7 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     tab_apply: "4. Apply",
 
     wallpaper_source: "Wallpaper Source:",
+    preset_source: "Preset:",
     no_wallpaper: "No wallpaper selected",
     display_label: "Displays:",
     seed_color: "Dominant Seed Color:",

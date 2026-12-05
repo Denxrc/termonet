@@ -3,9 +3,9 @@
 use std::env;
 #[cfg(feature = "tui")]
 use std::path::PathBuf;
-#[cfg(not(feature = "registry"))]
-use termonet::cli::apply_backup_flags;
-use termonet::cli::{CliAction, parse_cli_args, run_cli_mode_with_context};
+use termonet::cli::{CliAction, handle_list_presets, parse_cli_args, run_cli_mode_with_context};
+#[cfg(feature = "tui")]
+use termonet::cli::{CliArgs, PresetArg};
 #[cfg(feature = "registry")]
 use termonet::cli::{
     apply_backup_flags, current_epoch_secs, execute_install_with_io, execute_remove_rule_with_io,
@@ -14,14 +14,9 @@ use termonet::cli::{
 use termonet::config::AppConfig;
 #[cfg(feature = "tui")]
 use termonet::core::GeneratedPalette;
-use termonet::error::Result;
-#[cfg(any(
-    not(feature = "tui"),
-    not(feature = "images"),
-    not(feature = "wallpaper"),
-    not(feature = "registry")
-))]
-use termonet::error::TermonetError;
+#[cfg(all(feature = "tui", feature = "images"))]
+use termonet::core::PaletteOptions;
+use termonet::error::{Result, TermonetError};
 #[cfg(feature = "registry")]
 use termonet::registry::{AutoUpdateOutcome, RegistryService};
 #[cfg(feature = "tui")]
@@ -88,6 +83,7 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
 fn load_tui_palette_with_cache(
     path: &std::path::Path,
     cache: Option<&termonet::config::AppStateCache>,
+    options: PaletteOptions,
 ) -> Result<(GeneratedPalette, Option<String>)> {
     let current_hash = termonet::config::AppStateCache::compute_hash(path);
     if let Some(cache) = cache
@@ -107,30 +103,90 @@ fn load_tui_palette_with_cache(
             });
         if path_matches {
             return Ok((
-                GeneratedPalette::from_seed_color(seed_rgb.into()),
+                GeneratedPalette::from_seed_color_with_options(seed_rgb.into(), options),
                 current_hash,
             ));
         }
     }
-    let palette = GeneratedPalette::from_image_path(path)?;
+    let palette = GeneratedPalette::from_image_path_with_options(path, options)?;
     Ok((palette, current_hash))
 }
 
 #[cfg(feature = "tui")]
 fn init_tui_palette_state(
     state: &mut AppState,
-    cli_color: Option<&str>,
+    cli_args: &CliArgs,
     cli_wallpaper: Option<&str>,
+    presets_dir: Option<&std::path::Path>,
 ) -> Result<()> {
-    let resolved_wallpaper = if cli_color.is_none() {
+    state.session_scheme_variant = cli_args.variant;
+    state.session_contrast_level = cli_args.contrast;
+    state.session_create_backups = if cli_args.no_backup {
+        Some(false)
+    } else if cli_args.backup {
+        Some(true)
+    } else {
+        None
+    };
+
+    let options = state.effective_palette_options();
+    let effective_preset: Option<(String, bool)> =
+        if cli_args.color.is_some() || cli_wallpaper.is_some() {
+            None
+        } else {
+            match cli_args.preset {
+                Some(PresetArg::Named(ref name)) => Some((name.clone(), true)),
+                Some(PresetArg::Clear) => None,
+                None => state.config.preset.clone().map(|p| (p, false)),
+            }
+        };
+
+    if let Some((ref preset_name, _)) = effective_preset
+        && (cli_args.variant.is_some() || cli_args.contrast.is_some())
+    {
+        return Err(TermonetError::Config(format!(
+            "Preset '{preset_name}' is active in config.toml and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options."
+        )));
+    }
+
+    if let Some((preset_name, from_cli)) = effective_preset {
+        match termonet::core::presets::resolve_preset_from(&preset_name, presets_dir) {
+            Ok(resolved) => {
+                state.palette = Some(resolved.palette);
+                state.active_preset = Some(resolved.info.id);
+                state.active_preset_hash = Some(resolved.fingerprint);
+                state.wallpaper_path = None;
+                state.custom_seed_color = None;
+                return Ok(());
+            }
+            Err(err) if from_cli => return Err(err),
+            Err(err) => {
+                state.active_preset = None;
+                state.active_preset_hash = None;
+                state.status_message =
+                    Some(format!("Failed to load preset '{preset_name}': {err}"));
+                state.status_is_error = true;
+                let default_seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
+                state.palette = Some(GeneratedPalette::from_seed_color_with_options(
+                    default_seed,
+                    options,
+                ));
+                state.wallpaper_path = None;
+                state.custom_seed_color = None;
+                return Ok(());
+            }
+        }
+    }
+
+    let resolved_wallpaper = if cli_args.color.is_none() {
         resolve_tui_wallpaper(state, cli_wallpaper)
     } else {
         None
     };
 
-    if let Some(hex_str) = cli_color {
+    if let Some(ref hex_str) = cli_args.color {
         let color = termonet::core::RgbColor::from_hex(hex_str)?;
-        let palette = GeneratedPalette::from_seed_color(color.into());
+        let palette = GeneratedPalette::from_seed_color_with_options(color.into(), options);
         state.palette = Some(palette);
         state.custom_seed_color = Some(color);
         state.wallpaper_path = None;
@@ -138,7 +194,7 @@ fn init_tui_palette_state(
         #[cfg(feature = "images")]
         {
             let state_cache = termonet::config::AppStateCache::load().ok();
-            match load_tui_palette_with_cache(&path, state_cache.as_ref()) {
+            match load_tui_palette_with_cache(&path, state_cache.as_ref(), options) {
                 Ok((palette, current_hash)) => {
                     if let Some(hash) = current_hash {
                         state
@@ -169,7 +225,7 @@ fn init_tui_palette_state(
 
     if state.palette.is_none() {
         let default_seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
-        let palette = GeneratedPalette::from_seed_color(default_seed);
+        let palette = GeneratedPalette::from_seed_color_with_options(default_seed, options);
         state.palette = Some(palette);
         state.wallpaper_path = None;
     }
@@ -180,9 +236,9 @@ fn init_tui_palette_state(
 #[cfg(not(feature = "tui"))]
 fn tui_disabled_error() -> TermonetError {
     let hint = if cfg!(feature = "images") {
-        "pass -a/--apply with -c/--color <HEX> or -w/--wallpaper <PATH> for headless mode, or --help"
+        "pass -a/--apply with -c/--color <HEX>, --preset <NAME>, or -w/--wallpaper <PATH> for headless mode, or --help"
     } else {
-        "pass -a/--apply with -c/--color <HEX> for headless mode, or --help"
+        "pass -a/--apply with -c/--color <HEX> or --preset <NAME> for headless mode, or --help"
     };
     TermonetError::Config(format!(
         "Interactive TUI mode requires the 'tui' feature to be enabled ({hint})"
@@ -193,11 +249,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
     let (cli_args, wallpaper_path, force_wizard) = match action {
         CliAction::Exit => return Ok(()),
         CliAction::ListPresets => {
-            let (presets, warnings) = termonet::core::presets::list_presets();
-            println!(
-                "{}",
-                termonet::core::presets::format_preset_list(&presets, &warnings)
-            );
+            handle_list_presets()?;
             return Ok(());
         }
         #[cfg(feature = "registry")]
@@ -310,7 +362,8 @@ fn dispatch_action(action: CliAction) -> Result<()> {
         ));
     }
 
-    let is_headless = cli_args.apply || cli_args.toggle_theme || cli_args.theme.is_some();
+    let is_headless =
+        cli_args.apply || cli_args.toggle_theme || cli_args.theme.is_some() || cli_args.save;
 
     #[cfg(not(feature = "tui"))]
     if !is_headless {
@@ -321,8 +374,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
     let loaded_config = AppConfig::load()?;
     #[cfg(feature = "tui")]
     let is_first_run = loaded_config.is_none();
-    let mut config = loaded_config.unwrap_or_default();
-    apply_backup_flags(&mut config, cli_args.no_backup, cli_args.backup);
+    let config = loaded_config.unwrap_or_default();
 
     // 1. Fast-path check for headless CLI mode (skip registry network checks on --toggle-theme / --theme)
     if is_headless {
@@ -372,10 +424,12 @@ fn dispatch_action(action: CliAction) -> Result<()> {
             AppState::new(config)
         };
 
+        let presets_dir = termonet::config::AppPaths::presets_dir().ok();
         init_tui_palette_state(
             &mut state,
-            cli_args.color.as_deref(),
+            &cli_args,
             wallpaper_path.as_deref(),
+            presets_dir.as_deref(),
         )?;
 
         // Launch interactive TUI (TerminalGuard installs and scopes the panic restore hook)

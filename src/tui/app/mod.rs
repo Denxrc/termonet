@@ -37,6 +37,12 @@ pub struct AppState {
     pub palette: Option<GeneratedPalette>,
     pub wallpaper_path: Option<String>,
     pub custom_seed_color: Option<crate::core::RgbColor>,
+    // Session-only CLI preview & preset overrides (never leaked into saved config.toml)
+    pub active_preset: Option<String>,
+    pub active_preset_hash: Option<String>,
+    pub session_scheme_variant: Option<crate::core::SchemeVariant>,
+    pub session_contrast_level: Option<f64>,
+    pub session_create_backups: Option<bool>,
     pub status_message: Option<String>,
     pub status_is_error: bool,
 
@@ -190,6 +196,11 @@ impl AppState {
             palette: None,
             wallpaper_path: None,
             custom_seed_color: None,
+            active_preset: None,
+            active_preset_hash: None,
+            session_scheme_variant: None,
+            session_contrast_level: None,
+            session_create_backups: None,
             status_message: None,
             status_is_error: false,
             programs,
@@ -272,6 +283,34 @@ impl AppState {
     #[must_use]
     pub const fn is_dark_mode(&self) -> bool {
         self.resolved_is_dark
+    }
+
+    /// Returns effective Material 3 palette options combining session overrides with saved config.
+    #[must_use]
+    pub fn effective_palette_options(&self) -> crate::core::PaletteOptions {
+        let variant = self
+            .session_scheme_variant
+            .unwrap_or(self.config.scheme_variant);
+        let raw_contrast = self
+            .session_contrast_level
+            .unwrap_or(self.config.contrast_level);
+        let contrast_level = if raw_contrast.is_finite() {
+            let clamped = raw_contrast.clamp(-1.0, 1.0);
+            if clamped == 0.0 { 0.0 } else { clamped }
+        } else {
+            0.0
+        };
+        crate::core::PaletteOptions {
+            variant,
+            contrast_level,
+        }
+    }
+
+    /// Returns effective backup policy combining session overrides with saved config.
+    #[must_use]
+    pub fn effective_create_backups(&self) -> bool {
+        self.session_create_backups
+            .unwrap_or(self.config.create_backups)
     }
 
     /// Returns the active MaterialScheme based on configuration and system settings.

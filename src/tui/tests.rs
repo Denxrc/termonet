@@ -2585,3 +2585,214 @@ fn test_trigger_remove_program_lists_rule_primary_and_deduped_extra_templates() 
         modal1.warning_lines
     );
 }
+
+#[test]
+fn test_step1_renders_preset_source_in_en_and_ru() {
+    let resolved = crate::core::presets::resolve_preset_from("catppuccin", None)
+        .expect("built-in catppuccin preset should resolve");
+
+    for (lang, expected_label) in [
+        (crate::config::Language::En, "Preset:"),
+        (crate::config::Language::Ru, "Пресет:"),
+    ] {
+        let backend = TestBackend::new(120, 30);
+        let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+        let config = AppConfig {
+            language: lang,
+            ..Default::default()
+        };
+        let mut state = AppState::new(config);
+        state.palette = Some(resolved.palette.clone());
+        state.active_preset = Some(resolved.info.id.clone());
+        state.active_preset_hash = Some(resolved.fingerprint.clone());
+
+        terminal
+            .draw(|f| {
+                views::render_palette(f, f.area(), &state);
+            })
+            .expect("draw palette with preset succeeded");
+
+        let buffer = terminal.backend().buffer();
+        let mut rendered = String::new();
+        for y in 0..4 {
+            for x in 0..120 {
+                rendered.push_str(buffer[(x, y)].symbol());
+            }
+            rendered.push('\n');
+        }
+        assert!(
+            rendered.contains(expected_label),
+            "Expected '{expected_label}' in Step 1 header for {lang:?}, got:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("catppuccin"),
+            "Expected 'catppuccin' in Step 1 header for {lang:?}, got:\n{rendered}"
+        );
+    }
+}
+
+#[test]
+fn test_wizard_save_preserves_active_preset_when_wallpaper_unchanged() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_wizard_preset_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let resolved = crate::core::presets::resolve_preset_from("nord", None)
+        .expect("built-in nord preset should resolve");
+
+    let config = AppConfig {
+        language: crate::config::Language::En,
+        tui_theme: crate::config::TuiTheme::Dark,
+        preset: Some(resolved.info.id.clone()),
+        ..Default::default()
+    };
+    let mut state = AppState::new(config);
+    state.custom_config_path = Some(cfg_path.clone());
+    state.palette = Some(resolved.palette.clone());
+    state.active_preset = Some(resolved.info.id.clone());
+    state.active_preset_hash = Some(resolved.fingerprint.clone());
+
+    // 1. Open settings and change only language/theme -> active preset and palette must stay intact
+    state.open_settings();
+    if let Some(ref mut wizard) = state.wizard_state {
+        wizard.config.language = crate::config::Language::Ru;
+        wizard.config.tui_theme = crate::config::TuiTheme::Light;
+    }
+    state.finish_wizard().unwrap();
+
+    assert_eq!(state.active_preset.as_deref(), Some("nord"));
+    assert_eq!(
+        state.active_preset_hash.as_deref(),
+        Some(resolved.fingerprint.as_str())
+    );
+    assert_eq!(state.palette.as_ref(), Some(&resolved.palette));
+    assert_eq!(state.config.preset.as_deref(), Some("nord"));
+
+    // 2. Open settings and change manual wallpaper -> config.preset must be cleared (and active_preset cleared when reloaded)
+    let wall_png = temp_dir.join("wall.png");
+    let png_bytes = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8,
+        0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    std::fs::write(&wall_png, png_bytes).unwrap();
+
+    state.open_settings();
+    if let Some(ref mut wizard) = state.wizard_state {
+        wizard.config.wallpaper_backend = WallpaperBackend::Manual;
+        wizard.config.manual_wallpaper_path = Some(wall_png.display().to_string());
+    }
+    state.finish_wizard().unwrap();
+
+    assert!(state.config.preset.is_none());
+    let persisted = AppConfig::load_from_path(&cfg_path).unwrap();
+    assert!(persisted.preset.is_none());
+    #[cfg(feature = "images")]
+    {
+        assert!(state.active_preset.is_none());
+        assert!(state.active_preset_hash.is_none());
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_tui_apply_preset_writes_preset_state_cache() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_apply_preset_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let kitty_conf = temp_dir.join("kitty.conf");
+    std::fs::write(&kitty_conf, "font_size 11.0\n").unwrap();
+    std::fs::write(
+        temp_dir.join("kitty.tmpl"),
+        "background {{ terminal.background.hex }}\n",
+    )
+    .unwrap();
+
+    let custom_rule = crate::template::ProgramRule {
+        id: String::new(),
+        version: 2,
+        name: "TestKitty".to_string(),
+        template: "kitty.tmpl".to_string(),
+        output_path: temp_dir.join("colors-termonet.conf"),
+        target_config: Some(kitty_conf.clone()),
+        import_line: Some("include colors-termonet.conf".to_string()),
+        import_position: crate::template::ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: Some(crate::template::CommentStyle::Hash),
+        files: vec![],
+        patches: vec![],
+    };
+
+    let resolved = crate::core::presets::resolve_preset_from("nord", None)
+        .expect("built-in nord preset should resolve");
+
+    let cfg_path = temp_dir.join("config.toml");
+    let state_path = temp_dir.join("state.toml");
+    let config = AppConfig {
+        language: crate::config::Language::En,
+        create_backups: true,
+        ..Default::default()
+    };
+    let mut state = AppState::new(config);
+    state.custom_config_path = Some(cfg_path.clone());
+    state.custom_state_path = Some(state_path.clone());
+    state.custom_templates_dir = Some(temp_dir.clone());
+    state.palette = Some(resolved.palette.clone());
+    state.active_preset = Some(resolved.info.id.clone());
+    state.active_preset_hash = Some(resolved.fingerprint.clone());
+    // Session override disables backups for this run without mutating config.toml
+    state.session_create_backups = Some(false);
+
+    state.programs = vec![ProgramItem {
+        id: "testkitty".to_string(),
+        name: "TestKitty".to_string(),
+        output_path: temp_dir.join("colors-termonet.conf").display().to_string(),
+        extra_targets: Vec::new(),
+        enabled: true,
+        reload_cmd: None,
+        reload_desc: None,
+        hook_enabled: false,
+        rule: Some(custom_rule),
+        catalog_status: None,
+    }];
+
+    state.apply_theme().unwrap();
+
+    // State cache records preset name and fingerprint
+    let cache = crate::config::AppStateCache::load_from_path(&state_path).unwrap();
+    assert_eq!(cache.last_preset.as_deref(), Some("nord"));
+    assert_eq!(
+        cache.last_preset_fingerprint.as_deref(),
+        Some(resolved.fingerprint.as_str())
+    );
+    assert!(cache.last_wallpaper_path.is_none());
+    assert!(cache.last_scheme_variant.is_none());
+
+    // Ordinary TUI auto-save persists enabled_programs while keeping config.create_backups intact
+    let saved_cfg = AppConfig::load_from_path(&cfg_path).unwrap();
+    assert!(
+        saved_cfg
+            .enabled_programs
+            .contains(&"testkitty".to_string())
+    );
+    assert!(
+        saved_cfg.create_backups,
+        "session_create_backups override must not leak into config.toml"
+    );
+    assert!(
+        !temp_dir.join("kitty.conf.bak").exists(),
+        "effective_create_backups() == false must suppress .bak creation"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

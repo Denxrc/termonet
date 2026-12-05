@@ -47,9 +47,11 @@ pub fn render_palette(frame: &mut Frame, area: Rect, state: &AppState) {
         .constraints([Constraint::Length(3), Constraint::Min(8)])
         .split(area);
 
-    // 1. Wallpaper & Seed indicator inside Step 1
+    // 1. Wallpaper, Preset & Seed indicator inside Step 1
     let custom_color_str;
-    let (label_text, wp_text) = if let Some(ref color) = state.custom_seed_color {
+    let (label_text, wp_text) = if let Some(ref preset) = state.active_preset {
+        (t.preset_source, preset.as_str())
+    } else if let Some(ref color) = state.custom_seed_color {
         custom_color_str = format!("{} (HEX)", color.to_hex());
         (t.seed_color, custom_color_str.as_str())
     } else {

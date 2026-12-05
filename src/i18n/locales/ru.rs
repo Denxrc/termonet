@@ -9,6 +9,7 @@ pub const RU_TRANSLATIONS: Translations = Translations {
     tab_apply: "4. Применение",
 
     wallpaper_source: "Источник обоев:",
+    preset_source: "Пресет:",
     no_wallpaper: "Обои не выбраны",
     display_label: "Дисплеи:",
     seed_color: "Доминантный тон (Seed):",

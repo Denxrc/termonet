@@ -49,10 +49,13 @@ impl AppState {
         if (explicit_hex || !resolved_candidate.is_file())
             && let Ok(color) = crate::core::RgbColor::from_hex(trimmed)
         {
-            let palette = GeneratedPalette::from_seed_color(color.into());
+            let options = self.effective_palette_options();
+            let palette = GeneratedPalette::from_seed_color_with_options(color.into(), options);
             self.palette = Some(palette);
             self.custom_seed_color = Some(color);
             self.wallpaper_path = None;
+            self.active_preset = None;
+            self.active_preset_hash = None;
             self.set_status(
                 format!("{} {}", t.status_seed_applied, color.to_hex()),
                 false,
@@ -84,12 +87,15 @@ impl AppState {
                 return false;
             }
 
-            match GeneratedPalette::from_image_path(&resolved_candidate) {
+            let options = self.effective_palette_options();
+            match GeneratedPalette::from_image_path_with_options(&resolved_candidate, options) {
                 Ok(palette) => {
                     let path_str = resolved_candidate.display().to_string();
                     self.palette = Some(palette);
                     self.wallpaper_path = Some(path_str.clone());
                     self.custom_seed_color = None;
+                    self.active_preset = None;
+                    self.active_preset_hash = None;
 
                     if self.is_wizard {
                         if let Some(ref mut wizard) = self.wizard_state {
@@ -100,6 +106,7 @@ impl AppState {
                     } else {
                         self.config.manual_wallpaper_path = Some(path_str);
                         self.config.wallpaper_backend = WallpaperBackend::Manual;
+                        self.config.preset = None;
                         if let Err(e) = self.save_config_target(&self.config) {
                             self.set_status(format!("{} {}", t.status_config_save_error, e), true);
                         } else {
@@ -202,7 +209,8 @@ impl AppState {
         #[cfg(feature = "images")]
         {
             self.monitor_palettes.clear();
-            let palette = GeneratedPalette::from_image_path(&path)?;
+            let options = self.effective_palette_options();
+            let palette = GeneratedPalette::from_image_path_with_options(&path, options)?;
             if let Some(hash) = crate::config::AppStateCache::compute_hash(&path) {
                 self.monitor_palettes
                     .insert(path.clone(), (hash, palette.clone()));
@@ -211,6 +219,8 @@ impl AppState {
             self.palette = Some(palette);
             self.wallpaper_path = Some(path_str);
             self.custom_seed_color = None;
+            self.active_preset = None;
+            self.active_preset_hash = None;
             self.set_status(t.status_wallpaper_reloaded.to_string(), false);
             Ok(())
         }
@@ -244,20 +254,25 @@ impl AppState {
                     .map(|(_, pal)| pal.clone())
             });
 
+            let options = self.effective_palette_options();
             let palette_res = match cached_palette {
                 Some(pal) => Ok(pal),
-                None => GeneratedPalette::from_image_path(&path).inspect(|pal| {
-                    if let Some(hash) = current_hash.clone() {
-                        self.monitor_palettes
-                            .insert(path.clone(), (hash, pal.clone()));
-                    }
-                }),
+                None => {
+                    GeneratedPalette::from_image_path_with_options(&path, options).inspect(|pal| {
+                        if let Some(hash) = current_hash.clone() {
+                            self.monitor_palettes
+                                .insert(path.clone(), (hash, pal.clone()));
+                        }
+                    })
+                }
             };
 
             match palette_res {
                 Ok(palette) => {
                     self.wallpaper_path = Some(path.display().to_string());
                     self.custom_seed_color = None;
+                    self.active_preset = None;
+                    self.active_preset_hash = None;
                     self.palette = Some(palette);
                     self.set_status(format!("{} {}", t.status_monitor_switched, name), false);
                 }
@@ -283,6 +298,7 @@ impl AppState {
         #[cfg(feature = "wallpaper")]
         {
             self.config.wallpaper_backend = WallpaperBackend::Auto;
+            self.config.preset = None;
             self.save_config_target(&self.config)?;
             self.reload_wallpaper()
         }
@@ -392,6 +408,8 @@ impl AppState {
         .ok();
         let mut rule_errors = Vec::new();
 
+        let create_backups = self.effective_create_backups();
+
         // 1. Render and apply each enabled program, collecting any failures without short-circuiting
         for prog in &self.programs {
             if prog.enabled
@@ -400,7 +418,7 @@ impl AppState {
                 let res = rule.apply_with_hook_detached_with_context(
                     &self.template_engine,
                     &ctx,
-                    self.config.create_backups,
+                    create_backups,
                     prog.hook_enabled,
                     effective_tpl_dir,
                     safety_ctx.as_ref(),
@@ -480,22 +498,40 @@ impl AppState {
             rules_dir.as_deref(),
             templates_dir.as_deref(),
         ));
+        let options = self.effective_palette_options();
         let mut cache =
             crate::config::AppStateCache::load_from_path(&state_path).unwrap_or_default();
-        if let Some(color) = self.custom_seed_color {
-            cache.update_source_with_fingerprint(
+        if let (Some(preset_name), Some(preset_hash)) = (
+            self.active_preset.as_deref(),
+            self.active_preset_hash.as_deref(),
+        ) {
+            cache.update_source_with_options(
+                &crate::config::CacheSource::Preset {
+                    name: preset_name,
+                    fingerprint: preset_hash,
+                },
+                is_dark,
+                &palette.seed_color,
+                config_fp,
+                options,
+            );
+            cache.save_to_path(&state_path)?;
+        } else if let Some(color) = self.custom_seed_color {
+            cache.update_source_with_options(
                 &crate::config::CacheSource::Color(color),
                 is_dark,
                 &color,
                 config_fp,
+                options,
             );
             cache.save_to_path(&state_path)?;
         } else if let Some(ref wall_path) = self.wallpaper_path {
-            cache.update_source_with_fingerprint(
+            cache.update_source_with_options(
                 &crate::config::CacheSource::Wallpaper(std::path::Path::new(wall_path)),
                 is_dark,
                 &palette.seed_color,
                 config_fp,
+                options,
             );
             cache.save_to_path(&state_path)?;
         }

@@ -54,12 +54,19 @@ fn test_disabled_feature_cli_flags_return_clear_error() {
                     if msg.contains("tui")
                         && msg.contains("-a/--apply")
                         && msg.contains("-c/--color <HEX>")
+                        && msg.contains("--preset <NAME>")
                         && msg.contains("--help")
                         && msg.contains("-w/--wallpaper <PATH>") == cfg!(feature = "images")
             ),
             "Expected TermonetError::Config with feature-accurate hints for {owned:?}, got: {err:?}"
         );
     }
+}
+
+#[test]
+fn test_list_presets_works_under_all_features() {
+    let args = vec!["termonet".to_string(), "--list-presets".to_string()];
+    run_with_args(&args).expect("--list-presets should succeed under all feature flags");
 }
 
 #[cfg(all(feature = "tui", not(feature = "images")))]
@@ -76,7 +83,8 @@ fn test_tui_launch_with_manual_wallpaper_sets_images_disabled_status() {
         ..Default::default()
     };
     let mut state = AppState::new(cfg);
-    init_tui_palette_state(&mut state, None, None).unwrap();
+    let cli_args = termonet::cli::CliArgs::default();
+    init_tui_palette_state(&mut state, &cli_args, None, None).unwrap();
 
     assert!(state.palette.is_some());
     assert!(state.wallpaper_path.is_none());
@@ -85,6 +93,106 @@ fn test_tui_launch_with_manual_wallpaper_sets_images_disabled_status() {
     assert!(msg.contains("images"), "unexpected status: {msg}");
 
     let _ = std::fs::remove_file(&temp_file);
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn test_tui_startup_preset_failure_degrades_for_config_and_fails_for_cli() {
+    let empty_presets_dir = std::env::temp_dir().join(format!(
+        "termonet_main_empty_presets_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&empty_presets_dir);
+    std::fs::create_dir_all(&empty_presets_dir).unwrap();
+
+    // 1. Broken/missing config.preset must degrade gracefully to fallback palette with error status
+    let cfg = AppConfig {
+        preset: Some("missing-config-preset".to_string()),
+        ..Default::default()
+    };
+    let mut state = AppState::new(cfg);
+    let default_cli = termonet::cli::CliArgs::default();
+    init_tui_palette_state(&mut state, &default_cli, None, Some(&empty_presets_dir))
+        .expect("broken config.preset must not lock user out of TUI");
+    assert!(state.palette.is_some());
+    assert!(state.active_preset.is_none());
+    assert!(state.active_preset_hash.is_none());
+    assert!(state.status_is_error);
+    assert!(
+        state
+            .status_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("missing-config-preset"),
+        "expected status message to mention broken preset, got: {:?}",
+        state.status_message
+    );
+
+    // 2. Explicit CLI --preset missing must fail fast before launching TUI
+    let mut cli_state = AppState::new(AppConfig::default());
+    let cli_with_missing = termonet::cli::CliArgs {
+        preset: Some(termonet::cli::PresetArg::Named("missing".to_string())),
+        ..Default::default()
+    };
+    let err = init_tui_palette_state(
+        &mut cli_state,
+        &cli_with_missing,
+        None,
+        Some(&empty_presets_dir),
+    )
+    .expect_err("explicit CLI --preset missing must fail fast");
+    assert!(
+        matches!(err, TermonetError::Config(ref msg) if msg.contains("missing")),
+        "unexpected error: {err:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&empty_presets_dir);
+}
+
+#[cfg(feature = "tui")]
+#[test]
+fn test_tui_startup_session_overrides_do_not_mutate_config() {
+    use termonet::core::{PaletteOptions, SchemeVariant};
+
+    let cfg = AppConfig {
+        scheme_variant: SchemeVariant::Content,
+        contrast_level: 0.0,
+        create_backups: true,
+        ..Default::default()
+    };
+    let mut state = AppState::new(cfg);
+    let cli_args = termonet::cli::CliArgs {
+        color: Some("#385e72".to_string()),
+        variant: Some(SchemeVariant::Vibrant),
+        contrast: Some(0.5),
+        no_backup: true,
+        ..Default::default()
+    };
+
+    init_tui_palette_state(&mut state, &cli_args, None, None).unwrap();
+
+    // Session fields reflect CLI overrides
+    assert_eq!(state.session_scheme_variant, Some(SchemeVariant::Vibrant));
+    assert_eq!(state.session_contrast_level, Some(0.5));
+    assert_eq!(state.session_create_backups, Some(false));
+    assert!(!state.effective_create_backups());
+    let expected_opts = PaletteOptions {
+        variant: SchemeVariant::Vibrant,
+        contrast_level: 0.5,
+    };
+    assert_eq!(state.effective_palette_options(), expected_opts);
+
+    // Underlying AppConfig remains untouched
+    assert_eq!(state.config.scheme_variant, SchemeVariant::Content);
+    assert_eq!(state.config.contrast_level, 0.0);
+    assert!(state.config.create_backups);
+
+    // Generated palette uses effective session options
+    let expected_palette = GeneratedPalette::from_seed_color_with_options(
+        material_colors::color::Rgb::new(0x38, 0x5e, 0x72),
+        expected_opts,
+    );
+    assert_eq!(state.palette.as_ref(), Some(&expected_palette));
 }
 
 #[cfg(all(feature = "tui", feature = "images"))]
@@ -105,8 +213,12 @@ fn test_load_tui_palette_with_cache_hit_and_stale_invalidation() {
         ..Default::default()
     };
 
-    let (pal, hash) = load_tui_palette_with_cache(&temp_file, Some(&cache))
-        .expect("matching fingerprint should hit seed color cache without decoding");
+    let (pal, hash) = load_tui_palette_with_cache(
+        &temp_file,
+        Some(&cache),
+        termonet::core::PaletteOptions::default(),
+    )
+    .expect("matching fingerprint should hit seed color cache without decoding");
     assert_eq!(
         pal.seed_color,
         termonet::core::RgbColor::new(0x11, 0x22, 0x33)
@@ -119,7 +231,12 @@ fn test_load_tui_palette_with_cache_hit_and_stale_invalidation() {
         ..cache
     };
     assert!(
-        load_tui_palette_with_cache(&temp_file, Some(&stale_cache)).is_err(),
+        load_tui_palette_with_cache(
+            &temp_file,
+            Some(&stale_cache),
+            termonet::core::PaletteOptions::default(),
+        )
+        .is_err(),
         "stale cache hash must not bypass image decoding"
     );
 

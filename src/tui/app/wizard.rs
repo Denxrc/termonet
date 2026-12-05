@@ -29,8 +29,17 @@ impl AppState {
         self.refresh_catalog();
     }
 
-    pub(super) fn complete_wizard_save(&mut self, saved_config: AppConfig) -> Result<()> {
+    pub(super) fn complete_wizard_save(&mut self, mut saved_config: AppConfig) -> Result<()> {
         let t = get_translations(saved_config.language);
+        let wallpaper_changed = self.config.display_server != saved_config.display_server
+            || self.config.wallpaper_backend != saved_config.wallpaper_backend
+            || self.config.primary_monitor != saved_config.primary_monitor
+            || self.config.manual_wallpaper_path != saved_config.manual_wallpaper_path;
+
+        if wallpaper_changed {
+            saved_config.preset = None;
+        }
+
         if let Err(e) = self.save_config_target(&saved_config) {
             self.set_status(format!("{} {}", t.status_config_save_error, e), true);
             return Err(e);
@@ -45,8 +54,9 @@ impl AppState {
 
         #[cfg(feature = "images")]
         {
-            // Automatically attempt wallpaper detection and palette generation with new settings
-            if let Err(e) = self.reload_wallpaper() {
+            if !wallpaper_changed && self.active_preset.is_some() {
+                self.set_status(t.wizard_saved_success.to_string(), false);
+            } else if let Err(e) = self.reload_wallpaper() {
                 self.set_status(format!("{} {})", t.status_config_saved_wall_err, e), false);
             } else {
                 self.set_status(t.wizard_saved_success.to_string(), false);
