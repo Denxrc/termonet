@@ -420,6 +420,11 @@ fn validate_patch(rule_name: &str, idx: usize, patch: &RulePatch) -> Result<()> 
 }
 
 fn validate_ini_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result<()> {
+    if patch.marker_id.is_some() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (ini) cannot specify 'marker_id'"
+        )));
+    }
     if patch.set.is_empty() {
         return Err(TermonetError::Config(format!(
             "Rule '{rule_name}' {scope} (ini) must specify a non-empty 'set' table"
@@ -457,6 +462,11 @@ fn validate_ini_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result
 }
 
 fn validate_json_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result<()> {
+    if patch.marker_id.is_some() {
+        return Err(TermonetError::Config(format!(
+            "Rule '{rule_name}' {scope} (json) cannot specify 'marker_id'"
+        )));
+    }
     if patch.section.is_some() {
         return Err(TermonetError::Config(format!(
             "Rule '{rule_name}' {scope} (json) cannot specify 'section'"
@@ -512,7 +522,7 @@ impl ProgramRule {
     /// Returns `true` if this rule configures a top-level primary `template` and `output_path`.
     #[must_use]
     pub fn has_primary_target(&self) -> bool {
-        !self.template.trim().is_empty() && !self.output_path.as_os_str().is_empty()
+        !self.template.trim().is_empty() && !self.output_path.to_string_lossy().trim().is_empty()
     }
 
     /// Validates rule schema invariants across primary target, `[[files]]`, and `[[patches]]`.
@@ -528,6 +538,13 @@ impl ProgramRule {
         if has_template != has_output {
             return Err(TermonetError::Config(format!(
                 "Rule '{}' must specify both 'template' and 'output_path', or omit both",
+                self.name
+            )));
+        }
+
+        if !has_template && (self.target_config.is_some() || self.import_line.is_some()) {
+            return Err(TermonetError::Config(format!(
+                "Rule '{}' cannot specify top-level 'target_config' or 'import_line' without primary 'template' and 'output_path'",
                 self.name
             )));
         }

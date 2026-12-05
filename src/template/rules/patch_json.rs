@@ -145,7 +145,7 @@ pub(super) fn strip_jsonc_to_json(input: &str) -> Result<String> {
 }
 
 /// Recursively converts a `toml::Value` into `serde_json::Value`, rendering all string leaves
-/// through the MiniJinja template engine.
+/// and nested table keys through the MiniJinja template engine.
 pub(super) fn render_toml_value_to_json(
     val: &toml::Value,
     engine: &TemplateEngine,
@@ -180,7 +180,8 @@ pub(super) fn render_toml_value_to_json(
         toml::Value::Table(table) => {
             let mut map = serde_json::Map::new();
             for (k, v) in table {
-                map.insert(k.clone(), render_toml_value_to_json(v, engine, ctx)?);
+                let rendered_key = engine.render_string_with_context(k, ctx)?;
+                map.insert(rendered_key, render_toml_value_to_json(v, engine, ctx)?);
             }
             Ok(serde_json::Value::Object(map))
         }

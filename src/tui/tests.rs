@@ -2216,6 +2216,20 @@ fn test_render_programs_shows_extra_targets_badge_and_pure_patch_cleanly() {
         "color = \"blue\"\n",
     ))
     .unwrap();
+    let files_only_rule = crate::template::ProgramRule::from_toml(concat!(
+        "version = 2\n",
+        "name = \"FilesOnly\"\n",
+        "[[files]]\n",
+        "content = \"dark=1\"\n",
+        "output_path = \"~/.config/filesonly/dark.conf\"\n",
+        "when = \"dark\"\n",
+        "[[files]]\n",
+        "content = \"light=1\"\n",
+        "output_path = \"~/.config/filesonly/light.conf\"\n",
+        "write_mode = \"create_if_missing\"\n",
+        "when = \"light\"\n",
+    ))
+    .unwrap();
 
     let mut state = AppState::new(AppConfig {
         language: crate::config::Language::En,
@@ -2234,11 +2248,25 @@ fn test_render_programs_shows_extra_targets_badge_and_pure_patch_cleanly() {
             Some(crate::registry::CatalogStatus::LocalCustom),
             crate::config::Language::En,
         ),
+        AppState::build_program_item_from_rule(
+            files_only_rule,
+            &[],
+            Some(crate::registry::CatalogStatus::LocalCustom),
+            crate::config::Language::En,
+        ),
     ];
 
     assert_eq!(state.programs[0].extra_targets.len(), 2);
     assert!(state.programs[1].extra_targets.is_empty());
     assert_eq!(state.programs[1].output_path, "~/.config/pure/settings.ini");
+    assert_eq!(
+        state.programs[2].output_path,
+        "~/.config/filesonly/dark.conf"
+    );
+    assert_eq!(
+        state.programs[2].extra_targets,
+        vec!["~/.config/filesonly/light.conf [create_if_missing] [light]".to_string()]
+    );
 
     let backend = TestBackend::new(110, 16);
     let mut terminal = Terminal::new(backend).unwrap();
@@ -2257,6 +2285,10 @@ fn test_render_programs_shows_extra_targets_badge_and_pure_patch_cleanly() {
     assert!(
         text.contains("~/.config/pure/settings.ini"),
         "Expected pure patch target path rendered cleanly, got:\n{text}"
+    );
+    assert!(
+        text.contains("~/.config/filesonly/dark.conf (+1)"),
+        "Expected (+1) badge next to primary-less multi-[[files]] output_path, got:\n{text}"
     );
     assert!(
         !text.contains("(+0)"),
@@ -2309,6 +2341,12 @@ fn test_render_confirm_modal_displays_v2_extra_files_and_patches_en_and_ru() {
                     format: PatchFormat::Json,
                     create_if_missing: false,
                     when: ThemeCondition::Light,
+                },
+                PreviewPatchTarget {
+                    path: "~/.config/v2/hypr.conf".into(),
+                    format: PatchFormat::MarkerBlock,
+                    create_if_missing: true,
+                    when: ThemeCondition::Always,
                 },
             ],
             reload_cmd: None,
@@ -2366,6 +2404,8 @@ fn test_render_confirm_modal_displays_v2_extra_files_and_patches_en_and_ru() {
             "[patch:json]",
             "[create_if_missing=false]",
             "[light]",
+            "~/.config/v2/hypr.conf",
+            "[patch:marker]",
         ] {
             assert!(
                 text.contains(expected),

@@ -311,6 +311,23 @@ fn test_marker_block_patch_top_bottom_update_custom_id_and_preserves_shebang() {
     .unwrap();
     assert!(matches!(cow_same, Cow::Borrowed(_)));
 
+    let mtime_before = fs::metadata(&sh_path).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    apply_marker_block_patch(
+        "test-rule",
+        &patch_top,
+        &sh_path,
+        &engine,
+        &ctx,
+        None,
+        None,
+        true,
+    )
+    .unwrap();
+    let mtime_after = fs::metadata(&sh_path).unwrap().modified().unwrap();
+    assert_eq!(mtime_before, mtime_after);
+    assert_eq!(fs::read_to_string(&sh_path).unwrap(), sh_after);
+
     // 3. In-place replacement with custom marker_id updates block without duplicating
     let patch_update = make_marker_patch(
         sh_path.clone(),

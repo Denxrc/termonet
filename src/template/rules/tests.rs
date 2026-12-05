@@ -1011,6 +1011,39 @@ name = "MarkerNeitherTemplateNorContent"
 format = "marker_block"
 path = "~/.config/app/app.conf"
 "#,
+        // (h) top-level target_config / import_line without primary template/output_path
+        r#"
+name = "PrimarylessWithTargetConfig"
+target_config = "~/.config/app/main.conf"
+[[files]]
+content = "x"
+output_path = "~/.config/app/out.conf"
+"#,
+        r#"
+name = "PrimarylessWithImportLine"
+import_line = "include out.conf"
+[[patches]]
+format = "ini"
+path = "~/.config/app/settings.ini"
+set = { a = "1" }
+"#,
+        // (i) marker_id rejected on ini and json patches
+        r#"
+name = "IniWithMarkerId"
+[[patches]]
+format = "ini"
+path = "~/.config/app/settings.ini"
+marker_id = "termonet"
+set = { a = "1" }
+"#,
+        r#"
+name = "JsonWithMarkerId"
+[[patches]]
+format = "json"
+path = "~/.config/app/settings.json"
+marker_id = "termonet"
+set = { a = "1" }
+"#,
     ];
 
     for (idx, raw) in invalid_cases.iter().enumerate() {
@@ -1020,6 +1053,24 @@ path = "~/.config/app/app.conf"
             "Case #{idx} must return Err(TermonetError::Config(_)), got {res:?}:\n{raw}"
         );
     }
+
+    // has_primary_target() must reject whitespace-only output_path consistently with validate()
+    let whitespace_output = ProgramRule {
+        id: "ws".into(),
+        version: 2,
+        name: "WsOutput".into(),
+        template: "a.tmpl".into(),
+        output_path: PathBuf::from("   "),
+        target_config: None,
+        import_line: None,
+        import_position: ImportPosition::Bottom,
+        reload_cmd: None,
+        comment_style: None,
+        files: vec![],
+        patches: vec![],
+    };
+    assert!(!whitespace_output.has_primary_target());
+    assert!(whitespace_output.validate().is_err());
 }
 
 #[test]
@@ -1239,6 +1290,63 @@ write_mode = "create_if_missing"
         dir_err,
         Err(crate::error::TermonetError::Config(_))
     ));
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_apply_file_create_if_missing_preserves_existing_while_updating_target_config() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_file_cim_import_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    let extra_out = temp_dir.join("colors-init.conf");
+    let target_cfg = temp_dir.join("main.conf");
+    let existing_extra = "# user customized file\ncolor = #123456\n";
+    let original_main = "# main config\nfont_size = 12\n";
+    fs::write(&extra_out, existing_extra).unwrap();
+    fs::write(&target_cfg, original_main).unwrap();
+
+    let rule = ProgramRule::from_toml(&format!(
+        r#"
+version = 2
+name = "CreateIfMissingWithImport"
+
+[[files]]
+content = "color = {{{{ theme.primary.hex }}}}\n"
+output_path = "{}"
+write_mode = "create_if_missing"
+target_config = "{}"
+import_line = "include colors-init.conf"
+import_position = "top"
+"#,
+        extra_out.display(),
+        target_cfg.display(),
+    ))
+    .unwrap();
+
+    let engine = TemplateEngine::new();
+    let palette =
+        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x11, 0x22, 0x33));
+    rule.apply_from_templates_dir(&engine, &palette, true, true, None)
+        .unwrap();
+
+    // Existing output_path must remain untouched because write_mode = "create_if_missing"
+    assert_eq!(fs::read_to_string(&extra_out).unwrap(), existing_extra);
+
+    // target_config must still receive the injected import_line and master backup
+    let updated_main = fs::read_to_string(&target_cfg).unwrap();
+    assert!(updated_main.starts_with(
+        "# >>> termonet colors >>>\ninclude colors-init.conf\n# <<< termonet colors <<<\n"
+    ));
+    assert!(updated_main.contains("font_size = 12"));
+    assert_eq!(
+        fs::read_to_string(temp_dir.join("main.conf.original")).unwrap(),
+        original_main
+    );
 
     let _ = fs::remove_dir_all(&temp_dir);
 }

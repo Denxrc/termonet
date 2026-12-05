@@ -695,14 +695,19 @@ fn test_deleted_local_files_reconcile_installed_manifest_without_false_conflict(
         .unwrap();
     assert!(paths.rules_dir.join("kitty.toml").exists());
 
-    // Deleting only rules/<id>.toml must also reconcile cleanly without fake "modified" conflict
+    // Deleting only rules/<id>.toml must reconcile catalog to Available without fake "modified" status,
+    // while the leftover untracked template in templates/ still requires --force to overwrite.
     fs::remove_file(paths.rules_dir.join("kitty.toml")).unwrap();
     let (catalog2, _) = svc.catalog().unwrap();
     assert!(matches!(
         catalog2.iter().find(|e| e.id == "kitty").unwrap().status,
         CatalogStatus::Available { .. }
     ));
-    svc.install_programs(&["kitty".into()], false, false)
+    assert!(
+        svc.install_programs(&["kitty".into()], false, false)
+            .is_err()
+    );
+    svc.install_programs(&["kitty".into()], true, false)
         .unwrap();
 
     let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
@@ -1816,6 +1821,204 @@ fn test_update_and_catalog_detect_extra_template_modifications_and_version_bumps
         fs::read_to_string(paths.templates_dir.join("kvantum-svg.tmpl")).unwrap(),
         extra_v2
     );
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}
+
+#[test]
+fn test_install_rejects_untracked_templates_without_force_and_backups_with_force() {
+    let paths = temp_registry_paths("v2_untracked_tpl_conflict");
+    fs::create_dir_all(&paths.templates_dir).unwrap();
+
+    let rule_txt = concat!(
+        "version = 2\n",
+        "name = \"Kvantum\"\n",
+        "template = \"kvantum.tmpl\"\n",
+        "output_path = \"~/.config/k/k.kvconfig\"\n",
+        "[[files]]\n",
+        "template = \"kvantum-svg.tmpl\"\n",
+        "output_path = \"~/.config/k/k.svg\"\n",
+    );
+    let primary_tmpl = "# termonet-version: 1\nfg={{ active.primary.hex }}\n";
+    let extra_tmpl = "# termonet-version: 1\n<svg fill=\"{{ active.primary.hex }}\"/>\n";
+    let r_sha = sha256_hex(rule_txt.as_bytes());
+    let t_sha = sha256_hex(primary_tmpl.as_bytes());
+    let e_sha = sha256_hex(extra_tmpl.as_bytes());
+
+    let manifest = format!(
+        concat!(
+            "schema_version = 2\n\n[[programs]]\nid = \"kvantum\"\nname = \"Kvantum\"\n",
+            "rule = \"rules/kvantum.toml\"\ntemplate = \"templates/kvantum.tmpl\"\n",
+            "rule_version = 2\ntemplate_version = 1\nmin_termonet_version = \"1.8.0\"\n",
+            "rule_sha256 = \"{r_sha}\"\ntemplate_sha256 = \"{t_sha}\"\n",
+            "[[programs.extra_templates]]\npath = \"templates/kvantum/kvantum-svg.tmpl\"\n",
+            "version = 1\nsha256 = \"{e_sha}\"\n",
+        ),
+        r_sha = r_sha,
+        t_sha = t_sha,
+        e_sha = e_sha,
+    );
+
+    let mut map = HashMap::new();
+    map.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(manifest));
+    map.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/kvantum.toml"),
+        Ok(rule_txt.into()),
+    );
+    map.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum.tmpl"),
+        Ok(primary_tmpl.into()),
+    );
+    map.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum/kvantum-svg.tmpl"),
+        Ok(extra_tmpl.into()),
+    );
+
+    let svc = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map),
+        "1.8.0".into(),
+    );
+    svc.ensure_default_repo_config().unwrap();
+    svc.sync_indexes().unwrap();
+
+    // Case 1: Untracked local <id>.tmpl blocks install when !force and stays untouched
+    let untracked_primary = paths.templates_dir.join("kvantum.tmpl");
+    let custom_primary_body = "# user handwritten primary template\n";
+    fs::write(&untracked_primary, custom_primary_body).unwrap();
+
+    let err_primary = svc
+        .install_programs(&["kvantum".into()], false, false)
+        .unwrap_err();
+    assert!(
+        err_primary.to_string().contains("--force"),
+        "Expected conflict error for untracked primary template, got: {err_primary}"
+    );
+    assert_eq!(
+        fs::read_to_string(&untracked_primary).unwrap(),
+        custom_primary_body
+    );
+    assert!(!paths.rules_dir.join("kvantum.toml").exists());
+
+    // Even if prepared with force = true, commit_install(..., force = false, ...) must still block
+    let prepared_forced = svc.prepare_install(&["kvantum".into()], true).unwrap();
+    assert!(prepared_forced[0].preview.has_local_conflict);
+    assert!(svc.commit_install(&prepared_forced, false, false).is_err());
+    assert_eq!(
+        fs::read_to_string(&untracked_primary).unwrap(),
+        custom_primary_body
+    );
+
+    fs::remove_file(&untracked_primary).unwrap();
+
+    // Case 2: Untracked local extra template blocks install when !force and stays untouched
+    let untracked_extra = paths.templates_dir.join("kvantum-svg.tmpl");
+    let custom_extra_body = "<!-- user custom svg template -->\n";
+    fs::write(&untracked_extra, custom_extra_body).unwrap();
+
+    let err_extra = svc
+        .install_programs(&["kvantum".into()], false, false)
+        .unwrap_err();
+    assert!(
+        err_extra.to_string().contains("--force"),
+        "Expected conflict error for untracked extra template, got: {err_extra}"
+    );
+    assert_eq!(
+        fs::read_to_string(&untracked_extra).unwrap(),
+        custom_extra_body
+    );
+    assert!(!paths.rules_dir.join("kvantum.toml").exists());
+
+    // Case 3: force = true with create_backups = true succeeds and backs up untracked local file
+    let prepared_extra_forced = svc.prepare_install(&["kvantum".into()], true).unwrap();
+    assert!(prepared_extra_forced[0].preview.has_local_conflict);
+    svc.commit_install(&prepared_extra_forced, true, true)
+        .unwrap();
+
+    assert_eq!(fs::read_to_string(&untracked_extra).unwrap(), extra_tmpl);
+    assert_eq!(
+        fs::read_to_string(paths.templates_dir.join("kvantum-svg.tmpl.bak")).unwrap(),
+        custom_extra_body
+    );
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}
+
+#[test]
+fn test_sync_indexes_rejects_invalid_v1_and_v2_manifest_template_rules() {
+    let paths = temp_registry_paths("validate_manifest_v1_v2");
+    let valid_sha = "a".repeat(64);
+
+    let bad_manifests = [
+        // v1 manifest with empty template
+        format!(
+            concat!(
+                "schema_version = 1\n\n[[programs]]\nid = \"kitty\"\nname = \"Kitty\"\n",
+                "rule = \"rules/kitty.toml\"\ntemplate = \"\"\nrule_version = 1\ntemplate_version = 1\n",
+                "min_termonet_version = \"1.8.0\"\nrule_sha256 = \"{valid_sha}\"\ntemplate_sha256 = \"{valid_sha}\"\n",
+            ),
+            valid_sha = valid_sha,
+        ),
+        // v2 manifest with template set and template_sha256 omitted
+        format!(
+            concat!(
+                "schema_version = 2\n\n[[programs]]\nid = \"kitty\"\nname = \"Kitty\"\n",
+                "rule = \"rules/kitty.toml\"\ntemplate = \"templates/kitty.tmpl\"\nrule_version = 1\ntemplate_version = 1\n",
+                "min_termonet_version = \"1.8.0\"\nrule_sha256 = \"{valid_sha}\"\n",
+            ),
+            valid_sha = valid_sha,
+        ),
+        // v2 manifest with template omitted and template_sha256 set
+        format!(
+            concat!(
+                "schema_version = 2\n\n[[programs]]\nid = \"kitty\"\nname = \"Kitty\"\n",
+                "rule = \"rules/kitty.toml\"\nrule_version = 1\ntemplate_version = 0\n",
+                "min_termonet_version = \"1.8.0\"\nrule_sha256 = \"{valid_sha}\"\ntemplate_sha256 = \"{valid_sha}\"\n",
+            ),
+            valid_sha = valid_sha,
+        ),
+        // v2 manifest with duplicate local filenames across extra_templates
+        format!(
+            concat!(
+                "schema_version = 2\n\n[[programs]]\nid = \"kvantum\"\nname = \"Kvantum\"\n",
+                "rule = \"rules/kvantum.toml\"\nrule_version = 1\nmin_termonet_version = \"1.8.0\"\n",
+                "rule_sha256 = \"{valid_sha}\"\n",
+                "[[programs.extra_templates]]\npath = \"templates/a/shared.tmpl\"\nversion = 1\nsha256 = \"{valid_sha}\"\n",
+                "[[programs.extra_templates]]\npath = \"templates/b/other.tmpl\"\nfilename = \"shared.tmpl\"\nversion = 1\nsha256 = \"{valid_sha}\"\n",
+            ),
+            valid_sha = valid_sha,
+        ),
+        // v2 manifest where extra_templates local filename collides with primary <id>.tmpl
+        format!(
+            concat!(
+                "schema_version = 2\n\n[[programs]]\nid = \"kitty\"\nname = \"Kitty\"\n",
+                "rule = \"rules/kitty.toml\"\ntemplate = \"templates/kitty.tmpl\"\nrule_version = 1\ntemplate_version = 1\n",
+                "min_termonet_version = \"1.8.0\"\nrule_sha256 = \"{valid_sha}\"\ntemplate_sha256 = \"{valid_sha}\"\n",
+                "[[programs.extra_templates]]\npath = \"templates/extra/kitty.tmpl\"\nversion = 1\nsha256 = \"{valid_sha}\"\n",
+            ),
+            valid_sha = valid_sha,
+        ),
+    ];
+
+    for bad in bad_manifests {
+        let mut map = HashMap::new();
+        map.insert(
+            format!("{OFFICIAL_REPO_URL}/registry.toml"),
+            Ok(bad.clone()),
+        );
+
+        let svc = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            MockTransport::new(map),
+            "1.8.0".into(),
+        );
+        svc.ensure_default_repo_config().unwrap();
+        let res = svc.sync_indexes();
+        assert!(
+            res.is_err(),
+            "Expected sync_indexes to reject invalid manifest:\n{bad}"
+        );
+    }
 
     let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
 }

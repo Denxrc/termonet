@@ -200,7 +200,14 @@ fn test_jsonc_literal_dotted_keys_and_recursive_deep_merge() {
 fn test_jsonc_renders_minijinja_and_handles_empty_and_single_line_objects() {
     let (engine, ctx) = test_engine_and_ctx(false);
 
-    // 1. Recursive render_toml_value_to_json with leaves, arrays, numbers, booleans, datetime
+    // 1. Recursive render_toml_value_to_json with leaves, arrays, numbers, booleans, datetime, and nested table keys
+    let mut nested_table = toml::map::Map::new();
+    nested_table.insert(
+        "key_{{ mode }}".to_string(),
+        toml::Value::String("val={{ mode }}".into()),
+    );
+    let dt: toml::value::Datetime = "2026-12-05T12:34:56Z".parse().unwrap();
+
     let mut inner = toml::map::Map::new();
     inner.insert(
         "greeting".to_string(),
@@ -209,6 +216,8 @@ fn test_jsonc_renders_minijinja_and_handles_empty_and_single_line_objects() {
     inner.insert("enabled".to_string(), toml::Value::Boolean(true));
     inner.insert("count".to_string(), toml::Value::Integer(42));
     inner.insert("ratio".to_string(), toml::Value::Float(1.5));
+    inner.insert("timestamp".to_string(), toml::Value::Datetime(dt));
+    inner.insert("nested".to_string(), toml::Value::Table(nested_table));
     inner.insert(
         "items".to_string(),
         toml::Value::Array(vec![
@@ -222,6 +231,8 @@ fn test_jsonc_renders_minijinja_and_handles_empty_and_single_line_objects() {
     assert_eq!(rendered_obj["enabled"], true);
     assert_eq!(rendered_obj["count"], 42);
     assert_eq!(rendered_obj["ratio"], 1.5);
+    assert_eq!(rendered_obj["timestamp"], "2026-12-05T12:34:56Z");
+    assert_eq!(rendered_obj["nested"]["key_light"], "val=light");
     assert_eq!(rendered_obj["items"][0], "light");
     assert_eq!(rendered_obj["items"][1], 9);
 

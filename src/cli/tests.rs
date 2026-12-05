@@ -571,10 +571,29 @@ fn test_cli_install_preview_displays_v2_extra_files_and_patches() {
         "when = \"light\"\n",
         "[patches.set]\n",
         "\"workbench.colorTheme\" = \"Termonet\"\n",
+        "\n",
+        "[[patches]]\n",
+        "format = \"marker_block\"\n",
+        "path = \"~/.config/v2app/hypr.conf\"\n",
+        "content = \"# marker\"\n",
+    );
+    let files_only_rule = concat!(
+        "version = 2\n",
+        "name = \"FilesOnly\"\n",
+        "[[files]]\n",
+        "content = \"dark = 1\"\n",
+        "output_path = \"~/.config/filesonly/dark.conf\"\n",
+        "when = \"dark\"\n",
+        "[[files]]\n",
+        "content = \"light = 1\"\n",
+        "output_path = \"~/.config/filesonly/light.conf\"\n",
+        "write_mode = \"create_if_missing\"\n",
+        "when = \"light\"\n",
     );
     let primary_tmpl = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
     let extra_tmpl = "# termonet-version: 2\n/* {{ active.primary.hex }} */\n";
     let r_sha = crate::registry::sha256_hex(rule_txt.as_bytes());
+    let f_sha = crate::registry::sha256_hex(files_only_rule.as_bytes());
     let t_sha = crate::registry::sha256_hex(primary_tmpl.as_bytes());
     let e_sha = crate::registry::sha256_hex(extra_tmpl.as_bytes());
 
@@ -596,16 +615,26 @@ fn test_cli_install_preview_displays_v2_extra_files_and_patches() {
             "path = \"templates/v2app/extra.tmpl\"\n",
             "filename = \"v2app-extra.tmpl\"\n",
             "version = 2\n",
-            "sha256 = \"{e_sha}\"\n",
+            "sha256 = \"{e_sha}\"\n\n",
+            "[[programs]]\n",
+            "id = \"filesonly\"\n",
+            "name = \"FilesOnly\"\n",
+            "category = \"desktop\"\n",
+            "rule = \"rules/filesonly.toml\"\n",
+            "rule_version = 2\n",
+            "min_termonet_version = \"1.8.0\"\n",
+            "rule_sha256 = \"{f_sha}\"\n",
         ),
         r_sha = r_sha,
         t_sha = t_sha,
         e_sha = e_sha,
+        f_sha = f_sha,
     );
 
     struct V2Mock {
         manifest: String,
         rule: String,
+        files_only_rule: String,
         primary_tmpl: String,
         extra_tmpl: String,
     }
@@ -615,6 +644,8 @@ fn test_cli_install_preview_displays_v2_extra_files_and_patches() {
                 Ok(self.manifest.clone())
             } else if url.ends_with("/rules/v2app.toml") {
                 Ok(self.rule.clone())
+            } else if url.ends_with("/rules/filesonly.toml") {
+                Ok(self.files_only_rule.clone())
             } else if url.ends_with("/templates/v2app.tmpl") {
                 Ok(self.primary_tmpl.clone())
             } else if url.ends_with("/templates/v2app/extra.tmpl") {
@@ -630,6 +661,7 @@ fn test_cli_install_preview_displays_v2_extra_files_and_patches() {
         V2Mock {
             manifest,
             rule: rule_txt.to_string(),
+            files_only_rule: files_only_rule.to_string(),
             primary_tmpl: primary_tmpl.to_string(),
             extra_tmpl: extra_tmpl.to_string(),
         },
@@ -670,10 +702,43 @@ fn test_cli_install_preview_displays_v2_extra_files_and_patches() {
         "[patch:json]",
         "[create_if_missing=false]",
         "[light]",
+        "~/.config/v2app/hypr.conf",
+        "[patch:marker]",
     ] {
         assert!(
             out_str.contains(expected),
             "Expected CLI install preview to contain '{expected}', got:\n{out_str}"
+        );
+    }
+
+    // Multi-entry primary-less [[files]] preview omits output_path: and lists all extra_file summaries
+    let mut input2 = std::io::Cursor::new(b"n\n");
+    let mut output2 = Vec::new();
+    let ok2 = crate::cli::execute_install_with_io(
+        &svc,
+        &["filesonly".into()],
+        false,
+        false,
+        &mut cfg,
+        &cfg_file,
+        &mut input2,
+        &mut output2,
+    )
+    .unwrap();
+    assert!(!ok2);
+
+    let out_files_only = String::from_utf8(output2).unwrap();
+    assert!(
+        !out_files_only.contains("output_path:"),
+        "Primary-less [[files]] preview must omit output_path:, got:\n{out_files_only}"
+    );
+    for expected in [
+        "extra_file:    ~/.config/filesonly/dark.conf [dark]",
+        "extra_file:    ~/.config/filesonly/light.conf [create_if_missing] [light]",
+    ] {
+        assert!(
+            out_files_only.contains(expected),
+            "Expected primary-less CLI install preview to contain '{expected}', got:\n{out_files_only}"
         );
     }
 

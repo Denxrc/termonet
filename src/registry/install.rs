@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
@@ -85,6 +85,37 @@ fn validate_toml_value_jinja(val: &toml::Value, engine: &TemplateEngine) -> Resu
         }
         _ => Ok(()),
     }
+}
+
+fn has_untracked_template_conflict<'a>(
+    templates_dir: &Path,
+    tracked: Option<&InstalledEntry>,
+    primary_filename: Option<&'a str>,
+    extra_filenames: impl IntoIterator<Item = &'a str>,
+) -> Result<bool> {
+    let mut owned: HashSet<&str> = HashSet::new();
+    if let Some(entry) = tracked {
+        if !entry.template_file.is_empty() {
+            owned.insert(entry.template_file.as_str());
+        }
+        for asset in &entry.extra_templates {
+            owned.insert(asset.file.as_str());
+        }
+    }
+
+    for fname in primary_filename.into_iter().chain(extra_filenames) {
+        sanitize_single_filename(fname)?;
+        if owned.contains(fname) {
+            continue;
+        }
+        // Only treat non-directories (regular files and symlinks) as conflicts so tests
+        // simulating write failures with a blocking directory still exercise rollback.
+        if fs::symlink_metadata(templates_dir.join(fname)).is_ok_and(|m| !m.is_dir()) {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
 }
 
 impl<T: RegistryTransport> RegistryService<T> {
@@ -195,12 +226,32 @@ impl<T: RegistryTransport> RegistryService<T> {
             let local_rule_path = self.paths.rules_dir.join(&rule_file_name);
             let tracked = lookup.installed_by_id.get(prog.id.as_str()).copied();
 
-            let has_local_conflict = match tracked {
+            let has_primary_manifest = !prog.template.is_empty();
+            if has_primary_manifest == prog.template_sha256.is_empty() {
+                return Err(TermonetError::Registry(format!(
+                    "Package '{}' has inconsistent 'template' and 'template_sha256' in manifest",
+                    prog.id
+                )));
+            }
+            let primary_tmpl_name = has_primary_manifest.then(|| format!("{}.tmpl", prog.id));
+            let mut incoming_extra_names = Vec::with_capacity(prog.extra_templates.len());
+            for asset in &prog.extra_templates {
+                incoming_extra_names.push(asset.local_filename()?);
+            }
+
+            let rule_or_tracked_conflict = match tracked {
                 Some(entry) => {
                     entry.repo != repo.name || is_entry_locally_modified(&self.paths, entry)
                 }
                 None => fs::symlink_metadata(&local_rule_path).is_ok(),
             };
+            let has_local_conflict = rule_or_tracked_conflict
+                || has_untracked_template_conflict(
+                    &self.paths.templates_dir,
+                    tracked,
+                    primary_tmpl_name.as_deref(),
+                    incoming_extra_names,
+                )?;
 
             if has_local_conflict && !force {
                 return Err(TermonetError::Registry(format!(
@@ -221,14 +272,6 @@ impl<T: RegistryTransport> RegistryService<T> {
                 )));
             }
 
-            let has_primary_manifest = !prog.template.is_empty();
-            if has_primary_manifest == prog.template_sha256.is_empty() {
-                return Err(TermonetError::Registry(format!(
-                    "Package '{}' has inconsistent 'template' and 'template_sha256' in manifest",
-                    prog.id
-                )));
-            }
-            let primary_tmpl_name = has_primary_manifest.then(|| format!("{}.tmpl", prog.id));
             let template_bytes = if has_primary_manifest {
                 let tmpl_rel = sanitize_relative_repo_path(&prog.template)?;
                 let tmpl_url = join_repo_url(&repo.url, tmpl_rel);
@@ -442,13 +485,24 @@ impl<T: RegistryTransport> RegistryService<T> {
                 let id = &item.preview.id;
                 validate_program_id(id)?;
                 let local_rule_path = self.paths.rules_dir.join(format!("{id}.toml"));
-                let conflict = match manifest.installed.iter().find(|e| e.id == *id) {
+                let existing = manifest.installed.iter().find(|e| e.id == *id);
+                let rule_or_tracked_conflict = match existing {
                     Some(entry) => {
                         entry.repo != item.preview.repo
                             || is_entry_locally_modified(&self.paths, entry)
                     }
                     None => fs::symlink_metadata(&local_rule_path).is_ok(),
                 };
+                let primary_name = item.template_bytes.as_ref().map(|_| format!("{id}.tmpl"));
+                let conflict = rule_or_tracked_conflict
+                    || has_untracked_template_conflict(
+                        &self.paths.templates_dir,
+                        existing,
+                        primary_name.as_deref(),
+                        item.extra_templates
+                            .iter()
+                            .map(|e| e.local_filename.as_str()),
+                    )?;
                 if conflict {
                     return Err(TermonetError::Registry(format!(
                         "Local rule or edit conflict for '{}'; pass --force to overwrite",
