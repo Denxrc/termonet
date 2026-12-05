@@ -43,6 +43,15 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Verify release tag matches Cargo.toml version
+        run: |
+          TAG_VER="${RELEASE_TAG#v}"
+          CARGO_VER="$(awk -F'"' '/^version[[:space:]]*=[[:space:]]*"/ { print $2; exit }' Cargo.toml)"
+          if [ "$TAG_VER" != "$CARGO_VER" ]; then
+            echo "Release tag '$RELEASE_TAG' does not match Cargo.toml version '$CARGO_VER'" >&2
+            exit 1
+          fi
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -52,9 +61,54 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+  feature-matrix:
+    name: Verify Feature Matrix (${{ matrix.label }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - label: no-default-features
+            flags: --no-default-features
+          - label: tui-only
+            flags: --no-default-features --features tui
+          - label: images
+            flags: --no-default-features --features images
+          - label: wayland
+            flags: --no-default-features --features wayland
+          - label: x11
+            flags: --no-default-features --features x11
+          - label: de
+            flags: --no-default-features --features de
+          - label: tui,images
+            flags: --no-default-features --features "tui,images"
+          - label: tui,registry
+            flags: --no-default-features --features "tui,registry"
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout target tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-features-${{ matrix.label }}
+
+      - name: Run Clippy (${{ matrix.label }})
+        run: cargo clippy --all-targets ${{ matrix.flags }} -- -D warnings
+
+      - name: Run tests (${{ matrix.label }})
+        run: cargo test --locked ${{ matrix.flags }}
+
   build:
     name: Build Static Linux Binary (${{ matrix.archive_suffix }})
-    needs: check
+    needs: [check, feature-matrix]
     strategy:
       fail-fast: false
       matrix:

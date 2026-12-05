@@ -1,0 +1,47 @@
+#!/usr/bin/env sh
+# Pre-push hook: runs full CI test/lint matrix before allowing git push.
+# Enable once per clone with: git config core.hooksPath .githooks
+# Bypass in an emergency with: git push --no-verify
+set -eu
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+HAS_NON_DELETE_PUSH=0
+IS_RELEASE_TAG=0
+
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+    [ -z "$local_sha" ] && continue
+    if [ "$local_sha" = "$ZERO_SHA" ]; then
+        continue
+    fi
+    HAS_NON_DELETE_PUSH=1
+    case "$local_ref" in
+        refs/tags/v[0-9]*.[0-9]*.[0-9]*)
+            IS_RELEASE_TAG=1
+            tag_name="${local_ref#refs/tags/}"
+            tag_ver="${tag_name#v}"
+            cargo_ver="$(git show "${local_sha}:Cargo.toml" | awk -F'"' '/^version[[:space:]]*=[[:space:]]*"/ { print $2; exit }')"
+            if [ "$tag_ver" != "$cargo_ver" ]; then
+                printf 'pre-push error: tag %s does not match Cargo.toml version (%s) at %s\n' \
+                    "$tag_name" "$cargo_ver" "$local_sha" >&2
+                exit 1
+            fi
+            printf 'pre-push: verified tag %s matches Cargo.toml (%s)\n' "$tag_name" "$cargo_ver"
+            ;;
+    esac
+done
+
+# Skip verification when only deleting remote branches/tags
+if [ "$HAS_NON_DELETE_PUSH" -eq 0 ]; then
+    exit 0
+fi
+
+if [ "$IS_RELEASE_TAG" -eq 1 ]; then
+    printf 'pre-push: release tag detected; running full CI + release build check...\n'
+    exec "$REPO_ROOT/scripts/ci-check.sh" --release
+fi
+
+printf 'pre-push: running full CI check (use `git push --no-verify` only for emergencies)...\n'
+exec "$REPO_ROOT/scripts/ci-check.sh"
