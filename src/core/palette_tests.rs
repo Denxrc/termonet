@@ -121,3 +121,233 @@ fn test_stress_directory_and_binary_garbage_as_wallpaper() {
     assert!(res.is_err(), "Palette from garbage bytes must fail cleanly");
     let _ = std::fs::remove_file(&garbage_file);
 }
+
+#[test]
+fn test_scheme_variant_roundtrip_and_invalid() {
+    use std::str::FromStr;
+
+    #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    struct VariantWrapper {
+        variant: SchemeVariant,
+    }
+
+    assert_eq!(SchemeVariant::ALL.len(), 9);
+    assert_eq!(SchemeVariant::default(), SchemeVariant::Content);
+
+    for &variant in SchemeVariant::ALL {
+        let canonical = variant.as_str();
+        assert_eq!(variant.to_string(), canonical);
+        assert_eq!(SchemeVariant::from_str(canonical).unwrap(), variant);
+        assert_eq!(
+            SchemeVariant::from_str(&format!("  {}  ", canonical.to_uppercase())).unwrap(),
+            variant
+        );
+
+        let wrapped = VariantWrapper { variant };
+        let serialized = toml::to_string(&wrapped).unwrap();
+        let deserialized: VariantWrapper = toml::from_str(&serialized).unwrap();
+        assert_eq!(deserialized, wrapped);
+    }
+
+    // Snake_case aliases
+    assert_eq!(
+        SchemeVariant::from_str("tonal_spot").unwrap(),
+        SchemeVariant::TonalSpot
+    );
+    assert_eq!(
+        SchemeVariant::from_str("fruit_salad").unwrap(),
+        SchemeVariant::FruitSalad
+    );
+    assert_eq!(
+        SchemeVariant::from_str("  TONAL_SPOT ").unwrap(),
+        SchemeVariant::TonalSpot
+    );
+
+    // Invalid variants
+    for invalid in ["", "   ", "cmf", "neon"] {
+        let err = SchemeVariant::from_str(invalid).unwrap_err();
+        assert!(
+            matches!(err, crate::error::TermonetError::Config(_)),
+            "Expected TermonetError::Config for '{invalid}', got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn test_palette_options_validate_contrast_bounds_and_neg_zero() {
+    for valid in [-1.0, -0.25, 0.0, 0.5, 1.0] {
+        let res = PaletteOptions::validate_contrast(valid).unwrap();
+        assert_eq!(res, valid);
+        let opts = PaletteOptions::normalized(SchemeVariant::Vibrant, valid).unwrap();
+        assert_eq!(opts.variant, SchemeVariant::Vibrant);
+        assert_eq!(opts.contrast_level, valid);
+    }
+
+    // Negative zero must normalize to positive zero
+    let neg_zero = PaletteOptions::validate_contrast(-0.0).unwrap();
+    assert_eq!(neg_zero, 0.0);
+    assert!(!neg_zero.is_sign_negative());
+
+    let neg_zero_opts = PaletteOptions::normalized(SchemeVariant::Content, -0.0).unwrap();
+    assert!(!neg_zero_opts.contrast_level.is_sign_negative());
+    assert_eq!(neg_zero_opts.contrast_milli(), 0);
+
+    // Deterministic milli scaling
+    assert_eq!(
+        PaletteOptions::normalized(SchemeVariant::Content, -0.25)
+            .unwrap()
+            .contrast_milli(),
+        -250
+    );
+    assert_eq!(
+        PaletteOptions::normalized(SchemeVariant::Content, 1.0)
+            .unwrap()
+            .contrast_milli(),
+        1000
+    );
+
+    // Out-of-range and non-finite values must fail
+    for invalid in [-1.01, 1.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = PaletteOptions::validate_contrast(invalid).unwrap_err();
+        assert!(
+            matches!(err, crate::error::TermonetError::Config(_)),
+            "Expected TermonetError::Config for {invalid:?}, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn test_default_options_match_legacy_from_seed_color_byte_for_byte() {
+    let seeds = [
+        MaterialRgb::new(0x2a, 0x85, 0x55),
+        MaterialRgb::new(0x1f, 0x4e, 0x79),
+        MaterialRgb::new(0xd9, 0x6b, 0x27),
+        MaterialRgb::new(0x7a, 0x7a, 0x7a),
+        MaterialRgb::new(0xc4, 0x3b, 0x99),
+    ];
+
+    for seed in seeds {
+        let legacy = GeneratedPalette::from_seed_color(seed);
+        let with_default =
+            GeneratedPalette::from_seed_color_with_options(seed, PaletteOptions::default());
+        assert_eq!(
+            with_default, legacy,
+            "Default PaletteOptions must match legacy from_seed_color byte-for-byte"
+        );
+    }
+}
+
+#[test]
+fn test_variants_produce_distinct_schemes_and_monochrome_ansi_is_grayscale() {
+    let seed = MaterialRgb::new(0x2a, 0x85, 0x55);
+
+    let content = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: 0.0,
+        },
+    );
+    let vibrant = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Vibrant,
+            contrast_level: 0.0,
+        },
+    );
+    assert_ne!(
+        vibrant, content,
+        "Vibrant variant must produce a distinct palette from Content"
+    );
+
+    let mono = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Monochrome,
+            contrast_level: 0.0,
+        },
+    );
+
+    let ansi_chromatic_slots = [
+        mono.terminal.color1,
+        mono.terminal.color2,
+        mono.terminal.color3,
+        mono.terminal.color4,
+        mono.terminal.color5,
+        mono.terminal.color6,
+        mono.terminal.color9,
+        mono.terminal.color10,
+        mono.terminal.color11,
+        mono.terminal.color12,
+        mono.terminal.color13,
+        mono.terminal.color14,
+        mono.terminal_light.color1,
+        mono.terminal_light.color2,
+        mono.terminal_light.color3,
+        mono.terminal_light.color4,
+        mono.terminal_light.color5,
+        mono.terminal_light.color6,
+        mono.terminal_light.color9,
+        mono.terminal_light.color10,
+        mono.terminal_light.color11,
+        mono.terminal_light.color12,
+        mono.terminal_light.color13,
+        mono.terminal_light.color14,
+    ];
+
+    for color in ansi_chromatic_slots {
+        assert!(
+            color.r == color.g && color.g == color.b,
+            "Monochrome ANSI color must be pure grayscale, got {color:?}"
+        );
+    }
+}
+
+#[test]
+fn test_contrast_level_scales_dark_and_light_ansi_tones() {
+    let luminance = |c: RgbColor| -> f64 {
+        0.2126 * f64::from(c.r) + 0.7152 * f64::from(c.g) + 0.0722 * f64::from(c.b)
+    };
+
+    let seed = MaterialRgb::new(0x2a, 0x85, 0x55);
+    let low = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: -1.0,
+        },
+    );
+    let high = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: 1.0,
+        },
+    );
+
+    // Higher contrast -> brighter dark ANSI colors
+    assert!(
+        luminance(high.terminal.color1) > luminance(low.terminal.color1),
+        "Expected high-contrast dark color1 ({:?}) to be brighter than low-contrast ({:?})",
+        high.terminal.color1,
+        low.terminal.color1
+    );
+
+    // Higher contrast -> darker light ANSI colors
+    assert!(
+        luminance(high.terminal_light.color1) < luminance(low.terminal_light.color1),
+        "Expected high-contrast light color1 ({:?}) to be darker than low-contrast ({:?})",
+        high.terminal_light.color1,
+        low.terminal_light.color1
+    );
+
+    // Defensive clamping: non-finite contrast falls back to 0.0 without panicking
+    let nan_palette = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: f64::NAN,
+        },
+    );
+    assert_eq!(nan_palette, GeneratedPalette::from_seed_color(seed));
+}

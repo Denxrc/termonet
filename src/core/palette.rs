@@ -10,14 +10,151 @@ use material_colors::{
     score::Score,
 };
 use serde::{Deserialize, Serialize};
+use std::fmt;
 #[cfg(feature = "images")]
 use std::path::Path;
+use std::str::FromStr;
 
 use crate::core::color::{MaterialScheme, RgbColor, TerminalPalette};
 #[cfg(feature = "images")]
 use crate::core::image::{load_and_preprocess_image, to_material_pixels};
-#[cfg(feature = "images")]
-use crate::error::Result;
+use crate::error::{Result, TermonetError};
+
+/// Supported single-source Material 3 dynamic color scheme variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SchemeVariant {
+    #[default]
+    Content,
+    TonalSpot,
+    Vibrant,
+    Expressive,
+    Fidelity,
+    Monochrome,
+    Neutral,
+    Rainbow,
+    FruitSalad,
+}
+
+impl SchemeVariant {
+    /// All supported single-source Material 3 scheme variants in canonical order.
+    pub const ALL: &'static [Self] = &[
+        Self::Content,
+        Self::TonalSpot,
+        Self::Vibrant,
+        Self::Expressive,
+        Self::Fidelity,
+        Self::Monochrome,
+        Self::Neutral,
+        Self::Rainbow,
+        Self::FruitSalad,
+    ];
+
+    /// Returns the canonical kebab-case identifier for this variant.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Content => "content",
+            Self::TonalSpot => "tonal-spot",
+            Self::Vibrant => "vibrant",
+            Self::Expressive => "expressive",
+            Self::Fidelity => "fidelity",
+            Self::Monochrome => "monochrome",
+            Self::Neutral => "neutral",
+            Self::Rainbow => "rainbow",
+            Self::FruitSalad => "fruit-salad",
+        }
+    }
+
+    /// Converts this variant to the corresponding `material-colors` dynamic scheme variant.
+    #[must_use]
+    pub const fn to_material_variant(self) -> Variant {
+        match self {
+            Self::Content => Variant::Content,
+            Self::TonalSpot => Variant::TonalSpot,
+            Self::Vibrant => Variant::Vibrant,
+            Self::Expressive => Variant::Expressive,
+            Self::Fidelity => Variant::Fidelity,
+            Self::Monochrome => Variant::Monochrome,
+            Self::Neutral => Variant::Neutral,
+            Self::Rainbow => Variant::Rainbow,
+            Self::FruitSalad => Variant::FruitSalad,
+        }
+    }
+}
+
+impl fmt::Display for SchemeVariant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SchemeVariant {
+    type Err = TermonetError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "content" => Ok(Self::Content),
+            "tonal-spot" | "tonal_spot" => Ok(Self::TonalSpot),
+            "vibrant" => Ok(Self::Vibrant),
+            "expressive" => Ok(Self::Expressive),
+            "fidelity" => Ok(Self::Fidelity),
+            "monochrome" => Ok(Self::Monochrome),
+            "neutral" => Ok(Self::Neutral),
+            "rainbow" => Ok(Self::Rainbow),
+            "fruit-salad" | "fruit_salad" => Ok(Self::FruitSalad),
+            _ => Err(TermonetError::Config(format!(
+                "Invalid scheme variant '{}'. Expected one of: content, tonal-spot, vibrant, expressive, fidelity, monochrome, neutral, rainbow, fruit-salad",
+                s.trim()
+            ))),
+        }
+    }
+}
+
+/// Dynamic Material 3 palette generation options.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaletteOptions {
+    /// Material 3 dynamic scheme algorithm variant.
+    pub variant: SchemeVariant,
+    /// Continuous contrast scaling level in `[-1.0, 1.0]`.
+    pub contrast_level: f64,
+}
+
+impl Default for PaletteOptions {
+    fn default() -> Self {
+        Self {
+            variant: SchemeVariant::Content,
+            contrast_level: 0.0,
+        }
+    }
+}
+
+impl PaletteOptions {
+    /// Validates a contrast level in `[-1.0, 1.0]` and normalizes `-0.0` to `0.0`.
+    pub fn validate_contrast(level: f64) -> Result<f64> {
+        if !level.is_finite() || !(-1.0..=1.0).contains(&level) {
+            return Err(TermonetError::Config(format!(
+                "Invalid contrast level '{level}': expected a finite number in range -1.0..=1.0"
+            )));
+        }
+        Ok(if level == 0.0 { 0.0 } else { level })
+    }
+
+    /// Creates a validated and normalized `PaletteOptions` instance.
+    pub fn normalized(variant: SchemeVariant, contrast_level: f64) -> Result<Self> {
+        let contrast_level = Self::validate_contrast(contrast_level)?;
+        Ok(Self {
+            variant,
+            contrast_level,
+        })
+    }
+
+    /// Returns the contrast level scaled to integer milli-units for deterministic cache comparison.
+    #[must_use]
+    pub fn contrast_milli(&self) -> i32 {
+        (self.contrast_level * 1000.0).round() as i32
+    }
+}
 
 /// High-level structure containing both the Material You theme and the 16-color ANSI terminal palette.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,17 +197,36 @@ impl GeneratedPalette {
     /// Returns `TermonetError` if file reading or decoding fails.
     #[cfg(feature = "images")]
     pub fn from_image_path<P: AsRef<Path>>(image_path: P) -> Result<Self> {
+        Self::from_image_path_with_options(image_path, PaletteOptions::default())
+    }
+
+    /// Extracts colors and generates a complete Material You palette from an image file using custom engine options.
+    ///
+    /// # Errors
+    /// Returns `TermonetError` if file reading or decoding fails.
+    #[cfg(feature = "images")]
+    pub fn from_image_path_with_options<P: AsRef<Path>>(
+        image_path: P,
+        options: PaletteOptions,
+    ) -> Result<Self> {
         let image = load_and_preprocess_image(image_path)?;
         let pixels = to_material_pixels(&image);
-        Ok(Self::from_pixels(&pixels))
+        Ok(Self::from_pixels_with_options(&pixels, options))
     }
 
     /// Generates a palette directly from a slice of Material RGB pixels.
     #[cfg(feature = "images")]
     #[must_use]
     pub fn from_pixels(pixels: &[MaterialRgb]) -> Self {
+        Self::from_pixels_with_options(pixels, PaletteOptions::default())
+    }
+
+    /// Generates a palette directly from a slice of Material RGB pixels using custom engine options.
+    #[cfg(feature = "images")]
+    #[must_use]
+    pub fn from_pixels_with_options(pixels: &[MaterialRgb], options: PaletteOptions) -> Self {
         let seed_rgb = Self::extract_best_seed(pixels);
-        Self::from_seed_color(seed_rgb)
+        Self::from_seed_color_with_options(seed_rgb, options)
     }
 
     /// Extracts the most representative and vibrant seed color from an image.
@@ -109,13 +265,39 @@ impl GeneratedPalette {
     /// Generates light/dark schemes and harmonized terminal colors from a given seed color.
     #[must_use]
     pub fn from_seed_color(seed: MaterialRgb) -> Self {
-        // Use Variant::Content to preserve natural image fidelity and avoid artificial oversaturation
-        let theme = ThemeBuilder::with_source(seed)
-            .variant(Variant::Content)
-            .build();
+        Self::from_seed_color_with_options(seed, PaletteOptions::default())
+    }
+
+    /// Generates light/dark schemes and harmonized terminal colors from a seed color and engine options.
+    #[must_use]
+    pub fn from_seed_color_with_options(seed: MaterialRgb, options: PaletteOptions) -> Self {
+        let contrast = if options.contrast_level.is_finite() {
+            options.contrast_level.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+
+        // Omitting `.contrast_level()` when contrast == 0.0 preserves material-colors' exact default.
+        let mut builder =
+            ThemeBuilder::with_source(seed).variant(options.variant.to_material_variant());
+        if contrast != 0.0 {
+            builder = builder.contrast_level(contrast);
+        }
+        let theme = builder.build();
+
         let seed_hct = Hct::new(seed);
-        // Tasteful chroma clamp (16.0..36.0) to match the atmospheric saturation of the wallpaper
-        let chroma = seed_hct.get_chroma().clamp(16.0, 36.0);
+        let (chroma, bright_chroma, normal_chroma_light) = match options.variant {
+            SchemeVariant::Monochrome => (0.0, 0.0, 0.0),
+            SchemeVariant::Neutral => {
+                let c = seed_hct.get_chroma().clamp(4.0, 14.0);
+                (c, c + 4.0, c + 2.0)
+            }
+            _ => {
+                // Tasteful chroma clamp (16.0..36.0) to match the atmospheric saturation of the wallpaper
+                let c = seed_hct.get_chroma().clamp(16.0, 36.0);
+                (c, c + 6.0, c + 4.0)
+            }
+        };
 
         let dark_scheme = theme.schemes.dark;
         let light_scheme = theme.schemes.light;
@@ -139,9 +321,10 @@ impl GeneratedPalette {
             harm_hues[i] = harmonized_hct.get_hue();
         }
 
-        let normal_tone = 72.0;
-        let bright_tone = 86.0;
-        let bright_chroma = chroma + 6.0;
+        let normal_tone = (72.0 + contrast * 12.0).clamp(56.0, 88.0);
+        let bright_tone = (86.0 + contrast * 8.0).clamp(74.0, 96.0);
+        let muted_black_tone = (45.0 + contrast * 10.0).clamp(32.0, 60.0);
+        let bright_white_tone = (95.0 + contrast * 3.0).clamp(88.0, 99.0);
 
         let red_normal: MaterialRgb = Hct::from(harm_hues[0], chroma, normal_tone).into();
         let red_bright: MaterialRgb = Hct::from(harm_hues[0], bright_chroma, bright_tone).into();
@@ -162,8 +345,10 @@ impl GeneratedPalette {
         let cyan_normal: MaterialRgb = Hct::from(harm_hues[5], chroma, normal_tone).into();
         let cyan_bright: MaterialRgb = Hct::from(harm_hues[5], bright_chroma, bright_tone).into();
 
-        let muted_black: MaterialRgb = Hct::from(seed_hct.get_hue(), chroma * 0.3, 45.0).into();
-        let bright_white: MaterialRgb = Hct::from(seed_hct.get_hue(), chroma * 0.1, 95.0).into();
+        let muted_black: MaterialRgb =
+            Hct::from(seed_hct.get_hue(), chroma * 0.3, muted_black_tone).into();
+        let bright_white: MaterialRgb =
+            Hct::from(seed_hct.get_hue(), chroma * 0.1, bright_white_tone).into();
 
         let terminal = TerminalPalette {
             // Normal 0..7
@@ -193,41 +378,45 @@ impl GeneratedPalette {
         };
 
         // --- Light Terminal ANSI Colors ---
-        let normal_tone_light = 38.0;
-        let bright_tone_light = 52.0;
+        let normal_tone_light = (38.0 - contrast * 14.0).clamp(20.0, 54.0);
+        let bright_tone_light = (52.0 - contrast * 12.0).clamp(36.0, 66.0);
+        let dark_gray_light_tone = (20.0 - contrast * 8.0).clamp(10.0, 32.0);
+        let soft_gray_light_tone = (50.0 - contrast * 10.0).clamp(36.0, 62.0);
 
         let red_normal_light: MaterialRgb =
-            Hct::from(harm_hues[0], chroma + 4.0, normal_tone_light).into();
+            Hct::from(harm_hues[0], normal_chroma_light, normal_tone_light).into();
         let red_bright_light: MaterialRgb =
             Hct::from(harm_hues[0], bright_chroma, bright_tone_light).into();
 
         let green_normal_light: MaterialRgb =
-            Hct::from(harm_hues[1], chroma + 4.0, normal_tone_light).into();
+            Hct::from(harm_hues[1], normal_chroma_light, normal_tone_light).into();
         let green_bright_light: MaterialRgb =
             Hct::from(harm_hues[1], bright_chroma, bright_tone_light).into();
 
         let yellow_normal_light: MaterialRgb =
-            Hct::from(harm_hues[2], chroma + 4.0, normal_tone_light).into();
+            Hct::from(harm_hues[2], normal_chroma_light, normal_tone_light).into();
         let yellow_bright_light: MaterialRgb =
             Hct::from(harm_hues[2], bright_chroma, bright_tone_light).into();
 
         let blue_normal_light: MaterialRgb =
-            Hct::from(harm_hues[3], chroma + 4.0, normal_tone_light).into();
+            Hct::from(harm_hues[3], normal_chroma_light, normal_tone_light).into();
         let blue_bright_light: MaterialRgb =
             Hct::from(harm_hues[3], bright_chroma, bright_tone_light).into();
 
         let magenta_normal_light: MaterialRgb =
-            Hct::from(harm_hues[4], chroma + 4.0, normal_tone_light).into();
+            Hct::from(harm_hues[4], normal_chroma_light, normal_tone_light).into();
         let magenta_bright_light: MaterialRgb =
             Hct::from(harm_hues[4], bright_chroma, bright_tone_light).into();
 
         let cyan_normal_light: MaterialRgb =
-            Hct::from(harm_hues[5], chroma + 4.0, normal_tone_light).into();
+            Hct::from(harm_hues[5], normal_chroma_light, normal_tone_light).into();
         let cyan_bright_light: MaterialRgb =
             Hct::from(harm_hues[5], bright_chroma, bright_tone_light).into();
 
-        let dark_gray_light: MaterialRgb = Hct::from(seed_hct.get_hue(), chroma * 0.2, 20.0).into();
-        let soft_gray_light: MaterialRgb = Hct::from(seed_hct.get_hue(), chroma * 0.2, 50.0).into();
+        let dark_gray_light: MaterialRgb =
+            Hct::from(seed_hct.get_hue(), chroma * 0.2, dark_gray_light_tone).into();
+        let soft_gray_light: MaterialRgb =
+            Hct::from(seed_hct.get_hue(), chroma * 0.2, soft_gray_light_tone).into();
         let light_gray_light: MaterialRgb =
             Hct::from(seed_hct.get_hue(), chroma * 0.1, 85.0).into();
         let pure_white_light: MaterialRgb =
