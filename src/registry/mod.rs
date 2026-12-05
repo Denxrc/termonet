@@ -23,8 +23,9 @@ pub use client::{HttpTransport, MAX_ASSET_BYTES, MAX_MANIFEST_BYTES, RegistryTra
 pub use types::{CatalogEntry, CatalogStatus};
 #[cfg(feature = "registry")]
 pub use types::{
-    InstallPreview, InstalledEntry, InstalledManifest, RegistryManifest, RegistryProgram,
-    RepoConfig, UpdateReport, is_valid_sha256_hex, is_version_compatible,
+    InstallPreview, InstalledEntry, InstalledManifest, InstalledTemplateAsset,
+    PreparedTemplateFile, PreviewFileTarget, PreviewPatchTarget, RegistryManifest, RegistryProgram,
+    RegistryTemplateAsset, RepoConfig, UpdateReport, is_valid_sha256_hex, is_version_compatible,
     sanitize_relative_repo_path, sanitize_single_filename, sha256_hex, validate_program_id,
 };
 
@@ -82,7 +83,8 @@ impl RegistryPaths {
 pub struct PreparedInstall {
     pub preview: InstallPreview,
     pub rule_bytes: Vec<u8>,
-    pub template_bytes: Vec<u8>,
+    pub template_bytes: Option<Vec<u8>>,
+    pub extra_templates: Vec<PreparedTemplateFile>,
     pub parsed_rule: ProgramRule,
     pub upstream_rule_sha256: String,
 }

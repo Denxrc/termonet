@@ -1041,8 +1041,10 @@ fn test_corrupt_installed_toml_fails_instead_of_wiping_manifest() {
             id: "kitty".into(),
             repo: "official".into(),
             name: "Kitty".into(),
-            output_path: "~/.config/kitty/colors.conf".into(),
+            output_path: Some("~/.config/kitty/colors.conf".into()),
             target_config: None,
+            extra_files: vec![],
+            patches: vec![],
             reload_cmd: None,
             reload_trust: crate::template::HookTrustLevel::Green,
             has_local_conflict: false,
@@ -1050,7 +1052,8 @@ fn test_corrupt_installed_toml_fails_instead_of_wiping_manifest() {
             template_version: 1,
         },
         rule_bytes: b"version = 1\nname = \"Kitty\"\ntemplate = \"kitty.tmpl\"\noutput_path = \"~/.config/kitty/c.conf\"\n".to_vec(),
-        template_bytes: b"fg={{theme.primary.hex}}".to_vec(),
+        template_bytes: Some(b"fg={{theme.primary.hex}}".to_vec()),
+        extra_templates: vec![],
         parsed_rule: ProgramRule {
             id: "kitty".into(),
             version: 1,
@@ -1141,8 +1144,10 @@ fn test_commit_install_rolls_back_entire_batch_on_second_package_error() {
             id: id.into(),
             repo: "official".into(),
             name: id.into(),
-            output_path: format!("~/.config/{id}/c.conf"),
+            output_path: Some(format!("~/.config/{id}/c.conf")),
             target_config: None,
+            extra_files: vec![],
+            patches: vec![],
             reload_cmd: None,
             reload_trust: crate::template::HookTrustLevel::Green,
             has_local_conflict: false,
@@ -1153,7 +1158,8 @@ fn test_commit_install_rolls_back_entire_batch_on_second_package_error() {
             "version = 1\nname = \"{id}\"\ntemplate = \"{id}.tmpl\"\noutput_path = \"~/.config/{id}/c.conf\"\n"
         )
         .into_bytes(),
-        template_bytes: b"fg={{theme.primary.hex}}".to_vec(),
+        template_bytes: Some(b"fg={{theme.primary.hex}}".to_vec()),
+        extra_templates: vec![],
         parsed_rule: ProgramRule {
             id: id.into(),
             version: 1,
@@ -1261,6 +1267,555 @@ fn test_update_flags_changed_hook_without_force() {
 
     let rep_force = svc2.update_installed(true, false).unwrap();
     assert_eq!(rep_force.updated, vec!["foot".to_string()]);
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}
+
+#[test]
+fn test_prepare_and_commit_multi_template_package_and_remove() {
+    let paths = temp_registry_paths("v2_multi_pkg");
+    let rule_txt = concat!(
+        "version = 2\n",
+        "name = \"Kvantum\"\n",
+        "template = \"ignored_upstream.tmpl\"\n",
+        "output_path = \"~/.config/Kvantum/Termonet/Termonet.kvconfig\"\n",
+        "[[files]]\n",
+        "template = \"kvantum-svg.tmpl\"\n",
+        "output_path = \"~/.config/Kvantum/Termonet/Termonet.svg\"\n",
+        "write_mode = \"overwrite\"\n",
+        "when = \"dark\"\n",
+        "[[patches]]\n",
+        "format = \"ini\"\n",
+        "path = \"~/.config/Kvantum/kvantum.kvconfig\"\n",
+        "section = \"General\"\n",
+        "[patches.set]\n",
+        "theme = \"Termonet\"\n",
+    );
+    let primary_tmpl = "# termonet-version: 1\n[General]\ncolor={{ active.primary.hex }}\n";
+    let extra_tmpl = "# termonet-version: 2\n<svg fill=\"{{ active.primary.hex }}\"/>\n";
+
+    let r_sha = sha256_hex(rule_txt.as_bytes());
+    let t_sha = sha256_hex(primary_tmpl.as_bytes());
+    let e_sha = sha256_hex(extra_tmpl.as_bytes());
+
+    let manifest = format!(
+        "schema_version = 2\n\n[[programs]]\nid = \"kvantum\"\nname = \"Kvantum\"\ncategory = \"desktop\"\nrule = \"rules/kvantum.toml\"\ntemplate = \"templates/kvantum.tmpl\"\nrule_version = 2\ntemplate_version = 1\nmin_termonet_version = \"1.8.0\"\nrule_sha256 = \"{r_sha}\"\ntemplate_sha256 = \"{t_sha}\"\n\n[[programs.extra_templates]]\npath = \"templates/kvantum/svg.tmpl\"\nfilename = \"kvantum-svg.tmpl\"\nversion = 2\nsha256 = \"{e_sha}\"\n"
+    );
+
+    let mut map = HashMap::new();
+    map.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(manifest));
+    map.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/kvantum.toml"),
+        Ok(rule_txt.to_string()),
+    );
+    map.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum.tmpl"),
+        Ok(primary_tmpl.to_string()),
+    );
+    map.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum/svg.tmpl"),
+        Ok(extra_tmpl.to_string()),
+    );
+
+    let svc = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map.clone()),
+        "1.8.0".into(),
+    );
+    svc.ensure_default_repo_config().unwrap();
+    svc.sync_indexes().unwrap();
+
+    let prepared = svc.prepare_install(&["kvantum".into()], false).unwrap();
+    assert_eq!(prepared.len(), 1);
+    let pv = &prepared[0].preview;
+    assert_eq!(
+        pv.output_path.as_deref(),
+        Some("~/.config/Kvantum/Termonet/Termonet.kvconfig")
+    );
+    assert_eq!(pv.extra_files.len(), 1);
+    assert_eq!(
+        pv.extra_files[0].output_path,
+        "~/.config/Kvantum/Termonet/Termonet.svg"
+    );
+    assert_eq!(
+        pv.extra_files[0].write_mode,
+        crate::template::WriteMode::Overwrite
+    );
+    assert_eq!(
+        pv.extra_files[0].when,
+        crate::template::ThemeCondition::Dark
+    );
+    assert_eq!(pv.patches.len(), 1);
+    assert_eq!(pv.patches[0].path, "~/.config/Kvantum/kvantum.kvconfig");
+    assert_eq!(pv.patches[0].format, crate::template::PatchFormat::Ini);
+    assert!(pv.patches[0].create_if_missing);
+
+    svc.commit_install(&prepared, false, false).unwrap();
+    assert!(paths.rules_dir.join("kvantum.toml").is_file());
+    assert!(paths.templates_dir.join("kvantum.tmpl").is_file());
+    assert!(paths.templates_dir.join("kvantum-svg.tmpl").is_file());
+    assert_eq!(
+        fs::read_to_string(paths.templates_dir.join("kvantum-svg.tmpl")).unwrap(),
+        extra_tmpl
+    );
+
+    // Extra template SHA mismatch must reject without touching disk
+    let mut bad_map = map;
+    bad_map.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum/svg.tmpl"),
+        Ok("tampered".to_string()),
+    );
+    let svc_bad = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(bad_map),
+        "1.8.0".into(),
+    );
+    assert!(svc_bad.prepare_install(&["kvantum".into()], true).is_err());
+
+    // Remove deletes rule + primary + all extra templates cleanly
+    svc.remove_program("kvantum").unwrap();
+    assert!(!paths.rules_dir.join("kvantum.toml").exists());
+    assert!(!paths.templates_dir.join("kvantum.tmpl").exists());
+    assert!(!paths.templates_dir.join("kvantum-svg.tmpl").exists());
+
+    // Also test patch-only v2 package without primary template
+    let patch_only_rule = concat!(
+        "version = 1\n",
+        "name = \"PatchOnly\"\n",
+        "[[patches]]\n",
+        "format = \"json\"\n",
+        "path = \"~/.config/app/settings.json\"\n",
+        "[patches.set]\n",
+        "\"workbench.colorTheme\" = \"Termonet\"\n",
+    );
+    let po_sha = sha256_hex(patch_only_rule.as_bytes());
+    let po_manifest = format!(
+        "schema_version = 2\n\n[[programs]]\nid = \"patchonly\"\nname = \"PatchOnly\"\nrule = \"rules/patchonly.toml\"\nrule_version = 1\nmin_termonet_version = \"1.8.0\"\nrule_sha256 = \"{po_sha}\"\n"
+    );
+    let mut po_map = HashMap::new();
+    po_map.insert(
+        format!("{OFFICIAL_REPO_URL}/registry.toml"),
+        Ok(po_manifest),
+    );
+    po_map.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/patchonly.toml"),
+        Ok(patch_only_rule.to_string()),
+    );
+    let svc_po = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(po_map),
+        "1.8.0".into(),
+    );
+    svc_po.sync_indexes().unwrap();
+    let po_prep = svc_po
+        .prepare_install(&["patchonly".into()], false)
+        .unwrap();
+    assert!(po_prep[0].preview.output_path.is_none());
+    assert!(po_prep[0].template_bytes.is_none());
+    svc_po.commit_install(&po_prep, false, false).unwrap();
+    assert!(paths.rules_dir.join("patchonly.toml").is_file());
+    svc_po.remove_program("patchonly").unwrap();
+    assert!(!paths.rules_dir.join("patchonly.toml").exists());
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}
+
+#[test]
+fn test_prepare_install_rejects_missing_extra_template_ref_bad_patch_jinja_and_unsafe_paths() {
+    let paths = temp_registry_paths("v2_prepare_rejects");
+
+    let cases: Vec<(&str, &str)> = vec![
+        (
+            "missing_tpl",
+            concat!(
+                "version = 1\nname = \"Missing\"\n",
+                "[[files]]\ntemplate = \"undeclared.tmpl\"\noutput_path = \"~/.config/app/a.conf\"\n",
+            ),
+        ),
+        (
+            "traversal_tpl",
+            concat!(
+                "version = 1\nname = \"Trav\"\n",
+                "[[files]]\ntemplate = \"../secret.tmpl\"\noutput_path = \"~/.config/app/a.conf\"\n",
+            ),
+        ),
+        (
+            "bad_file_jinja",
+            concat!(
+                "version = 1\nname = \"BadJinja\"\n",
+                "[[files]]\ncontent = \"{{ unclosed\"\noutput_path = \"~/.config/app/a.conf\"\n",
+            ),
+        ),
+        (
+            "bad_patch_marker_jinja",
+            concat!(
+                "version = 1\nname = \"BadPatchMarker\"\n",
+                "[[patches]]\nformat = \"marker_block\"\npath = \"~/.config/app/a.conf\"\ncontent = \"{% if bad %}\"\n",
+            ),
+        ),
+        (
+            "bad_patch_nested_json_jinja",
+            concat!(
+                "version = 1\nname = \"BadPatchJson\"\n",
+                "[[patches]]\nformat = \"json\"\npath = \"~/.config/app/a.json\"\n",
+                "[patches.set.nested]\ncolor = \"{{ broken\"\n",
+            ),
+        ),
+        (
+            "unsafe_file_path",
+            concat!(
+                "version = 1\nname = \"UnsafeFile\"\n",
+                "[[files]]\ncontent = \"ok\"\noutput_path = \"~/.ssh/authorized_keys\"\nwhen = \"light\"\n",
+            ),
+        ),
+        (
+            "unsafe_patch_path",
+            concat!(
+                "version = 1\nname = \"UnsafePatch\"\n",
+                "[[patches]]\nformat = \"ini\"\npath = \"/etc/passwd\"\n[patches.set]\na = \"b\"\n",
+            ),
+        ),
+    ];
+
+    for (id, rule_txt) in cases {
+        let r_sha = sha256_hex(rule_txt.as_bytes());
+        let manifest = format!(
+            "schema_version = 2\n\n[[programs]]\nid = \"{id}\"\nname = \"{id}\"\nrule = \"rules/{id}.toml\"\nrule_version = 1\nmin_termonet_version = \"1.8.0\"\nrule_sha256 = \"{r_sha}\"\n"
+        );
+        let mut map = HashMap::new();
+        map.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(manifest));
+        map.insert(
+            format!("{OFFICIAL_REPO_URL}/rules/{id}.toml"),
+            Ok(rule_txt.to_string()),
+        );
+
+        let svc = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            MockTransport::new(map),
+            "1.8.0".into(),
+        );
+        svc.ensure_default_repo_config().unwrap();
+        svc.sync_indexes().unwrap();
+
+        let res = svc.prepare_install(&[id.into()], false);
+        assert!(
+            res.is_err(),
+            "Expected prepare_install to reject case '{id}'"
+        );
+    }
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}
+
+#[test]
+fn test_commit_install_rejects_cross_package_template_filename_collision_and_cleans_obsolete_on_upgrade()
+ {
+    let paths = temp_registry_paths("v2_ownership_obsolete");
+
+    let rule_a_v1 = concat!(
+        "version = 1\nname = \"AppA\"\ntemplate = \"a.tmpl\"\noutput_path = \"~/.config/a/a.conf\"\n",
+        "[[files]]\ntemplate = \"shared.tmpl\"\noutput_path = \"~/.config/a/shared.conf\"\n",
+        "[[files]]\ntemplate = \"obsolete.tmpl\"\noutput_path = \"~/.config/a/obs.conf\"\n",
+    );
+    let tmpl_a = "# termonet-version: 1\na={{ active.primary.hex }}\n";
+    let tmpl_shared = "# termonet-version: 1\ns={{ active.primary.hex }}\n";
+    let tmpl_obs = "# termonet-version: 1\no={{ active.primary.hex }}\n";
+
+    let rule_b = concat!(
+        "version = 1\nname = \"AppB\"\ntemplate = \"b.tmpl\"\noutput_path = \"~/.config/b/b.conf\"\n",
+        "[[files]]\ntemplate = \"shared.tmpl\"\noutput_path = \"~/.config/b/shared.conf\"\n",
+    );
+    let tmpl_b = "# termonet-version: 1\nb={{ active.primary.hex }}\n";
+
+    let m1 = format!(
+        concat!(
+            "schema_version = 2\n\n",
+            "[[programs]]\nid = \"appa\"\nname = \"AppA\"\nrule = \"rules/appa.toml\"\ntemplate = \"templates/appa.tmpl\"\n",
+            "rule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.8.0\"\nrule_sha256 = \"{ra}\"\ntemplate_sha256 = \"{ta}\"\n",
+            "[[programs.extra_templates]]\npath = \"templates/appa/shared.tmpl\"\nversion = 1\nsha256 = \"{ts}\"\n",
+            "[[programs.extra_templates]]\npath = \"templates/appa/obsolete.tmpl\"\nversion = 1\nsha256 = \"{to}\"\n\n",
+            "[[programs]]\nid = \"appb\"\nname = \"AppB\"\nrule = \"rules/appb.toml\"\ntemplate = \"templates/appb.tmpl\"\n",
+            "rule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.8.0\"\nrule_sha256 = \"{rb}\"\ntemplate_sha256 = \"{tb}\"\n",
+            "[[programs.extra_templates]]\npath = \"templates/appb/shared.tmpl\"\nversion = 1\nsha256 = \"{ts}\"\n",
+        ),
+        ra = sha256_hex(rule_a_v1.as_bytes()),
+        ta = sha256_hex(tmpl_a.as_bytes()),
+        ts = sha256_hex(tmpl_shared.as_bytes()),
+        to = sha256_hex(tmpl_obs.as_bytes()),
+        rb = sha256_hex(rule_b.as_bytes()),
+        tb = sha256_hex(tmpl_b.as_bytes()),
+    );
+
+    let mut map1 = HashMap::new();
+    map1.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m1));
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/appa.toml"),
+        Ok(rule_a_v1.into()),
+    );
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/appa.tmpl"),
+        Ok(tmpl_a.into()),
+    );
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/appa/shared.tmpl"),
+        Ok(tmpl_shared.into()),
+    );
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/appa/obsolete.tmpl"),
+        Ok(tmpl_obs.into()),
+    );
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/appb.toml"),
+        Ok(rule_b.into()),
+    );
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/appb.tmpl"),
+        Ok(tmpl_b.into()),
+    );
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/appb/shared.tmpl"),
+        Ok(tmpl_shared.into()),
+    );
+
+    let svc1 = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map1),
+        "1.8.0".into(),
+    );
+    svc1.ensure_default_repo_config().unwrap();
+    svc1.sync_indexes().unwrap();
+
+    // Install appa first
+    svc1.install_programs(&["appa".into()], false, false)
+        .unwrap();
+    assert!(paths.templates_dir.join("shared.tmpl").is_file());
+    assert!(paths.templates_dir.join("obsolete.tmpl").is_file());
+
+    // Installing appb claiming shared.tmpl must be rejected under lock (even with force = true)
+    let prep_b = svc1.prepare_install(&["appb".into()], true).unwrap();
+    let collision_err = svc1.commit_install(&prep_b, true, false).unwrap_err();
+    assert!(
+        collision_err
+            .to_string()
+            .to_lowercase()
+            .contains("collision")
+            || collision_err.to_string().to_lowercase().contains("owned"),
+        "Expected template ownership collision error, got: {collision_err}"
+    );
+    assert!(!paths.rules_dir.join("appb.toml").exists());
+    assert_eq!(
+        fs::read_to_string(paths.templates_dir.join("shared.tmpl")).unwrap(),
+        tmpl_shared
+    );
+
+    // Upgrade appa v2 dropping obsolete.tmpl, paired with a failing batch item appc to test rollback
+    let rule_a_v2 = concat!(
+        "version = 2\nname = \"AppA\"\ntemplate = \"appa.tmpl\"\noutput_path = \"~/.config/a/a.conf\"\n",
+        "[[files]]\ntemplate = \"shared.tmpl\"\noutput_path = \"~/.config/a/shared.conf\"\n",
+    );
+    let rule_c = "version = 1\nname = \"AppC\"\ntemplate = \"appc.tmpl\"\noutput_path = \"~/.config/c/c.conf\"\n";
+    let tmpl_c = "# termonet-version: 1\nc={{ active.primary.hex }}\n";
+
+    let m2 = format!(
+        concat!(
+            "schema_version = 2\n\n",
+            "[[programs]]\nid = \"appa\"\nname = \"AppA\"\nrule = \"rules/appa.toml\"\ntemplate = \"templates/appa.tmpl\"\n",
+            "rule_version = 2\ntemplate_version = 1\nmin_termonet_version = \"1.8.0\"\nrule_sha256 = \"{ra2}\"\ntemplate_sha256 = \"{ta}\"\n",
+            "[[programs.extra_templates]]\npath = \"templates/appa/shared.tmpl\"\nversion = 1\nsha256 = \"{ts}\"\n\n",
+            "[[programs]]\nid = \"appc\"\nname = \"AppC\"\nrule = \"rules/appc.toml\"\ntemplate = \"templates/appc.tmpl\"\n",
+            "rule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.8.0\"\nrule_sha256 = \"{rc}\"\ntemplate_sha256 = \"{tc}\"\n",
+        ),
+        ra2 = sha256_hex(rule_a_v2.as_bytes()),
+        ta = sha256_hex(tmpl_a.as_bytes()),
+        ts = sha256_hex(tmpl_shared.as_bytes()),
+        rc = sha256_hex(rule_c.as_bytes()),
+        tc = sha256_hex(tmpl_c.as_bytes()),
+    );
+    let mut map2 = HashMap::new();
+    map2.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m2));
+    map2.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/appa.toml"),
+        Ok(rule_a_v2.into()),
+    );
+    map2.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/appa.tmpl"),
+        Ok(tmpl_a.into()),
+    );
+    map2.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/appa/shared.tmpl"),
+        Ok(tmpl_shared.into()),
+    );
+    map2.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/appc.toml"),
+        Ok(rule_c.into()),
+    );
+    map2.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/appc.tmpl"),
+        Ok(tmpl_c.into()),
+    );
+
+    let svc2 = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map2),
+        "1.8.0".into(),
+    );
+    svc2.sync_indexes().unwrap();
+
+    // Force appc.tmpl write failure so batch [appa, appc] rolls back
+    let blocking_dir = paths.templates_dir.join("appc.tmpl");
+    fs::create_dir_all(&blocking_dir).unwrap();
+    let prep_batch = svc2
+        .prepare_install(&["appa".into(), "appc".into()], true)
+        .unwrap();
+    assert!(svc2.commit_install(&prep_batch, true, false).is_err());
+
+    // Rollback must restore obsolete.tmpl and appa v1 rule
+    assert!(
+        paths.templates_dir.join("obsolete.tmpl").is_file(),
+        "Obsolete extra template must be restored if upgrade rolls back"
+    );
+    assert_eq!(
+        fs::read_to_string(paths.templates_dir.join("obsolete.tmpl")).unwrap(),
+        tmpl_obs
+    );
+    let installed_after_rb: InstalledManifest =
+        toml::from_str(&fs::read_to_string(&paths.installed_file).unwrap()).unwrap();
+    assert_eq!(installed_after_rb.installed[0].rule_version, 1);
+
+    // Now upgrade appa alone -> obsolete.tmpl must be deleted cleanly
+    let _ = fs::remove_dir_all(&blocking_dir);
+    let rep = svc2
+        .update_specific_ids(&["appa".into()], false, false)
+        .unwrap();
+    assert_eq!(rep.updated, vec!["appa".to_string()]);
+    assert!(
+        !paths.templates_dir.join("obsolete.tmpl").exists(),
+        "Obsolete extra template must be deleted after successful upgrade"
+    );
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}
+
+#[test]
+fn test_update_and_catalog_detect_extra_template_modifications_and_version_bumps() {
+    let paths = temp_registry_paths("v2_update_catalog");
+    let rule_txt = concat!(
+        "version = 1\nname = \"Kvantum\"\ntemplate = \"kvantum.tmpl\"\noutput_path = \"~/.config/k/k.kvconfig\"\n",
+        "[[files]]\ntemplate = \"kvantum-svg.tmpl\"\noutput_path = \"~/.config/k/k.svg\"\n",
+    );
+    let primary_tmpl = "# termonet-version: 1\nfg={{ active.primary.hex }}\n";
+    let extra_v1 = "# termonet-version: 1\n<svg fill=\"{{ active.primary.hex }}\"/>\n";
+    let extra_v2 = "# termonet-version: 2\n<svg fill=\"{{ active.secondary.hex }}\"/>\n";
+
+    let m1 = format!(
+        concat!(
+            "schema_version = 2\n\n[[programs]]\nid = \"kvantum\"\nname = \"Kvantum\"\n",
+            "rule = \"rules/kvantum.toml\"\ntemplate = \"templates/kvantum.tmpl\"\n",
+            "rule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.8.0\"\n",
+            "rule_sha256 = \"{rs}\"\ntemplate_sha256 = \"{ts}\"\n",
+            "[[programs.extra_templates]]\npath = \"templates/kvantum/kvantum-svg.tmpl\"\nversion = 1\nsha256 = \"{es}\"\n",
+        ),
+        rs = sha256_hex(rule_txt.as_bytes()),
+        ts = sha256_hex(primary_tmpl.as_bytes()),
+        es = sha256_hex(extra_v1.as_bytes()),
+    );
+    let m2 = format!(
+        concat!(
+            "schema_version = 2\n\n[[programs]]\nid = \"kvantum\"\nname = \"Kvantum\"\n",
+            "rule = \"rules/kvantum.toml\"\ntemplate = \"templates/kvantum.tmpl\"\n",
+            "rule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.8.0\"\n",
+            "rule_sha256 = \"{rs}\"\ntemplate_sha256 = \"{ts}\"\n",
+            "[[programs.extra_templates]]\npath = \"templates/kvantum/kvantum-svg.tmpl\"\nversion = 2\nsha256 = \"{es2}\"\n",
+        ),
+        rs = sha256_hex(rule_txt.as_bytes()),
+        ts = sha256_hex(primary_tmpl.as_bytes()),
+        es2 = sha256_hex(extra_v2.as_bytes()),
+    );
+
+    let mut map1 = HashMap::new();
+    map1.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m1));
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/kvantum.toml"),
+        Ok(rule_txt.into()),
+    );
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum.tmpl"),
+        Ok(primary_tmpl.into()),
+    );
+    map1.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum/kvantum-svg.tmpl"),
+        Ok(extra_v1.into()),
+    );
+
+    let svc1 = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map1),
+        "1.8.0".into(),
+    );
+    svc1.ensure_default_repo_config().unwrap();
+    svc1.sync_indexes().unwrap();
+    svc1.install_programs(&["kvantum".into()], false, false)
+        .unwrap();
+
+    // Edit extra template locally -> locally_modified = true, non-forced update skips
+    fs::write(paths.templates_dir.join("kvantum-svg.tmpl"), "USER TWEAK\n").unwrap();
+
+    let mut map2 = HashMap::new();
+    map2.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m2));
+    map2.insert(
+        format!("{OFFICIAL_REPO_URL}/rules/kvantum.toml"),
+        Ok(rule_txt.into()),
+    );
+    map2.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum.tmpl"),
+        Ok(primary_tmpl.into()),
+    );
+    map2.insert(
+        format!("{OFFICIAL_REPO_URL}/templates/kvantum/kvantum-svg.tmpl"),
+        Ok(extra_v2.into()),
+    );
+
+    let svc2 = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map2),
+        "1.8.0".into(),
+    );
+    svc2.sync_indexes().unwrap();
+
+    let (catalog_mod, _) = svc2.catalog().unwrap();
+    let entry_mod = catalog_mod.iter().find(|e| e.id == "kvantum").unwrap();
+    assert_eq!(
+        entry_mod.status,
+        CatalogStatus::Installed {
+            repo: "official".into(),
+            update_available: Some((1, 1)),
+            locally_modified: true,
+        }
+    );
+
+    let rep_skip = svc2.update_installed(false, false).unwrap();
+    assert_eq!(rep_skip.skipped_modified, vec!["kvantum".to_string()]);
+    assert!(rep_skip.updated.is_empty());
+
+    // Restore extra_v1 so locally_modified is false -> only extra_templates[0].version bump triggers update
+    fs::write(paths.templates_dir.join("kvantum-svg.tmpl"), extra_v1).unwrap();
+    let (catalog_clean, _) = svc2.catalog().unwrap();
+    let entry_clean = catalog_clean.iter().find(|e| e.id == "kvantum").unwrap();
+    assert_eq!(
+        entry_clean.status,
+        CatalogStatus::Installed {
+            repo: "official".into(),
+            update_available: Some((1, 1)),
+            locally_modified: false,
+        }
+    );
+
+    let rep_upd = svc2.update_installed(false, false).unwrap();
+    assert_eq!(rep_upd.updated, vec!["kvantum".to_string()]);
+    assert_eq!(
+        fs::read_to_string(paths.templates_dir.join("kvantum-svg.tmpl")).unwrap(),
+        extra_v2
+    );
 
     let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
 }

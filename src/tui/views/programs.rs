@@ -276,15 +276,17 @@ pub fn render_confirm_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                         Style::default().fg(text_dim),
                     ),
                 ]));
-                body_lines.push(Line::from(vec![
-                    Span::styled("    • ", Style::default().fg(text_dim)),
-                    Span::styled(
-                        t.registry_modal_field_output,
-                        Style::default().fg(secondary_color),
-                    ),
-                    Span::raw(" "),
-                    Span::styled(pv.output_path.as_str(), Style::default().fg(text_color)),
-                ]));
+                if let Some(ref out) = pv.output_path {
+                    body_lines.push(Line::from(vec![
+                        Span::styled("    • ", Style::default().fg(text_dim)),
+                        Span::styled(
+                            t.registry_modal_field_output,
+                            Style::default().fg(secondary_color),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(out.as_str(), Style::default().fg(text_color)),
+                    ]));
+                }
                 if let Some(ref target) = pv.target_config {
                     body_lines.push(Line::from(vec![
                         Span::styled("    • ", Style::default().fg(text_dim)),

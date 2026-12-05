@@ -133,7 +133,12 @@ impl<T: RegistryTransport> RegistryService<T> {
         for entry in &manifest.installed {
             validate_program_id(&entry.id)?;
             sanitize_single_filename(&entry.rule_file)?;
-            sanitize_single_filename(&entry.template_file)?;
+            if !entry.template_file.is_empty() {
+                sanitize_single_filename(&entry.template_file)?;
+            }
+            for asset in &entry.extra_templates {
+                sanitize_single_filename(&asset.file)?;
+            }
         }
         Ok(manifest)
     }
@@ -178,7 +183,7 @@ impl<T: RegistryTransport> RegistryService<T> {
     }
 
     fn validate_manifest(&self, manifest: &RegistryManifest, repo_name: &str) -> Result<()> {
-        if manifest.schema_version != 1 {
+        if !matches!(manifest.schema_version, 1 | 2) {
             return Err(TermonetError::Registry(format!(
                 "Unsupported registry schema_version {} in repo '{}'",
                 manifest.schema_version, repo_name
@@ -194,14 +199,56 @@ impl<T: RegistryTransport> RegistryService<T> {
                 )));
             }
             sanitize_relative_repo_path(&prog.rule)?;
-            sanitize_relative_repo_path(&prog.template)?;
-            if !is_valid_sha256_hex(&prog.rule_sha256)
-                || !is_valid_sha256_hex(&prog.template_sha256)
-            {
+            if !is_valid_sha256_hex(&prog.rule_sha256) {
                 return Err(TermonetError::Registry(format!(
-                    "Invalid SHA-256 digest length/format for '{}' in repo '{}'",
+                    "Invalid SHA-256 digest length/format for '{}' rule in repo '{}'",
                     prog.id, repo_name
                 )));
+            }
+
+            let has_tmpl = !prog.template.is_empty();
+            let has_tmpl_sha = !prog.template_sha256.is_empty();
+            if manifest.schema_version == 1 {
+                if !has_tmpl || !has_tmpl_sha {
+                    return Err(TermonetError::Registry(format!(
+                        "Schema v1 program '{}' in repo '{}' must define non-empty 'template' and 'template_sha256'",
+                        prog.id, repo_name
+                    )));
+                }
+            } else if has_tmpl != has_tmpl_sha {
+                return Err(TermonetError::Registry(format!(
+                    "Program '{}' in repo '{}' must specify both 'template' and 'template_sha256' or omit both",
+                    prog.id, repo_name
+                )));
+            }
+
+            let mut local_filenames = HashSet::new();
+            if has_tmpl {
+                sanitize_relative_repo_path(&prog.template)?;
+                if !is_valid_sha256_hex(&prog.template_sha256) {
+                    return Err(TermonetError::Registry(format!(
+                        "Invalid SHA-256 digest length/format for '{}' template in repo '{}'",
+                        prog.id, repo_name
+                    )));
+                }
+                local_filenames.insert(format!("{}.tmpl", prog.id));
+            }
+
+            for asset in &prog.extra_templates {
+                sanitize_relative_repo_path(&asset.path)?;
+                let local_name = asset.local_filename()?;
+                if !is_valid_sha256_hex(&asset.sha256) {
+                    return Err(TermonetError::Registry(format!(
+                        "Invalid SHA-256 digest length/format for '{}' extra template '{}' in repo '{}'",
+                        prog.id, local_name, repo_name
+                    )));
+                }
+                if !local_filenames.insert(local_name.to_string()) {
+                    return Err(TermonetError::Registry(format!(
+                        "Duplicate local template filename '{}' in program '{}' (repo '{}')",
+                        local_name, prog.id, repo_name
+                    )));
+                }
             }
         }
         Ok(())

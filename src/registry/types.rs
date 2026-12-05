@@ -3,6 +3,8 @@
 #[cfg(feature = "registry")]
 use crate::error::{Result, TermonetError};
 #[cfg(feature = "registry")]
+use crate::template::{PatchFormat, ThemeCondition, WriteMode};
+#[cfg(feature = "registry")]
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "registry")]
 use sha2::{Digest, Sha256};
@@ -38,6 +40,29 @@ pub struct RegistryManifest {
     pub programs: Vec<RegistryProgram>,
 }
 
+/// Additional template asset bundled with a v2 registry package.
+#[cfg(feature = "registry")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegistryTemplateAsset {
+    pub path: String,
+    #[serde(default)]
+    pub filename: Option<String>,
+    pub version: u32,
+    pub sha256: String,
+}
+
+#[cfg(feature = "registry")]
+impl RegistryTemplateAsset {
+    /// Returns the validated single-segment local filename under `templates/`.
+    pub fn local_filename(&self) -> Result<&str> {
+        let candidate = match self.filename.as_deref() {
+            Some(explicit) => explicit,
+            None => self.path.rsplit('/').next().unwrap_or(""),
+        };
+        sanitize_single_filename(candidate)
+    }
+}
+
 /// Single application entry inside `registry.toml`.
 #[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,12 +76,17 @@ pub struct RegistryProgram {
     #[serde(default)]
     pub description_ru: String,
     pub rule: String,
+    #[serde(default)]
     pub template: String,
     pub rule_version: u32,
+    #[serde(default)]
     pub template_version: u32,
     pub min_termonet_version: String,
     pub rule_sha256: String,
+    #[serde(default)]
     pub template_sha256: String,
+    #[serde(default)]
+    pub extra_templates: Vec<RegistryTemplateAsset>,
 }
 
 /// Local manifest tracking registry-installed programs (`~/.local/state/termonet/installed.toml`).
@@ -69,6 +99,25 @@ pub struct InstalledManifest {
     pub installed: Vec<InstalledEntry>,
 }
 
+/// Tracked additional template file stored under `templates/` for an installed package.
+#[cfg(feature = "registry")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledTemplateAsset {
+    pub file: String,
+    pub version: u32,
+    pub sha256: String,
+}
+
+/// Validated extra template file buffered in memory prior to atomic installation.
+#[cfg(feature = "registry")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedTemplateFile {
+    pub local_filename: String,
+    pub version: u32,
+    pub sha256: String,
+    pub bytes: Vec<u8>,
+}
+
 /// Tracked installation record for a single program.
 #[cfg(feature = "registry")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,13 +125,38 @@ pub struct InstalledEntry {
     pub id: String,
     pub repo: String,
     pub rule_file: String,
+    #[serde(default)]
     pub template_file: String,
     pub rule_version: u32,
+    #[serde(default)]
     pub template_version: u32,
     pub rule_sha256: String,
+    #[serde(default)]
     pub template_sha256: String,
     #[serde(default)]
     pub upstream_rule_sha256: Option<String>,
+    #[serde(default)]
+    pub extra_templates: Vec<InstalledTemplateAsset>,
+}
+
+/// Pre-flight preview summary for an extra `[[files]]` target.
+#[cfg(feature = "registry")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewFileTarget {
+    pub output_path: String,
+    pub target_config: Option<String>,
+    pub write_mode: WriteMode,
+    pub when: ThemeCondition,
+}
+
+/// Pre-flight preview summary for a `[[patches]]` target.
+#[cfg(feature = "registry")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewPatchTarget {
+    pub path: String,
+    pub format: PatchFormat,
+    pub create_if_missing: bool,
+    pub when: ThemeCondition,
 }
 
 /// Installation and update status of a program in the unified catalog.
@@ -122,8 +196,10 @@ pub struct InstallPreview {
     pub id: String,
     pub repo: String,
     pub name: String,
-    pub output_path: String,
+    pub output_path: Option<String>,
     pub target_config: Option<String>,
+    pub extra_files: Vec<PreviewFileTarget>,
+    pub patches: Vec<PreviewPatchTarget>,
     pub reload_cmd: Option<String>,
     pub reload_trust: crate::template::HookTrustLevel,
     pub has_local_conflict: bool,

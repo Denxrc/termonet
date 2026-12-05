@@ -156,3 +156,123 @@ fn test_parse_semver_handles_uppercase_v_and_prerelease() {
     assert!(is_version_compatible("1.7.0-rc.1", "1.7.0-rc.2").unwrap());
     assert!(is_version_compatible("1.7.0+build.1", "1.7.0").unwrap());
 }
+
+#[test]
+fn test_registry_v2_manifest_parses_extra_templates_and_optional_primary() {
+    let sha_a = "a".repeat(64);
+    let sha_b = "b".repeat(64);
+    let sha_c = "c".repeat(64);
+
+    // v2 manifest with optional primary template omitted + multiple extra_templates
+    let v2_toml = format!(
+        r#"
+schema_version = 2
+
+[[programs]]
+id = "kvantum"
+name = "Kvantum"
+category = "desktop"
+description = "Kvantum SVG theme"
+rule = "rules/kvantum.toml"
+rule_version = 3
+min_termonet_version = "1.8.0"
+rule_sha256 = "{sha_a}"
+
+[[programs.extra_templates]]
+path = "templates/kvantum/svg.tmpl"
+filename = "kvantum-svg.tmpl"
+version = 2
+sha256 = "{sha_b}"
+
+[[programs.extra_templates]]
+path = "templates/kvantum/kvantum-cfg.tmpl"
+version = 1
+sha256 = "{sha_c}"
+"#
+    );
+
+    let v2_manifest: RegistryManifest = toml::from_str(&v2_toml).unwrap();
+    assert_eq!(v2_manifest.schema_version, 2);
+    assert_eq!(v2_manifest.programs.len(), 1);
+    let prog = &v2_manifest.programs[0];
+    assert_eq!(prog.template, "");
+    assert_eq!(prog.template_version, 0);
+    assert_eq!(prog.template_sha256, "");
+    assert_eq!(prog.extra_templates.len(), 2);
+    assert_eq!(
+        prog.extra_templates[0].local_filename().unwrap(),
+        "kvantum-svg.tmpl"
+    );
+    assert_eq!(
+        prog.extra_templates[1].local_filename().unwrap(),
+        "kvantum-cfg.tmpl"
+    );
+
+    // Unsafe explicit filename must be rejected
+    let bad_asset = RegistryTemplateAsset {
+        path: "templates/kvantum/svg.tmpl".into(),
+        filename: Some("../escape.tmpl".into()),
+        version: 1,
+        sha256: sha_b.clone(),
+    };
+    assert!(bad_asset.local_filename().is_err());
+
+    // v1 backward compatibility without extra_templates
+    let v1_toml = format!(
+        r#"
+schema_version = 1
+
+[[programs]]
+id = "kitty"
+name = "Kitty"
+rule = "rules/kitty.toml"
+template = "templates/kitty.tmpl"
+rule_version = 1
+template_version = 1
+min_termonet_version = "1.6.0"
+rule_sha256 = "{sha_a}"
+template_sha256 = "{sha_b}"
+"#
+    );
+    let v1_manifest: RegistryManifest = toml::from_str(&v1_toml).unwrap();
+    assert_eq!(v1_manifest.schema_version, 1);
+    assert!(v1_manifest.programs[0].extra_templates.is_empty());
+
+    // InstalledManifest backward compat (v1 without extra_templates) & v2 (no primary template)
+    let installed_toml = format!(
+        r#"
+schema_version = 1
+
+[[installed]]
+id = "kitty"
+repo = "official"
+rule_file = "kitty.toml"
+template_file = "kitty.tmpl"
+rule_version = 1
+template_version = 1
+rule_sha256 = "{sha_a}"
+template_sha256 = "{sha_b}"
+
+[[installed]]
+id = "kvantum"
+repo = "official"
+rule_file = "kvantum.toml"
+rule_version = 3
+rule_sha256 = "{sha_a}"
+
+[[installed.extra_templates]]
+file = "kvantum-svg.tmpl"
+version = 2
+sha256 = "{sha_c}"
+"#
+    );
+    let installed: InstalledManifest = toml::from_str(&installed_toml).unwrap();
+    assert_eq!(installed.installed.len(), 2);
+    assert!(installed.installed[0].extra_templates.is_empty());
+    assert_eq!(installed.installed[1].template_file, "");
+    assert_eq!(installed.installed[1].extra_templates.len(), 1);
+    assert_eq!(
+        installed.installed[1].extra_templates[0].file,
+        "kvantum-svg.tmpl"
+    );
+}

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::error::Result;
 use crate::template::ProgramRule;
 
-use super::storage::is_entry_locally_modified;
+use super::storage::{entry_needs_upgrade, is_entry_locally_modified};
 use super::types::{is_version_compatible_parsed, parse_semver};
 use super::{
     CatalogEntry, CatalogStatus, CatalogWithRules, InstalledEntry, RegistryProgram,
@@ -67,10 +67,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                     .as_ref()
                     .and_then(|cur| is_version_compatible_parsed(&u.min_termonet_version, cur).ok())
                     .unwrap_or(false);
-                if compat
-                    && (u.rule_version > entry.rule_version
-                        || u.template_version > entry.template_version)
-                {
+                if compat && entry_needs_upgrade(entry, u) {
                     Some((u.rule_version, u.template_version))
                 } else {
                     None
@@ -98,7 +95,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                         update_available,
                         locally_modified,
                     },
-                    output_path: local_rule.map(|r| r.output_path.to_string_lossy().to_string()),
+                    output_path: local_rule.map(|r| r.primary_display_path()),
                     target_config: local_rule
                         .and_then(|r| r.target_config.as_ref())
                         .map(|p| p.to_string_lossy().to_string()),
@@ -122,7 +119,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                     description: "Custom local rule".to_string(),
                     description_ru: "Пользовательское локальное правило".to_string(),
                     status: CatalogStatus::LocalCustom,
-                    output_path: Some(rule.output_path.to_string_lossy().to_string()),
+                    output_path: Some(rule.primary_display_path()),
                     target_config: rule
                         .target_config
                         .as_ref()

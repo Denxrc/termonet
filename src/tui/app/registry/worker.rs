@@ -287,7 +287,9 @@ impl AppState {
                 "{} ({}) [{}] v{}/t{}",
                 pv.id, pv.name, pv.repo, pv.rule_version, pv.template_version
             ));
-            warning_lines.push(format!("output_path: {}", pv.output_path));
+            if let Some(ref out) = pv.output_path {
+                warning_lines.push(format!("output_path: {out}"));
+            }
             if let Some(ref target) = pv.target_config {
                 warning_lines.push(format!("target_config: {target}"));
             }

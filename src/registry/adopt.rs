@@ -80,6 +80,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                     rule_sha256: rule_sha.to_string(),
                     template_sha256: tmpl_sha.to_string(),
                     upstream_rule_sha256: None,
+                    extra_templates: Vec::new(),
                 });
             }
         }

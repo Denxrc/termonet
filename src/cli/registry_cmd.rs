@@ -114,7 +114,9 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
             "  • {} ({}) from [{}] (rule v{}, template v{})",
             p.id, p.name, p.repo, p.rule_version, p.template_version
         )?;
-        writeln!(writer, "      output_path:   {}", p.output_path)?;
+        if let Some(ref out) = p.output_path {
+            writeln!(writer, "      output_path:   {out}")?;
+        }
         if let Some(ref target) = p.target_config {
             writeln!(writer, "      target_config: {target}")?;
         }

@@ -12,8 +12,8 @@ use crate::template::{ProgramRule, TemplateEngine, rules::PathSafetyContext};
 use super::install::RegistryLookupIndex;
 
 use super::storage::{
-    acquire_lock_file, is_entry_locally_modified, read_bytes_if_exists, remove_file_if_exists,
-    restore_or_remove_file,
+    acquire_lock_file, entry_needs_upgrade, is_entry_locally_modified, read_bytes_if_exists,
+    remove_file_if_exists, restore_or_remove_file,
 };
 use super::{AutoUpdateOutcome, RegistryService, RegistryTransport, WEEKLY_SYNC_INTERVAL_SECS};
 
@@ -102,8 +102,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                 continue;
             }
 
-            let needs_upgrade = upstream.rule_version > entry.rule_version
-                || upstream.template_version > entry.template_version;
+            let needs_upgrade = entry_needs_upgrade(entry, upstream);
 
             if !needs_upgrade && !force {
                 report.up_to_date.push(entry.id.clone());
@@ -174,22 +173,41 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         let entry = manifest.installed.remove(pos);
         sanitize_single_filename(&entry.rule_file)?;
-        sanitize_single_filename(&entry.template_file)?;
+        if !entry.template_file.is_empty() {
+            sanitize_single_filename(&entry.template_file)?;
+        }
+        for asset in &entry.extra_templates {
+            sanitize_single_filename(&asset.file)?;
+        }
 
-        let rule_path = self.paths.rules_dir.join(&entry.rule_file);
-        let tmpl_path = self.paths.templates_dir.join(&entry.template_file);
-        let prev_rule_bytes = read_bytes_if_exists(&rule_path)?;
-        let prev_tmpl_bytes = read_bytes_if_exists(&tmpl_path)?;
+        let mut target_paths = Vec::with_capacity(2 + entry.extra_templates.len());
+        target_paths.push(self.paths.rules_dir.join(&entry.rule_file));
+        if !entry.template_file.is_empty() {
+            target_paths.push(self.paths.templates_dir.join(&entry.template_file));
+        }
+        for asset in &entry.extra_templates {
+            target_paths.push(self.paths.templates_dir.join(&asset.file));
+        }
 
-        remove_file_if_exists(&rule_path)?;
-        if let Err(err) = remove_file_if_exists(&tmpl_path) {
-            let _ = restore_or_remove_file(&rule_path, prev_rule_bytes.as_deref());
-            return Err(err);
+        let mut backups = Vec::with_capacity(target_paths.len());
+        for path in target_paths {
+            let prev = read_bytes_if_exists(&path)?;
+            backups.push((path, prev));
+        }
+
+        for (idx, (path, _)) in backups.iter().enumerate() {
+            if let Err(err) = remove_file_if_exists(path) {
+                for (prev_path, prev_bytes) in backups[..idx].iter().rev() {
+                    let _ = restore_or_remove_file(prev_path, prev_bytes.as_deref());
+                }
+                return Err(err);
+            }
         }
 
         if let Err(err) = self.save_installed_manifest(&manifest) {
-            let _ = restore_or_remove_file(&rule_path, prev_rule_bytes.as_deref());
-            let _ = restore_or_remove_file(&tmpl_path, prev_tmpl_bytes.as_deref());
+            for (prev_path, prev_bytes) in backups.iter().rev() {
+                let _ = restore_or_remove_file(prev_path, prev_bytes.as_deref());
+            }
             return Err(err);
         }
         Ok(())

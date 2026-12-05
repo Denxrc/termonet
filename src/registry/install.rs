@@ -4,11 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
+use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
 use crate::registry::types::{
-    InstalledEntry, InstalledManifest, ParsedSemver, RegistryManifest, RegistryProgram, RepoConfig,
-    is_version_compatible_parsed, parse_semver, sanitize_relative_repo_path, sha256_hex,
-    validate_program_id,
+    InstalledEntry, InstalledManifest, InstalledTemplateAsset, ParsedSemver, PreparedTemplateFile,
+    PreviewFileTarget, PreviewPatchTarget, RegistryManifest, RegistryProgram, RepoConfig,
+    is_version_compatible_parsed, parse_semver, sanitize_relative_repo_path,
+    sanitize_single_filename, sha256_hex, validate_program_id,
 };
 use crate::template::{
     HookTrustLevel, ProgramRule, TemplateEngine, classify_reload_cmd, create_safety_backup,
@@ -60,10 +62,30 @@ impl<'a> RegistryLookupIndex<'a> {
 
 use super::storage::{
     acquire_lock_file, entry_files_present, is_entry_locally_modified, join_repo_url,
-    normalize_rule_template_field, read_bytes_if_exists, restore_or_remove_file,
-    write_bytes_atomic,
+    normalize_rule_template_field, read_bytes_if_exists, remove_file_if_exists,
+    restore_or_remove_file, write_bytes_atomic,
 };
 use super::{InstallPreview, MAX_ASSET_BYTES, PreparedInstall, RegistryService, RegistryTransport};
+
+fn validate_toml_value_jinja(val: &toml::Value, engine: &TemplateEngine) -> Result<()> {
+    match val {
+        toml::Value::String(s) => engine.validate_syntax(s),
+        toml::Value::Array(items) => {
+            for item in items {
+                validate_toml_value_jinja(item, engine)?;
+            }
+            Ok(())
+        }
+        toml::Value::Table(table) => {
+            for (key, nested) in table {
+                engine.validate_syntax(key)?;
+                validate_toml_value_jinja(nested, engine)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
 
 impl<T: RegistryTransport> RegistryService<T> {
     fn resolve_target<'a>(
@@ -170,7 +192,6 @@ impl<T: RegistryTransport> RegistryService<T> {
             }
 
             let rule_file_name = format!("{}.toml", prog.id);
-            let tmpl_file_name = format!("{}.tmpl", prog.id);
             let local_rule_path = self.paths.rules_dir.join(&rule_file_name);
             let tracked = lookup.installed_by_id.get(prog.id.as_str()).copied();
 
@@ -189,12 +210,8 @@ impl<T: RegistryTransport> RegistryService<T> {
             }
 
             let rule_rel = sanitize_relative_repo_path(&prog.rule)?;
-            let tmpl_rel = sanitize_relative_repo_path(&prog.template)?;
             let rule_url = join_repo_url(&repo.url, rule_rel);
-            let tmpl_url = join_repo_url(&repo.url, tmpl_rel);
-
             let raw_rule = self.transport.fetch_text(&rule_url, MAX_ASSET_BYTES)?;
-            let raw_tmpl = self.transport.fetch_text(&tmpl_url, MAX_ASSET_BYTES)?;
 
             let actual_rule_sha = sha256_hex(raw_rule.as_bytes());
             if !actual_rule_sha.eq_ignore_ascii_case(&prog.rule_sha256) {
@@ -204,22 +221,113 @@ impl<T: RegistryTransport> RegistryService<T> {
                 )));
             }
 
-            let actual_tmpl_sha = sha256_hex(raw_tmpl.as_bytes());
-            if !actual_tmpl_sha.eq_ignore_ascii_case(&prog.template_sha256) {
+            let has_primary_manifest = !prog.template.is_empty();
+            if has_primary_manifest == prog.template_sha256.is_empty() {
                 return Err(TermonetError::Registry(format!(
-                    "SHA-256 mismatch for '{}': expected {}, got {}",
-                    tmpl_url, prog.template_sha256, actual_tmpl_sha
+                    "Package '{}' has inconsistent 'template' and 'template_sha256' in manifest",
+                    prog.id
                 )));
+            }
+            let primary_tmpl_name = has_primary_manifest.then(|| format!("{}.tmpl", prog.id));
+            let template_bytes = if has_primary_manifest {
+                let tmpl_rel = sanitize_relative_repo_path(&prog.template)?;
+                let tmpl_url = join_repo_url(&repo.url, tmpl_rel);
+                let raw_tmpl = self.transport.fetch_text(&tmpl_url, MAX_ASSET_BYTES)?;
+                let actual_tmpl_sha = sha256_hex(raw_tmpl.as_bytes());
+                if !actual_tmpl_sha.eq_ignore_ascii_case(&prog.template_sha256) {
+                    return Err(TermonetError::Registry(format!(
+                        "SHA-256 mismatch for '{}': expected {}, got {}",
+                        tmpl_url, prog.template_sha256, actual_tmpl_sha
+                    )));
+                }
+                engine.validate_syntax(&raw_tmpl)?;
+                Some(raw_tmpl.into_bytes())
+            } else {
+                None
+            };
+
+            let mut available_templates = HashSet::new();
+            if let Some(ref primary_name) = primary_tmpl_name {
+                available_templates.insert(primary_name.clone());
+            }
+            let mut extra_templates = Vec::with_capacity(prog.extra_templates.len());
+            for asset in &prog.extra_templates {
+                let asset_rel = sanitize_relative_repo_path(&asset.path)?;
+                let local_filename = asset.local_filename()?.to_string();
+                if !available_templates.insert(local_filename.clone()) {
+                    return Err(TermonetError::Registry(format!(
+                        "Duplicate local template filename '{}' in package '{}'",
+                        local_filename, prog.id
+                    )));
+                }
+                let asset_url = join_repo_url(&repo.url, asset_rel);
+                let raw_asset = self.transport.fetch_text(&asset_url, MAX_ASSET_BYTES)?;
+                let actual_sha = sha256_hex(raw_asset.as_bytes());
+                if !actual_sha.eq_ignore_ascii_case(&asset.sha256) {
+                    return Err(TermonetError::Registry(format!(
+                        "SHA-256 mismatch for '{}': expected {}, got {}",
+                        asset_url, asset.sha256, actual_sha
+                    )));
+                }
+                engine.validate_syntax(&raw_asset)?;
+                extra_templates.push(PreparedTemplateFile {
+                    local_filename,
+                    version: asset.version,
+                    sha256: actual_sha,
+                    bytes: raw_asset.into_bytes(),
+                });
             }
 
             let mut parsed_rule = ProgramRule::from_toml(&raw_rule)?;
             parsed_rule.id = prog.id.clone();
-            engine.validate_syntax(&raw_tmpl)?;
 
-            let resolved_out = parsed_rule.resolve_output_path();
-            safety_ctx.check_target_path(&resolved_out)?;
-            if let Some(target_cfg) = parsed_rule.resolve_target_config() {
-                safety_ctx.check_target_path(&target_cfg)?;
+            if parsed_rule.has_primary_target() && primary_tmpl_name.is_none() {
+                return Err(TermonetError::Registry(format!(
+                    "Package '{}' rule defines a primary target, but manifest omits 'template'",
+                    prog.id
+                )));
+            }
+
+            for ext_tpl in parsed_rule.referenced_extra_template_names() {
+                sanitize_single_filename(ext_tpl)?;
+                if !available_templates.contains(ext_tpl) {
+                    return Err(TermonetError::Registry(format!(
+                        "Rule '{}' references undeclared template '{}' (missing from primary and extra_templates)",
+                        prog.id, ext_tpl
+                    )));
+                }
+            }
+
+            for file in &parsed_rule.files {
+                if let Some(ref content) = file.content {
+                    engine.validate_syntax(content)?;
+                }
+                let resolved_file_out = AppPaths::expand_tilde(&file.output_path.to_string_lossy());
+                safety_ctx.check_target_path(&resolved_file_out)?;
+                if let Some(ref target_cfg) = file.target_config {
+                    let resolved_cfg = AppPaths::expand_tilde(&target_cfg.to_string_lossy());
+                    safety_ctx.check_target_path(&resolved_cfg)?;
+                }
+            }
+
+            for patch in &parsed_rule.patches {
+                if let Some(ref content) = patch.content {
+                    engine.validate_syntax(content)?;
+                }
+                for (key, val) in &patch.set {
+                    engine.validate_syntax(key)?;
+                    validate_toml_value_jinja(val, engine)?;
+                }
+                let resolved_patch = AppPaths::expand_tilde(&patch.path.to_string_lossy());
+                safety_ctx.check_target_path(&resolved_patch)?;
+            }
+
+            if parsed_rule.has_primary_target() {
+                let resolved_out = parsed_rule.resolve_output_path();
+                safety_ctx.check_target_path(&resolved_out)?;
+                if let Some(target_cfg) = parsed_rule.resolve_target_config() {
+                    safety_ctx.check_target_path(&target_cfg)?;
+                }
             }
 
             let reload_trust = match parsed_rule.effective_reload_cmd() {
@@ -236,19 +344,60 @@ impl<T: RegistryTransport> RegistryService<T> {
                 None => HookTrustLevel::Green,
             };
 
-            let normalized_rule_bytes = normalize_rule_template_field(&raw_rule, &tmpl_file_name)?;
-            parsed_rule.template = tmpl_file_name;
+            let expected_primary_in_rule = parsed_rule
+                .has_primary_target()
+                .then_some(primary_tmpl_name.as_deref())
+                .flatten();
+            let normalized_rule_bytes =
+                normalize_rule_template_field(&raw_rule, expected_primary_in_rule)?;
+            if let Some(primary_name) = expected_primary_in_rule {
+                parsed_rule.template = primary_name.to_string();
+            }
+
+            let output_path = parsed_rule
+                .has_primary_target()
+                .then(|| parsed_rule.output_path.to_string_lossy().to_string());
+            let target_config = if parsed_rule.has_primary_target() {
+                parsed_rule
+                    .target_config
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().to_string())
+            } else {
+                None
+            };
+            let extra_files = parsed_rule
+                .files
+                .iter()
+                .map(|f| PreviewFileTarget {
+                    output_path: f.output_path.to_string_lossy().to_string(),
+                    target_config: f
+                        .target_config
+                        .as_ref()
+                        .map(|p| p.to_string_lossy().to_string()),
+                    write_mode: f.write_mode,
+                    when: f.when,
+                })
+                .collect();
+            let patches = parsed_rule
+                .patches
+                .iter()
+                .map(|p| PreviewPatchTarget {
+                    path: p.path.to_string_lossy().to_string(),
+                    format: p.format,
+                    create_if_missing: p.create_if_missing,
+                    when: p.when,
+                })
+                .collect();
 
             prepared.push(PreparedInstall {
                 preview: InstallPreview {
                     id: prog.id.clone(),
                     repo: repo.name.clone(),
                     name: parsed_rule.name.clone(),
-                    output_path: parsed_rule.output_path.to_string_lossy().to_string(),
-                    target_config: parsed_rule
-                        .target_config
-                        .as_ref()
-                        .map(|p| p.to_string_lossy().to_string()),
+                    output_path,
+                    target_config,
+                    extra_files,
+                    patches,
                     reload_cmd: parsed_rule.reload_cmd.clone(),
                     reload_trust,
                     has_local_conflict,
@@ -256,7 +405,8 @@ impl<T: RegistryTransport> RegistryService<T> {
                     template_version: prog.template_version,
                 },
                 rule_bytes: normalized_rule_bytes,
-                template_bytes: raw_tmpl.into_bytes(),
+                template_bytes,
+                extra_templates,
                 parsed_rule,
                 upstream_rule_sha256: actual_rule_sha,
             });
@@ -276,11 +426,9 @@ impl<T: RegistryTransport> RegistryService<T> {
             return Ok(Vec::new());
         }
 
-        struct RollbackPair {
-            rule_path: PathBuf,
-            tmpl_path: PathBuf,
-            prev_rule: Option<Vec<u8>>,
-            prev_tmpl: Option<Vec<u8>>,
+        struct RollbackFile {
+            path: PathBuf,
+            prev_bytes: Option<Vec<u8>>,
         }
 
         let _lock = acquire_lock_file(&self.installed_lock_path())?;
@@ -292,6 +440,7 @@ impl<T: RegistryTransport> RegistryService<T> {
         if !force {
             for item in prepared {
                 let id = &item.preview.id;
+                validate_program_id(id)?;
                 let local_rule_path = self.paths.rules_dir.join(format!("{id}.toml"));
                 let conflict = match manifest.installed.iter().find(|e| e.id == *id) {
                     Some(entry) => {
@@ -309,83 +458,172 @@ impl<T: RegistryTransport> RegistryService<T> {
             }
         }
 
+        // Enforce exclusive cross-package ownership of every template filename under templates/.
+        let batch_ids: HashSet<&str> = prepared.iter().map(|i| i.preview.id.as_str()).collect();
+        let mut template_owners: HashMap<String, String> = HashMap::new();
+        for entry in &manifest.installed {
+            if batch_ids.contains(entry.id.as_str()) {
+                continue;
+            }
+            if !entry.template_file.is_empty() {
+                template_owners.insert(entry.template_file.clone(), entry.id.clone());
+            }
+            for asset in &entry.extra_templates {
+                template_owners.insert(asset.file.clone(), entry.id.clone());
+            }
+        }
+
+        let mut batch_claimed = HashSet::new();
+        for item in prepared {
+            let id = &item.preview.id;
+            validate_program_id(id)?;
+            let mut claimed: Vec<String> = Vec::with_capacity(1 + item.extra_templates.len());
+            if item.template_bytes.is_some() {
+                claimed.push(format!("{id}.tmpl"));
+            }
+            for extra in &item.extra_templates {
+                sanitize_single_filename(&extra.local_filename)?;
+                if claimed.contains(&extra.local_filename) {
+                    return Err(TermonetError::Registry(format!(
+                        "Package '{}' claims duplicate local template filename '{}'",
+                        id, extra.local_filename
+                    )));
+                }
+                claimed.push(extra.local_filename.clone());
+            }
+            for filename in claimed {
+                if let Some(owner) = template_owners.get(&filename) {
+                    return Err(TermonetError::Registry(format!(
+                        "Template filename collision: '{}' requested by '{}' is already owned by installed package '{}'",
+                        filename, id, owner
+                    )));
+                }
+                template_owners.insert(filename.clone(), id.clone());
+                batch_claimed.insert(filename);
+            }
+        }
+
         let prev_manifest_bytes = read_bytes_if_exists(&self.paths.installed_file)?;
-        let mut rollback_stack: Vec<RollbackPair> = Vec::with_capacity(prepared.len());
+        let mut rollback_stack: Vec<RollbackFile> = Vec::with_capacity(prepared.len() * 3);
         let mut installed_ids = Vec::with_capacity(prepared.len());
 
-        let rollback_all = |stack: &[RollbackPair], prev_manifest: Option<&[u8]>| {
-            for pair in stack.iter().rev() {
-                let _ = restore_or_remove_file(&pair.rule_path, pair.prev_rule.as_deref());
-                let _ = restore_or_remove_file(&pair.tmpl_path, pair.prev_tmpl.as_deref());
+        let rollback_all = |stack: &[RollbackFile], prev_manifest: Option<&[u8]>| {
+            for entry in stack.iter().rev() {
+                let _ = restore_or_remove_file(&entry.path, entry.prev_bytes.as_deref());
             }
             let _ = restore_or_remove_file(&self.paths.installed_file, prev_manifest);
         };
 
+        let write_tracked =
+            |path: PathBuf, bytes: &[u8], stack: &mut Vec<RollbackFile>| -> Result<()> {
+                let prev_bytes = read_bytes_if_exists(&path)?;
+                if force
+                    && create_backups
+                    && fs::symlink_metadata(&path).is_ok()
+                    && let Err(err) = create_safety_backup(&path)
+                {
+                    return Err(err);
+                }
+                write_bytes_atomic(&path, bytes)?;
+                stack.push(RollbackFile { path, prev_bytes });
+                Ok(())
+            };
+
         for item in prepared {
             let id = &item.preview.id;
             let rule_file = format!("{id}.toml");
-            let tmpl_file = format!("{id}.tmpl");
             let rule_path = self.paths.rules_dir.join(&rule_file);
-            let tmpl_path = self.paths.templates_dir.join(&tmpl_file);
 
-            let prev_rule = match read_bytes_if_exists(&rule_path) {
-                Ok(b) => b,
-                Err(err) => {
-                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
-                    return Err(err);
-                }
-            };
-            let prev_tmpl = match read_bytes_if_exists(&tmpl_path) {
-                Ok(b) => b,
-                Err(err) => {
-                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
-                    return Err(err);
-                }
-            };
-
-            if force && create_backups {
-                if fs::symlink_metadata(&rule_path).is_ok()
-                    && let Err(err) = create_safety_backup(&rule_path)
-                {
-                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
-                    return Err(err);
-                }
-                if fs::symlink_metadata(&tmpl_path).is_ok()
-                    && let Err(err) = create_safety_backup(&tmpl_path)
-                {
-                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
-                    return Err(err);
-                }
-            }
-
-            if let Err(err) = write_bytes_atomic(&rule_path, &item.rule_bytes) {
+            if let Err(err) = write_tracked(rule_path, &item.rule_bytes, &mut rollback_stack) {
                 rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
                 return Err(err);
             }
 
-            if let Err(err) = write_bytes_atomic(&tmpl_path, &item.template_bytes) {
-                let _ = restore_or_remove_file(&rule_path, prev_rule.as_deref());
-                rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
-                return Err(err);
+            let mut new_template_names = HashSet::new();
+            let template_file = if let Some(ref tmpl_bytes) = item.template_bytes {
+                let tmpl_name = format!("{id}.tmpl");
+                let tmpl_path = self.paths.templates_dir.join(&tmpl_name);
+                if let Err(err) = write_tracked(tmpl_path, tmpl_bytes, &mut rollback_stack) {
+                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                    return Err(err);
+                }
+                new_template_names.insert(tmpl_name.clone());
+                tmpl_name
+            } else {
+                String::new()
+            };
+
+            let mut installed_extras = Vec::with_capacity(item.extra_templates.len());
+            for extra in &item.extra_templates {
+                let extra_path = self.paths.templates_dir.join(&extra.local_filename);
+                if let Err(err) = write_tracked(extra_path, &extra.bytes, &mut rollback_stack) {
+                    rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                    return Err(err);
+                }
+                new_template_names.insert(extra.local_filename.clone());
+                installed_extras.push(InstalledTemplateAsset {
+                    file: extra.local_filename.clone(),
+                    version: extra.version,
+                    sha256: sha256_hex(&extra.bytes),
+                });
             }
 
-            rollback_stack.push(RollbackPair {
-                rule_path,
-                tmpl_path,
-                prev_rule,
-                prev_tmpl,
-            });
+            // Delete any obsolete templates from an older installation of this package
+            // unless another package in the same batch now claims that filename.
+            if let Some(existing) = manifest.installed.iter().find(|e| e.id == *id) {
+                let mut old_names = Vec::new();
+                if !existing.template_file.is_empty() {
+                    old_names.push(existing.template_file.as_str());
+                }
+                for old_extra in &existing.extra_templates {
+                    old_names.push(old_extra.file.as_str());
+                }
+
+                for old_name in old_names {
+                    if new_template_names.contains(old_name) || batch_claimed.contains(old_name) {
+                        continue;
+                    }
+                    if sanitize_single_filename(old_name).is_err() {
+                        continue;
+                    }
+                    let old_path = self.paths.templates_dir.join(old_name);
+                    let prev_bytes = match read_bytes_if_exists(&old_path) {
+                        Ok(b) => b,
+                        Err(err) => {
+                            rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                            return Err(err);
+                        }
+                    };
+                    if let Err(err) = remove_file_if_exists(&old_path) {
+                        rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
+                        return Err(err);
+                    }
+                    rollback_stack.push(RollbackFile {
+                        path: old_path,
+                        prev_bytes,
+                    });
+                }
+            }
 
             let new_entry = InstalledEntry {
                 id: id.clone(),
                 repo: item.preview.repo.clone(),
                 rule_file,
-                template_file: tmpl_file,
+                template_file: template_file.clone(),
                 rule_version: item.preview.rule_version,
-                template_version: item.preview.template_version,
+                template_version: if template_file.is_empty() {
+                    0
+                } else {
+                    item.preview.template_version
+                },
                 rule_sha256: sha256_hex(&item.rule_bytes),
-                template_sha256: sha256_hex(&item.template_bytes),
+                template_sha256: item
+                    .template_bytes
+                    .as_deref()
+                    .map(sha256_hex)
+                    .unwrap_or_default(),
                 upstream_rule_sha256: Some(item.upstream_rule_sha256.clone()),
+                extra_templates: installed_extras,
             };
 
             if let Some(existing) = manifest.installed.iter_mut().find(|e| e.id == *id) {
