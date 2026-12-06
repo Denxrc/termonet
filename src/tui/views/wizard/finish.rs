@@ -5,10 +5,11 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph},
 };
 
 use crate::config::{DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend};
+use crate::core::SchemeVariant;
 use crate::i18n::Translations;
 use crate::tui::app::{AppState, WizardState};
 
@@ -36,6 +37,7 @@ pub(super) fn render_step_finish(
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(primary_color))
         .title(t.wizard_finish_title);
 
@@ -89,6 +91,8 @@ pub(super) fn render_step_finish(
 
     let backup_options = [(t.wizard_backup_clean, false), (t.wizard_backup_safe, true)];
 
+    let contrast_str = format!("{:+.2}", wizard.config.contrast_level);
+
     let val_bold = Style::default().fg(text_color).add_modifier(Modifier::BOLD);
     let mut lines = vec![
         Line::from(vec![
@@ -111,35 +115,64 @@ pub(super) fn render_step_finish(
         summary_item_line(t.wizard_summary_font, font_str, val_bold, text_muted),
         summary_item_line(t.wizard_summary_server, server_str, val_bold, text_muted),
         summary_item_line(t.wizard_summary_backend, backend_str, val_bold, text_muted),
-        summary_item_line(
-            t.wizard_summary_programs,
-            &programs_str,
+    ];
+
+    if let Some(ref preset) = wizard.config.preset {
+        lines.push(summary_item_line(
+            t.preset_source,
+            preset.as_str(),
             val_bold,
             text_muted,
+        ));
+    } else {
+        if wizard.config.scheme_variant != SchemeVariant::default() {
+            lines.push(summary_item_line(
+                t.theme_row_variant,
+                wizard.config.scheme_variant.as_str(),
+                val_bold,
+                text_muted,
+            ));
+        }
+        if wizard.config.contrast_level.abs() >= 0.005 {
+            lines.push(summary_item_line(
+                t.theme_row_contrast,
+                &contrast_str,
+                val_bold,
+                text_muted,
+            ));
+        }
+    }
+
+    lines.push(summary_item_line(
+        t.wizard_summary_programs,
+        &programs_str,
+        val_bold,
+        text_muted,
+    ));
+    lines.push(summary_item_line(
+        t.wizard_summary_config_path,
+        config_path,
+        Style::default().fg(path_color),
+        text_muted,
+    ));
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![
+        Span::raw("   ── "),
+        Span::styled(
+            t.wizard_backup_sec,
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
         ),
-        summary_item_line(
-            t.wizard_summary_config_path,
-            config_path,
-            Style::default().fg(path_color),
-            text_muted,
+        Span::styled(
+            " ──────────────────",
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
         ),
-        Line::raw(""),
-        Line::from(vec![
-            Span::raw("   ── "),
-            Span::styled(
-                t.wizard_backup_sec,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                " ──────────────────",
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
-    ];
+    ]));
+
+    let backup_first_row = lines.len() as u16;
 
     for (idx, (label, is_backup_enabled)) in backup_options.into_iter().enumerate() {
         lines.push(radio_option_line(
@@ -242,8 +275,8 @@ pub(super) fn render_step_finish(
     ]));
 
     let finish_cursor_row = match wizard.selected_idx {
-        0 => 10u16,
-        1 => 11u16,
+        0 => backup_first_row,
+        1 => backup_first_row.saturating_add(1),
         _ => btn_row.saturating_add(1),
     };
     let scroll_y = scroll_for_cursor(area.height.saturating_sub(2), finish_cursor_row);

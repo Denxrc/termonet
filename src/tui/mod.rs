@@ -38,8 +38,10 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
                 let total_area = frame.area();
 
                 // If First-Run Wizard is active, delegate full rendering to wizard view
+                // and overlay any active modal (e.g. ConfirmModal / WallpaperInput) on top.
                 if state.is_wizard {
                     views::render_wizard(frame, total_area, &state);
+                    views::render_active_modal(frame, total_area, &state);
                     return;
                 }
 
@@ -76,12 +78,15 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
                 match state.current_step {
                     Step::Theme => views::render_theme(frame, root_layout[2], &state),
                     Step::Preview => views::render_preview(frame, root_layout[2], &state),
-                    Step::Apps => views::render_programs(frame, root_layout[2], &state),
+                    Step::Apps => views::render_apps(frame, root_layout[2], &state),
                     Step::Apply => views::render_apply(frame, root_layout[2], &state),
                 }
 
                 // 4. Render Concise Footer Bar with localized hints
                 render_footer(frame, root_layout[3], &state);
+
+                // 5. Render Global Active Modal Overlay (if any)
+                views::render_active_modal(frame, total_area, &state);
             })?;
             needs_redraw = false;
             state.trigger_scheduled_startup_auto_update();

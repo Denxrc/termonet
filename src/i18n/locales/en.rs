@@ -188,10 +188,6 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     registry_hook_yellow_warning: "⚠ Non-standard reload_cmd detected — focus defaults to Cancel.",
     registry_hook_changed_notice: "⚠ Upstream reload_cmd changed for:",
 
-    hooks_title: " Application Reload Hooks ",
-    hooks_desc: "All hooks are executed decoupled in background",
-    hooks_active: "active commands",
-    hooks_empty: "(No active hooks: programs selected in Step 2 do not require reload or are disabled)",
     hook_desc_kitty: "Live terminal color reload",
     hook_desc_waybar: "Instant CSS style reload",
     hook_desc_hyprland: "Window borders & active theme reload",

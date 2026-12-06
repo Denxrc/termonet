@@ -188,10 +188,6 @@ pub const RU_TRANSLATIONS: Translations = Translations {
     registry_hook_yellow_warning: "⚠ Нестандартная команда reload_cmd — фокус по умолчанию на «Отмена».",
     registry_hook_changed_notice: "⚠ Команда reload_cmd изменилась в обновлении для:",
 
-    hooks_title: " Команды перезапуска приложений ",
-    hooks_desc: "Все хуки выполняются в фоне без блокировки интерфейса",
-    hooks_active: "активных команд",
-    hooks_empty: "(Нет активных хуков: выбранные на шаге 2 программы не требуют перезапуска или отключены)",
     hook_desc_kitty: "Живое обновление цветов терминала",
     hook_desc_waybar: "Мгновенная перезагрузка стилей CSS",
     hook_desc_hyprland: "Обновление рамок окон и активной темы",

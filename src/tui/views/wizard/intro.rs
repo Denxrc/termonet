@@ -5,7 +5,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph},
 };
 
 use crate::config::{FontMode, Language, TuiTheme};
@@ -29,6 +29,7 @@ pub(super) fn render_step_language(
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(primary_color))
         .title(t.wizard_lang_title);
 
@@ -94,6 +95,7 @@ pub(super) fn render_step_appearance(
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(primary_color))
         .title(t.wizard_appearance_title);
 

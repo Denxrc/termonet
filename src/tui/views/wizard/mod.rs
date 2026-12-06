@@ -198,15 +198,6 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
         Paragraph::new(Line::from(footer_spans)).alignment(Alignment::Center),
         chunks[2],
     );
-
-    // 4. Render wallpaper input modal or install confirm modal over wizard if active
-    if state.wallpaper_input().is_some() {
-        crate::tui::views::theme::render_wallpaper_input_modal(frame, area, state);
-    }
-    #[cfg(feature = "registry")]
-    if state.confirm_modal().is_some() {
-        crate::tui::views::programs::render_confirm_modal(frame, area, state);
-    }
 }
 
 fn render_wizard_header(frame: &mut Frame, area: Rect, state: &AppState, use_pixel: bool) {

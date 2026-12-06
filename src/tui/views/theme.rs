@@ -9,7 +9,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
 
 use crate::config::TuiTheme;
@@ -47,10 +47,6 @@ pub fn render_theme(frame: &mut Frame, area: Rect, state: &AppState) {
 
     render_controls_card(frame, chunks[0], state);
     render_palette_card(frame, chunks[1], state);
-
-    if state.wallpaper_input().is_some() {
-        render_wallpaper_input_modal(frame, area, state);
-    }
 }
 
 fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -466,141 +462,4 @@ fn render_ansi_strip_line(
 
 pub(crate) fn color_badge(color: &RgbColor) -> Span<'static> {
     Span::styled(" ██ ", Style::default().fg(Color::from(*color)))
-}
-
-/// Renders an interactive modal popup for typing or pasting a manual wallpaper path or HEX color.
-pub fn render_wallpaper_input_modal(frame: &mut Frame, area: Rect, state: &AppState) {
-    let Some(input_state) = state.wallpaper_input() else {
-        return;
-    };
-    if area.width < 6 || area.height < 4 {
-        return;
-    }
-
-    let t = get_translations(state.config.language);
-    let (primary_color, _) = state.ui_colors();
-    let text_color = state.text_color();
-    let text_muted = state.text_muted();
-    let text_dim = state.text_dim();
-
-    let popup_area = centered_rect(75, 7, area);
-    if popup_area.width < 4 || popup_area.height < 3 {
-        return;
-    }
-    frame.render_widget(Clear, popup_area);
-
-    // Horizontally scroll input around cursor so long paths remain visible inside the modal
-    let (raw_before, raw_after) = if input_state.input.is_char_boundary(input_state.cursor_pos) {
-        (
-            &input_state.input[..input_state.cursor_pos],
-            &input_state.input[input_state.cursor_pos..],
-        )
-    } else {
-        (input_state.input.as_str(), "")
-    };
-    let visible_cols = (popup_area.width as usize).saturating_sub(8).max(8);
-    let before_chars = raw_before.chars().count();
-    let max_before = visible_cols.saturating_sub(1);
-    let visible_before = if before_chars > max_before {
-        let skip = before_chars - max_before;
-        raw_before
-            .char_indices()
-            .nth(skip)
-            .map(|(idx, _)| &raw_before[idx..])
-            .unwrap_or("")
-    } else {
-        raw_before
-    };
-    let remaining_cols = visible_cols
-        .saturating_sub(visible_before.chars().count())
-        .saturating_sub(1);
-    let visible_after = raw_after
-        .char_indices()
-        .nth(remaining_cols)
-        .map(|(idx, _)| &raw_after[..idx])
-        .unwrap_or(raw_after);
-
-    let mut lines = vec![
-        Line::from(vec![Span::styled(
-            format!("  {} ", t.wallpaper_input_prompt),
-            Style::default().fg(text_muted),
-        )]),
-        Line::raw(""),
-        Line::from(vec![
-            Span::styled(
-                "  > ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(visible_before, Style::default().fg(text_color)),
-            Span::styled(
-                "█",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::SLOW_BLINK),
-            ),
-            Span::styled(visible_after, Style::default().fg(text_color)),
-        ]),
-    ];
-
-    if let Some(ref err) = input_state.error_msg {
-        let err_color = if state.is_dark_mode() {
-            Color::LightRed
-        } else {
-            Color::Rgb(180, 20, 20)
-        };
-        lines.push(Line::from(vec![
-            Span::styled(
-                "  ✗ ",
-                Style::default().fg(err_color).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                err.as_str(),
-                Style::default().fg(err_color).add_modifier(Modifier::BOLD),
-            ),
-        ]));
-    } else {
-        lines.push(Line::raw(""));
-    }
-
-    lines.push(Line::from(vec![
-        Span::raw("  "),
-        Span::styled(t.wallpaper_input_hint, Style::default().fg(text_dim)),
-    ]));
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        )
-        .title(t.wallpaper_input_title);
-
-    frame.render_widget(Paragraph::new(lines).block(block), popup_area);
-}
-
-fn centered_rect(percent_x: u16, height: u16, r: Rect) -> Rect {
-    let clamped_height = height.min(r.height);
-    let top_margin = r.height.saturating_sub(clamped_height) / 2;
-    let popup_layout = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(top_margin),
-            Constraint::Length(clamped_height),
-            Constraint::Min(0),
-        ])
-        .split(r);
-
-    let side = 100u16.saturating_sub(percent_x) / 2;
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(side),
-            Constraint::Percentage(percent_x),
-            Constraint::Percentage(side),
-        ])
-        .split(popup_layout[1])[1]
 }

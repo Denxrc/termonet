@@ -5,7 +5,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph},
 };
 
 use crate::config::{DisplayServer, WallpaperBackend};
@@ -29,6 +29,7 @@ pub(super) fn render_step_environment(
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(primary_color))
         .title(t.wizard_env_title);
 
@@ -163,6 +164,7 @@ pub(super) fn render_step_monitors(
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(primary_color))
         .title(t.wizard_monitors_title);
 

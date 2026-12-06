@@ -1,0 +1,1127 @@
+//! Unified modal overlay renderer for all `ActiveModal` variants.
+
+use ratatui::{
+    Frame,
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
+};
+
+use crate::config::{DisplayServer, FontMode, Language, WallpaperBackend};
+use crate::core::SchemeVariant;
+use crate::core::presets::PresetOrigin;
+use crate::i18n::{Translations, get_translations};
+#[cfg(feature = "registry")]
+use crate::tui::app::ConfirmModalState;
+use crate::tui::app::{
+    ActiveModal, AppState, SettingsModalState, SourcePickerItem, SourcePickerState, Step,
+    VariantPickerState, WallpaperInputState,
+};
+
+const SPACES: &str = "                          ";
+
+/// Renders the currently active modal overlay (if any) centered over `area`.
+pub fn render_active_modal(frame: &mut Frame, area: Rect, state: &AppState) {
+    let Some(ref modal) = state.active_modal else {
+        return;
+    };
+    if area.width < 4 || area.height < 3 {
+        return;
+    }
+
+    match modal {
+        ActiveModal::SourcePicker(picker) => render_source_picker_modal(frame, area, state, picker),
+        ActiveModal::VariantPicker(picker) => {
+            render_variant_picker_modal(frame, area, state, picker);
+        }
+        ActiveModal::Settings(settings) => render_settings_modal(frame, area, state, settings),
+        ActiveModal::WallpaperInput(input_state) => {
+            render_wallpaper_input_modal(frame, area, state, input_state);
+        }
+        #[cfg(feature = "registry")]
+        ActiveModal::Confirm(confirm) => render_confirm_modal(frame, area, state, confirm),
+        ActiveModal::Help => render_help_modal(frame, area, state),
+    }
+}
+
+fn centered_popup(area: Rect, desired_width: u16, desired_height: u16) -> Option<Rect> {
+    if area.width < 4 || area.height < 3 {
+        return None;
+    }
+    let width = desired_width.min(area.width).max(4.min(area.width));
+    let height = desired_height.min(area.height).max(3.min(area.height));
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
+    Some(Rect::new(x, y, width, height))
+}
+
+fn scroll_for_cursor(inner_height: u16, cursor_row: u16) -> u16 {
+    if inner_height > 0 && cursor_row >= inner_height {
+        cursor_row.saturating_add(1).saturating_sub(inner_height)
+    } else {
+        0
+    }
+}
+
+fn render_source_picker_modal(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    picker: &SourcePickerState,
+) {
+    let t = get_translations(state.config.language);
+    let (primary_color, secondary_color) = state.ui_colors();
+    let text_color = state.text_color();
+    let text_muted = state.text_muted();
+    let text_dim = state.text_dim();
+
+    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(picker.items.len() + 8);
+    let mut cursor_row: u16 = 0;
+    let mut in_presets_section = false;
+
+    body_lines.push(Line::from(vec![
+        Span::raw("  "),
+        Span::styled(
+            t.modal_source_sec_dynamic,
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ]));
+
+    for (idx, item) in picker.items.iter().enumerate() {
+        let is_preset = matches!(item, SourcePickerItem::Preset(_));
+        if is_preset && !in_presets_section {
+            in_presets_section = true;
+            body_lines.push(Line::raw(""));
+            body_lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(
+                    t.modal_source_sec_presets,
+                    Style::default()
+                        .fg(secondary_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]));
+        }
+
+        let is_selected = idx == picker.selected_idx;
+        if is_selected {
+            cursor_row = body_lines.len() as u16;
+        }
+
+        let cursor_span = if is_selected {
+            Span::styled(
+                " ➔ ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::raw("   ")
+        };
+
+        let label_style = if is_selected {
+            Style::default()
+                .fg(text_color)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        } else {
+            Style::default().fg(text_color)
+        };
+
+        match item {
+            #[cfg(feature = "wallpaper")]
+            SourcePickerItem::AutoDetectWallpaper => {
+                let is_active = picker.snapshot.active_preset.is_none()
+                    && picker.snapshot.custom_seed_color.is_none()
+                    && picker.snapshot.wallpaper_path.is_some();
+                let marker = active_marker(is_active, primary_color, text_dim);
+                body_lines.push(Line::from(vec![
+                    cursor_span,
+                    marker,
+                    Span::styled(t.modal_source_auto_wallpaper, label_style),
+                ]));
+            }
+            SourcePickerItem::ManualWallpaperOrHex => {
+                let is_active = picker.snapshot.active_preset.is_none()
+                    && picker.snapshot.custom_seed_color.is_some();
+                let marker = active_marker(is_active, primary_color, text_dim);
+                body_lines.push(Line::from(vec![
+                    cursor_span,
+                    marker,
+                    Span::styled(t.modal_source_manual_or_hex, label_style),
+                ]));
+            }
+            SourcePickerItem::Preset(info) => {
+                let is_active = picker
+                    .snapshot
+                    .active_preset
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(&info.id));
+                let marker = active_marker(is_active, primary_color, text_dim);
+                let origin_badge = match info.origin {
+                    PresetOrigin::Builtin => "[built-in]",
+                    PresetOrigin::Local(_) => "[local]",
+                };
+                let mut spans = vec![
+                    cursor_span,
+                    marker,
+                    Span::styled(info.name.as_str(), label_style),
+                    Span::raw(" "),
+                    Span::styled(origin_badge, Style::default().fg(secondary_color)),
+                ];
+                if !info.description.is_empty() {
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled(
+                        info.description.as_str(),
+                        Style::default().fg(text_muted),
+                    ));
+                }
+                body_lines.push(Line::from(spans));
+            }
+        }
+    }
+
+    if !picker.warnings.is_empty() {
+        body_lines.push(Line::raw(""));
+        for warning in &picker.warnings {
+            body_lines.push(Line::from(vec![
+                Span::styled(
+                    "  ⚠ ",
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(warning.as_str(), Style::default().fg(Color::Yellow)),
+            ]));
+        }
+    }
+
+    let desired_w = area.width.saturating_sub(6).clamp(44, 82).min(area.width);
+    let desired_h = (body_lines.len() as u16)
+        .saturating_add(4)
+        .min(area.height.saturating_sub(2).max(1));
+    let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
+        return;
+    };
+
+    frame.render_widget(Clear, popup_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        )
+        .title(t.modal_source_title);
+    let inner_area = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+
+    let (list_area, footer_area) = split_modal_footer(inner_area);
+    let scroll_y = scroll_for_cursor(list_area.height, cursor_row);
+
+    frame.render_widget(Paragraph::new(body_lines).scroll((scroll_y, 0)), list_area);
+
+    if let Some(footer) = footer_area {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                t.modal_source_hint,
+                Style::default()
+                    .fg(secondary_color)
+                    .add_modifier(Modifier::BOLD),
+            )))
+            .alignment(Alignment::Center),
+            footer,
+        );
+    }
+}
+
+fn render_variant_picker_modal(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    picker: &VariantPickerState,
+) {
+    let t = get_translations(state.config.language);
+    let (primary_color, secondary_color) = state.ui_colors();
+    let text_color = state.text_color();
+    let text_muted = state.text_muted();
+    let text_dim = state.text_dim();
+
+    let saved_variant = picker
+        .snapshot
+        .session_scheme_variant
+        .unwrap_or(state.config.scheme_variant);
+
+    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(SchemeVariant::ALL.len());
+    for (idx, &variant) in SchemeVariant::ALL.iter().enumerate() {
+        let is_selected = idx == picker.selected_idx;
+        let is_active = variant == saved_variant;
+
+        let cursor_span = if is_selected {
+            Span::styled(
+                " ➔ ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::raw("   ")
+        };
+
+        let marker = active_marker(is_active, primary_color, text_dim);
+        let name = variant.as_str();
+        let pad_len = 13usize
+            .saturating_sub(name.chars().count())
+            .min(SPACES.len());
+
+        let name_style = if is_selected {
+            Style::default()
+                .fg(text_color)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        } else if is_active {
+            Style::default().fg(text_color).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(text_color)
+        };
+
+        body_lines.push(Line::from(vec![
+            cursor_span,
+            marker,
+            Span::styled(name, name_style),
+            Span::raw(&SPACES[..pad_len]),
+            Span::styled(
+                variant_description(variant, t),
+                Style::default().fg(text_muted),
+            ),
+        ]));
+    }
+
+    let desired_w = area.width.saturating_sub(6).clamp(48, 80).min(area.width);
+    let desired_h = (body_lines.len() as u16)
+        .saturating_add(4)
+        .min(area.height.saturating_sub(2).max(1));
+    let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
+        return;
+    };
+
+    frame.render_widget(Clear, popup_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        )
+        .title(t.modal_variant_title);
+    let inner_area = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+
+    let (list_area, footer_area) = split_modal_footer(inner_area);
+    let scroll_y = scroll_for_cursor(list_area.height, picker.selected_idx as u16);
+
+    frame.render_widget(Paragraph::new(body_lines).scroll((scroll_y, 0)), list_area);
+
+    if let Some(footer) = footer_area {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                t.modal_variant_hint,
+                Style::default()
+                    .fg(secondary_color)
+                    .add_modifier(Modifier::BOLD),
+            )))
+            .alignment(Alignment::Center),
+            footer,
+        );
+    }
+}
+
+fn render_settings_modal(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    settings: &SettingsModalState,
+) {
+    let t = get_translations(state.config.language);
+    let (primary_color, secondary_color) = state.ui_colors();
+    let text_color = state.text_color();
+    let text_muted = state.text_muted();
+    let text_dim = state.text_dim();
+
+    let lang_val = match state.config.language {
+        Language::Ru => "Русский",
+        Language::En => "English",
+    };
+    let font_val = match state.config.font_mode {
+        FontMode::Pixel => t.val_pixel_font,
+        FontMode::Standard => t.val_standard_font,
+    };
+    let server_val = match state.config.display_server {
+        DisplayServer::Wayland => "Wayland",
+        DisplayServer::X11 => "X11",
+    };
+    let backend_val = backend_short_label(state.config.wallpaper_backend, t);
+    let backups_val = if state.effective_create_backups() {
+        t.settings_val_on
+    } else {
+        t.settings_val_off
+    };
+    let auto_update_val = if state.config.auto_update_rules {
+        t.settings_val_on
+    } else {
+        t.settings_val_off
+    };
+
+    let rows: [(&'static str, &'static str); 6] = [
+        (t.settings_row_language, lang_val),
+        (t.settings_row_font, font_val),
+        (t.settings_row_server, server_val),
+        (t.settings_row_backend, backend_val),
+        (t.settings_row_backups, backups_val),
+        (t.settings_row_auto_update, auto_update_val),
+    ];
+
+    let label_width = rows
+        .iter()
+        .map(|(label, _)| label.chars().count())
+        .max()
+        .unwrap_or(18)
+        .min(SPACES.len());
+
+    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(9);
+    let mut cursor_row: u16 = 0;
+
+    for (idx, (label, value)) in rows.into_iter().enumerate() {
+        let is_selected = idx == settings.selected_idx;
+        if is_selected {
+            cursor_row = body_lines.len() as u16;
+        }
+        let pad_len = label_width
+            .saturating_sub(label.chars().count())
+            .min(SPACES.len());
+
+        let (cursor_span, label_style, value_style) = if is_selected {
+            (
+                Span::styled(
+                    " ➔ ",
+                    Style::default()
+                        .fg(primary_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(text_color).add_modifier(Modifier::BOLD),
+            )
+        } else {
+            (
+                Span::raw("   "),
+                Style::default().fg(text_muted),
+                Style::default().fg(text_color),
+            )
+        };
+
+        body_lines.push(Line::from(vec![
+            cursor_span,
+            Span::styled(label, label_style),
+            Span::raw(&SPACES[..pad_len]),
+            Span::raw("  "),
+            Span::styled(value, value_style),
+        ]));
+    }
+
+    body_lines.push(Line::from(Span::styled(
+        "   ────────────────────────────────────────────",
+        Style::default().fg(text_dim),
+    )));
+
+    let is_wizard_selected = settings.selected_idx == 6;
+    if is_wizard_selected {
+        cursor_row = body_lines.len() as u16;
+    }
+    body_lines.push(Line::from(vec![
+        if is_wizard_selected {
+            Span::styled(
+                " ➔ ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::raw("   ")
+        },
+        Span::styled(
+            t.settings_row_wizard,
+            if is_wizard_selected {
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            } else {
+                Style::default().fg(secondary_color)
+            },
+        ),
+    ]));
+
+    let desired_w = area.width.saturating_sub(6).clamp(48, 74).min(area.width);
+    let desired_h = (body_lines.len() as u16)
+        .saturating_add(4)
+        .min(area.height.saturating_sub(2).max(1));
+    let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
+        return;
+    };
+
+    frame.render_widget(Clear, popup_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        )
+        .title(t.modal_settings_title);
+    let inner_area = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+
+    let (list_area, footer_area) = split_modal_footer(inner_area);
+    let scroll_y = scroll_for_cursor(list_area.height, cursor_row);
+
+    frame.render_widget(Paragraph::new(body_lines).scroll((scroll_y, 0)), list_area);
+
+    if let Some(footer) = footer_area {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                t.modal_settings_hint,
+                Style::default()
+                    .fg(secondary_color)
+                    .add_modifier(Modifier::BOLD),
+            )))
+            .alignment(Alignment::Center),
+            footer,
+        );
+    }
+}
+
+fn render_wallpaper_input_modal(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    input_state: &WallpaperInputState,
+) {
+    let t = get_translations(state.config.language);
+    let (primary_color, _) = state.ui_colors();
+    let text_color = state.text_color();
+    let text_muted = state.text_muted();
+    let text_dim = state.text_dim();
+
+    let desired_w = ((u32::from(area.width) * 75) / 100) as u16;
+    let Some(popup_area) = centered_popup(area, desired_w.max(36.min(area.width)), 7) else {
+        return;
+    };
+    frame.render_widget(Clear, popup_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        )
+        .title(t.wallpaper_input_title);
+    let inner_area = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+
+    // Horizontally scroll input around cursor so long paths remain visible inside the modal
+    let (raw_before, raw_after) = if input_state.input.is_char_boundary(input_state.cursor_pos) {
+        (
+            &input_state.input[..input_state.cursor_pos],
+            &input_state.input[input_state.cursor_pos..],
+        )
+    } else {
+        (input_state.input.as_str(), "")
+    };
+    let visible_cols = (popup_area.width as usize).saturating_sub(8).max(8);
+    let before_chars = raw_before.chars().count();
+    let max_before = visible_cols.saturating_sub(1);
+    let visible_before = if before_chars > max_before {
+        let skip = before_chars - max_before;
+        raw_before
+            .char_indices()
+            .nth(skip)
+            .map(|(idx, _)| &raw_before[idx..])
+            .unwrap_or("")
+    } else {
+        raw_before
+    };
+    let remaining_cols = visible_cols
+        .saturating_sub(visible_before.chars().count())
+        .saturating_sub(1);
+    let visible_after = raw_after
+        .char_indices()
+        .nth(remaining_cols)
+        .map(|(idx, _)| &raw_after[..idx])
+        .unwrap_or(raw_after);
+
+    let mut lines = vec![
+        Line::from(vec![Span::styled(
+            format!("  {} ", t.wallpaper_input_prompt),
+            Style::default().fg(text_muted),
+        )]),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled(
+                "  > ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(visible_before, Style::default().fg(text_color)),
+            Span::styled(
+                "█",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::SLOW_BLINK),
+            ),
+            Span::styled(visible_after, Style::default().fg(text_color)),
+        ]),
+    ];
+
+    if let Some(ref err) = input_state.error_msg {
+        let err_color = if state.is_dark_mode() {
+            Color::LightRed
+        } else {
+            Color::Rgb(180, 20, 20)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(
+                "  ✗ ",
+                Style::default().fg(err_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                err.as_str(),
+                Style::default().fg(err_color).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+    } else {
+        lines.push(Line::raw(""));
+    }
+
+    lines.push(Line::from(vec![
+        Span::raw("  "),
+        Span::styled(t.wallpaper_input_hint, Style::default().fg(text_dim)),
+    ]));
+
+    frame.render_widget(Paragraph::new(lines), inner_area);
+}
+
+#[cfg(feature = "registry")]
+fn render_confirm_modal(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    modal: &ConfirmModalState,
+) {
+    let t = get_translations(state.config.language);
+    let (primary_color, secondary_color) = state.ui_colors();
+    let text_color = state.text_color();
+    let text_muted = state.text_muted();
+    let text_dim = state.text_dim();
+
+    let mut body_lines: Vec<Line<'_>> = vec![Line::raw("")];
+    match &modal.action {
+        crate::tui::app::ConfirmAction::InstallProgram { prepared, .. }
+        | crate::tui::app::ConfirmAction::WizardInstall { prepared, .. }
+            if !prepared.is_empty() =>
+        {
+            body_lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(
+                    t.registry_modal_install_intro,
+                    Style::default().fg(text_muted),
+                ),
+            ]));
+            body_lines.push(Line::raw(""));
+
+            for item in prepared {
+                let pv = &item.preview;
+                body_lines.push(Line::from(vec![
+                    Span::styled(
+                        "  ▸ ",
+                        Style::default()
+                            .fg(primary_color)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        pv.name.as_str(),
+                        Style::default().fg(text_color).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("  "),
+                    Span::styled(
+                        format!("[{}]", pv.repo),
+                        Style::default().fg(secondary_color),
+                    ),
+                    Span::styled(
+                        format!(
+                            "  ({} v{} · {} v{})",
+                            t.registry_modal_rule_label,
+                            pv.rule_version,
+                            t.registry_modal_template_label,
+                            pv.template_version
+                        ),
+                        Style::default().fg(text_dim),
+                    ),
+                ]));
+                if let Some(ref out) = pv.output_path {
+                    body_lines.push(Line::from(vec![
+                        Span::styled("    • ", Style::default().fg(text_dim)),
+                        Span::styled(
+                            t.registry_modal_field_output,
+                            Style::default().fg(secondary_color),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(out.as_str(), Style::default().fg(text_color)),
+                    ]));
+                }
+                if let Some(ref target) = pv.target_config {
+                    body_lines.push(Line::from(vec![
+                        Span::styled("    • ", Style::default().fg(text_dim)),
+                        Span::styled(
+                            t.registry_modal_field_target,
+                            Style::default().fg(secondary_color),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(target.as_str(), Style::default().fg(text_muted)),
+                    ]));
+                }
+                for file in &pv.extra_files {
+                    body_lines.push(Line::from(vec![
+                        Span::styled("    • ", Style::default().fg(text_dim)),
+                        Span::styled(
+                            t.registry_modal_field_extra_file,
+                            Style::default().fg(secondary_color),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(file.display_summary(), Style::default().fg(text_color)),
+                    ]));
+                    if let Some(ref target) = file.target_config {
+                        body_lines.push(Line::from(vec![
+                            Span::styled("      → ", Style::default().fg(text_dim)),
+                            Span::styled(
+                                t.registry_modal_field_target,
+                                Style::default().fg(secondary_color),
+                            ),
+                            Span::raw(" "),
+                            Span::styled(target.as_str(), Style::default().fg(text_muted)),
+                        ]));
+                    }
+                }
+                for patch in &pv.patches {
+                    body_lines.push(Line::from(vec![
+                        Span::styled("    • ", Style::default().fg(text_dim)),
+                        Span::styled(
+                            t.registry_modal_field_patch,
+                            Style::default().fg(secondary_color),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(patch.display_summary(), Style::default().fg(text_color)),
+                    ]));
+                }
+                if let Some(ref cmd) = pv.reload_cmd {
+                    body_lines.push(Line::from(vec![
+                        Span::styled(
+                            "    ⚠ ",
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(
+                            t.registry_modal_field_hook,
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(
+                            cmd.as_str(),
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    ]));
+                }
+                if pv.has_local_conflict {
+                    body_lines.push(Line::from(vec![
+                        Span::raw("    "),
+                        Span::styled(
+                            t.registry_modal_conflict_hint,
+                            Style::default()
+                                .fg(Color::Yellow)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    ]));
+                }
+                body_lines.push(Line::raw(""));
+            }
+        }
+        _ => {
+            for line in &modal.warning_lines {
+                if line.starts_with("• ") {
+                    body_lines.push(Line::from(vec![
+                        Span::raw("    "),
+                        Span::styled("• ", Style::default().fg(secondary_color)),
+                        Span::styled(
+                            line.trim_start_matches("• "),
+                            Style::default().fg(text_color).add_modifier(Modifier::BOLD),
+                        ),
+                    ]));
+                } else {
+                    let is_warning = line.starts_with('⚠')
+                        || line.starts_with("WARNING")
+                        || line.contains("Modified");
+                    let style = if is_warning {
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(text_muted)
+                    };
+                    body_lines.push(Line::from(vec![
+                        Span::raw("  "),
+                        Span::styled(line.as_str(), style),
+                    ]));
+                }
+            }
+            body_lines.push(Line::raw(""));
+        }
+    }
+
+    if modal.default_cancel {
+        body_lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(
+                t.registry_hook_yellow_warning,
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        body_lines.push(Line::raw(""));
+    }
+
+    let modal_width = area.width.saturating_sub(6).clamp(52, 86).min(area.width);
+    let max_h = area.height.saturating_sub(2).max(1);
+    let modal_height = (body_lines.len() as u16)
+        .saturating_add(5)
+        .min(max_h)
+        .max(9.min(area.height));
+    let Some(popup_area) = centered_popup(area, modal_width, modal_height) else {
+        return;
+    };
+
+    frame.render_widget(Clear, popup_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(if modal.default_cancel {
+            Color::Yellow
+        } else {
+            primary_color
+        }))
+        .title(modal.title.as_str());
+    let inner_area = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    if inner_area.height == 0 || inner_area.width == 0 {
+        return;
+    }
+
+    let footer_h = if inner_area.height >= 4 { 2 } else { 1 };
+    let modal_chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(footer_h)])
+        .split(inner_area);
+
+    let max_scroll = (body_lines.len() as u16).saturating_sub(modal_chunks[0].height);
+    let effective_scroll = modal.scroll.min(max_scroll);
+
+    frame.render_widget(
+        Paragraph::new(body_lines)
+            .wrap(Wrap { trim: false })
+            .scroll((effective_scroll, 0)),
+        modal_chunks[0],
+    );
+
+    let confirm_style = if !modal.focus_cancel {
+        Style::default()
+            .fg(Color::Black)
+            .bg(primary_color)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(text_muted)
+    };
+    let cancel_style = if modal.focus_cancel {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(text_muted)
+    };
+    let button_line = Line::from(vec![
+        Span::styled(format!(" [ {} ] ", t.btn_confirm), confirm_style),
+        Span::raw("   "),
+        Span::styled(format!(" [ {} ] ", t.btn_cancel), cancel_style),
+    ])
+    .alignment(Alignment::Center);
+
+    let hint_line = if max_scroll > 0 {
+        format!("{}   [↑/↓] {}", t.registry_confirm_hint, t.scroll_hint)
+    } else {
+        t.registry_confirm_hint.to_string()
+    };
+    let footer_lines = if footer_h >= 2 {
+        vec![
+            button_line,
+            Line::from(Span::styled(
+                hint_line,
+                Style::default()
+                    .fg(secondary_color)
+                    .add_modifier(Modifier::BOLD),
+            ))
+            .alignment(Alignment::Center),
+        ]
+    } else {
+        vec![button_line]
+    };
+    frame.render_widget(Paragraph::new(footer_lines), modal_chunks[1]);
+}
+
+fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
+    let t = get_translations(state.config.language);
+    let (primary_color, secondary_color) = state.ui_colors();
+    let text_color = state.text_color();
+    let text_muted = state.text_muted();
+
+    let key_style = Style::default()
+        .fg(primary_color)
+        .add_modifier(Modifier::BOLD);
+    let sec_style = Style::default()
+        .fg(secondary_color)
+        .add_modifier(Modifier::BOLD);
+
+    let mut lines: Vec<Line<'_>> = vec![
+        Line::from(vec![
+            Span::raw("  "),
+            Span::styled(t.help_sec_global, sec_style),
+        ]),
+        help_row("← / →, 1-4", t.help_key_tabs, key_style, text_color),
+        help_row("s / F2", t.help_key_settings, key_style, text_color),
+        help_row("?", t.help_key_help, key_style, text_color),
+        help_row("q / Esc", t.help_key_quit, key_style, text_color),
+        Line::raw(""),
+    ];
+
+    let tab_name = match state.current_step {
+        Step::Theme => t.tab_theme,
+        Step::Preview => t.tab_preview,
+        Step::Apps => t.tab_apps,
+        Step::Apply => t.tab_apply,
+    };
+    lines.push(Line::from(vec![
+        Span::raw("  "),
+        Span::styled(format!("{} ({})", t.help_sec_tab, tab_name), sec_style),
+    ]));
+
+    match state.current_step {
+        Step::Theme => {
+            lines.push(help_row("↑ / ↓", t.help_theme_nav, key_style, text_color));
+            lines.push(help_row(
+                "Enter / Space",
+                t.help_theme_activate,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row("[ / ]", t.help_theme_step, key_style, text_color));
+            lines.push(help_row(
+                "- / +",
+                t.help_theme_contrast,
+                key_style,
+                text_color,
+            ));
+            lines.push(Line::from(vec![
+                Span::raw("   "),
+                Span::styled(t.help_theme_shortcuts, Style::default().fg(text_muted)),
+            ]));
+        }
+        Step::Preview => {
+            lines.push(help_row(
+                "Tab / Space",
+                t.help_preview_toggle,
+                key_style,
+                text_color,
+            ));
+        }
+        Step::Apps => {
+            lines.push(help_row("↑ / ↓", t.help_apps_nav, key_style, text_color));
+            lines.push(help_row(
+                "Space / Enter",
+                t.help_apps_toggle,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row("x", t.help_apps_hook, key_style, text_color));
+            #[cfg(feature = "registry")]
+            lines.push(Line::from(vec![
+                Span::raw("   "),
+                Span::styled(t.help_apps_registry, Style::default().fg(text_muted)),
+            ]));
+        }
+        Step::Apply => {
+            lines.push(help_row("Enter", t.help_apply_run, key_style, text_color));
+            lines.push(help_row(
+                "↑ / ↓, PgUp/Dn",
+                t.help_apply_scroll,
+                key_style,
+                text_color,
+            ));
+        }
+    }
+
+    let desired_w = area.width.saturating_sub(6).clamp(48, 76).min(area.width);
+    let desired_h = (lines.len() as u16)
+        .saturating_add(5)
+        .min(area.height.saturating_sub(2).max(1));
+    let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
+        return;
+    };
+
+    frame.render_widget(Clear, popup_area);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        )
+        .title(t.modal_help_title);
+    let inner_area = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+
+    let (body_area, footer_area) = split_modal_footer(inner_area);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body_area);
+
+    if let Some(footer) = footer_area {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                t.modal_help_hint,
+                Style::default()
+                    .fg(secondary_color)
+                    .add_modifier(Modifier::BOLD),
+            )))
+            .alignment(Alignment::Center),
+            footer,
+        );
+    }
+}
+
+fn help_row<'a>(
+    keys: &'static str,
+    desc: &'static str,
+    key_style: Style,
+    text_color: Color,
+) -> Line<'a> {
+    let pad_len = 16usize
+        .saturating_sub(keys.chars().count())
+        .min(SPACES.len());
+    Line::from(vec![
+        Span::raw("   "),
+        Span::styled(keys, key_style),
+        Span::raw(&SPACES[..pad_len]),
+        Span::styled(desc, Style::default().fg(text_color)),
+    ])
+}
+
+fn split_modal_footer(inner_area: Rect) -> (Rect, Option<Rect>) {
+    if inner_area.height >= 3 {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(1), Constraint::Length(1)])
+            .split(inner_area);
+        (chunks[0], Some(chunks[1]))
+    } else {
+        (inner_area, None)
+    }
+}
+
+fn active_marker(is_active: bool, primary_color: Color, text_dim: Color) -> Span<'static> {
+    if is_active {
+        Span::styled(
+            "[●] ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::styled("[ ] ", Style::default().fg(text_dim))
+    }
+}
+
+fn variant_description(variant: SchemeVariant, t: &'static Translations) -> &'static str {
+    match variant {
+        SchemeVariant::Content => t.variant_desc_content,
+        SchemeVariant::TonalSpot => t.variant_desc_tonal_spot,
+        SchemeVariant::Vibrant => t.variant_desc_vibrant,
+        SchemeVariant::Expressive => t.variant_desc_expressive,
+        SchemeVariant::Fidelity => t.variant_desc_fidelity,
+        SchemeVariant::Monochrome => t.variant_desc_monochrome,
+        SchemeVariant::Neutral => t.variant_desc_neutral,
+        SchemeVariant::Rainbow => t.variant_desc_rainbow,
+        SchemeVariant::FruitSalad => t.variant_desc_fruit_salad,
+    }
+}
+
+fn backend_short_label(backend: WallpaperBackend, t: &'static Translations) -> &'static str {
+    match backend {
+        WallpaperBackend::Auto => t.wizard_backend_auto,
+        WallpaperBackend::Swww => "swww",
+        WallpaperBackend::Hyprpaper => "hyprpaper",
+        WallpaperBackend::Awww => "awww",
+        WallpaperBackend::Wpaperd => "wpaperd",
+        WallpaperBackend::Swaybg => "swaybg",
+        WallpaperBackend::Gnome => "GNOME",
+        WallpaperBackend::Kde => "KDE Plasma",
+        WallpaperBackend::Feh => "feh",
+        WallpaperBackend::Nitrogen => "nitrogen",
+        WallpaperBackend::Manual => t.wizard_backend_manual,
+    }
+}

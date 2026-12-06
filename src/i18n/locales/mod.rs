@@ -201,11 +201,7 @@ pub struct Translations {
     pub registry_hook_yellow_warning: &'static str,
     pub registry_hook_changed_notice: &'static str,
 
-    // Step 3: Hooks
-    pub hooks_title: &'static str,
-    pub hooks_desc: &'static str,
-    pub hooks_active: &'static str,
-    pub hooks_empty: &'static str,
+    // Reload hook descriptions
     pub hook_desc_kitty: &'static str,
     pub hook_desc_waybar: &'static str,
     pub hook_desc_hyprland: &'static str,
