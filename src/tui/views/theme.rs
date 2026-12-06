@@ -9,7 +9,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Padding, Paragraph, Wrap},
 };
 
 use crate::config::TuiTheme;
@@ -27,29 +27,55 @@ pub(crate) static U8_HEX_STRS: LazyLock<Vec<String>> =
 pub(crate) static U8_DEC_STRS: LazyLock<Vec<String>> =
     LazyLock::new(|| (0u8..=255).map(|b| b.to_string()).collect());
 
-/// Renders the Step 1 (`1. Theme`) view with responsive 2-column or stacked layout.
+/// Selects a high-contrast foreground color for text rendered on top of `bg`.
+#[must_use]
+pub(crate) fn contrast_fg(bg: RgbColor) -> Color {
+    if bg.relative_luminance() > 0.35 {
+        Color::Rgb(17, 19, 24)
+    } else {
+        Color::Rgb(242, 244, 248)
+    }
+}
+
+/// Renders the Step 1 (`1. Theme`) view with responsive 2-column, stacked, or split-with-preview layout.
 pub fn render_theme(frame: &mut Frame, area: Rect, state: &AppState) {
     if area.width == 0 || area.height == 0 {
         return;
     }
 
-    let chunks = if area.width >= 76 {
-        Layout::default()
+    if area.height >= 24 && area.width >= 76 {
+        let vertical = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(16), Constraint::Min(7)])
+            .split(area);
+        let top = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
-            .split(area)
+            .split(vertical[0]);
+
+        render_controls_card(frame, top[0], state, true);
+        render_palette_card(frame, top[1], state, true);
+        render_surface_preview_card(frame, vertical[1], state);
+    } else if area.width >= 76 {
+        let chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
+            .split(area);
+
+        render_controls_card(frame, chunks[0], state, false);
+        render_palette_card(frame, chunks[1], state, false);
     } else {
-        Layout::default()
+        let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(area)
-    };
+            .split(area);
 
-    render_controls_card(frame, chunks[0], state);
-    render_palette_card(frame, chunks[1], state);
+        render_controls_card(frame, chunks[0], state, false);
+        render_palette_card(frame, chunks[1], state, false);
+    }
 }
 
-fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState) {
+fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState, padded: bool) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -113,19 +139,42 @@ fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState) {
         lines.push(Line::from(spans));
     }
 
-    if state.active_preset.is_some() {
+    if let Some(ref preset_id) = state.active_preset {
+        let is_local = state
+            .active_preset_hash
+            .as_deref()
+            .is_some_and(|h| h.starts_with("local:"));
+        let origin_badge = if is_local {
+            t.preset_badge_local
+        } else {
+            t.preset_badge_builtin
+        };
         lines.push(Line::raw(""));
+        lines.push(Line::from(vec![
+            Span::raw("   "),
+            Span::styled(
+                preset_id.as_str(),
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(origin_badge, Style::default().fg(secondary_color)),
+        ]));
         lines.push(Line::from(vec![
             Span::raw("   "),
             Span::styled(t.theme_preset_engine_note, Style::default().fg(text_dim)),
         ]));
     }
 
-    let block = Block::default()
+    let mut block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(primary_color))
         .title(t.theme_controls_title);
+    if padded {
+        block = block.padding(Padding::new(2, 2, 1, 1));
+    }
 
     frame.render_widget(
         Paragraph::new(lines)
@@ -314,7 +363,7 @@ fn append_row_value(
     }
 }
 
-fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState) {
+fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState, padded: bool) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -326,11 +375,16 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState) {
         .map(|s| Color::from(s.outline))
         .unwrap_or(secondary_color);
 
-    let block = Block::default()
+    let mut block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(outline_color))
         .title(t.theme_palette_title);
+    if padded {
+        block = block.padding(Padding::new(2, 2, 1, 1));
+    }
+
+    let inner_width = block.inner(area).width as usize;
 
     let Some(ref palette) = state.palette else {
         let warn_color = if state.is_dark_mode() {
@@ -355,35 +409,65 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState) {
     let text_color = state.text_color();
     let text_muted = state.text_muted();
 
-    let roles: [(&'static str, &RgbColor); 8] = [
-        (t.role_primary, &scheme.primary),
-        (t.role_on_primary, &scheme.on_primary),
-        (t.role_primary_container, &scheme.primary_container),
-        (t.role_secondary, &scheme.secondary),
-        (t.role_tertiary, &scheme.tertiary),
-        (t.role_surface, &scheme.surface),
-        (t.role_background, &scheme.background),
-        (t.role_error, &scheme.error),
+    let roles: [(&'static str, &RgbColor, Color); 8] = [
+        (
+            t.role_primary,
+            &scheme.primary,
+            Color::from(scheme.on_primary),
+        ),
+        (
+            t.role_on_primary,
+            &scheme.on_primary,
+            contrast_fg(scheme.on_primary),
+        ),
+        (
+            t.role_primary_container,
+            &scheme.primary_container,
+            Color::from(scheme.on_primary_container),
+        ),
+        (
+            t.role_secondary,
+            &scheme.secondary,
+            Color::from(scheme.on_secondary),
+        ),
+        (
+            t.role_tertiary,
+            &scheme.tertiary,
+            Color::from(scheme.on_tertiary),
+        ),
+        (
+            t.role_surface,
+            &scheme.surface,
+            Color::from(scheme.on_surface),
+        ),
+        (
+            t.role_background,
+            &scheme.background,
+            Color::from(scheme.on_background),
+        ),
+        (t.role_error, &scheme.error, Color::from(scheme.on_error)),
     ];
 
     let max_role_width = roles
         .iter()
-        .map(|(label, _)| label.chars().count())
+        .map(|(label, _, _)| label.chars().count())
         .max()
         .unwrap_or(16)
         .min(SPACES.len());
 
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(11);
-    for (label, color) in roles {
+    for (label, color, tile_fg) in roles {
         lines.push(render_role_summary_line(
             label,
             color,
+            tile_fg,
             max_role_width,
             text_color,
         ));
     }
 
     lines.push(Line::raw(""));
+    let compact_ansi = inner_width < 41;
     lines.push(render_ansi_strip_line(
         t.theme_ansi_normal,
         &[
@@ -396,7 +480,9 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState) {
             term.color6,
             term.color7,
         ],
+        0,
         text_muted,
+        compact_ansi,
     ));
     lines.push(render_ansi_strip_line(
         t.theme_ansi_bright,
@@ -410,8 +496,146 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState) {
             term.color14,
             term.color15,
         ],
+        8,
         text_muted,
+        compact_ansi,
     ));
+
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let t = get_translations(state.config.language);
+    let (_, secondary_color) = state.ui_colors();
+    let outline_color = state
+        .active_scheme()
+        .map(|s| Color::from(s.outline))
+        .unwrap_or(secondary_color);
+
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(outline_color))
+        .padding(Padding::new(2, 2, 1, 1))
+        .title(t.theme_preview_title);
+
+    let Some(ref palette) = state.palette else {
+        let empty = Paragraph::new(Line::from(Span::styled(
+            t.no_wallpaper,
+            Style::default().fg(state.text_muted()),
+        )))
+        .alignment(Alignment::Center)
+        .block(block);
+        frame.render_widget(empty, area);
+        return;
+    };
+
+    let is_dark = state.is_dark_mode();
+    let scheme = palette.scheme_for(is_dark);
+    let term = palette.terminal_for(is_dark);
+
+    let surface_bg = Color::from(scheme.surface);
+    let on_surface_fg = Color::from(scheme.on_surface);
+    let muted_fg = Color::from(scheme.on_surface_variant);
+    block = block.style(Style::default().bg(surface_bg).fg(on_surface_fg));
+
+    let inner_height = block.inner(area).height;
+    let mode_label = if is_dark {
+        t.theme_mode_dark
+    } else {
+        t.theme_mode_light
+    };
+    let meta_summary = if let Some(ref preset) = state.active_preset {
+        format!("preset={preset}  mode={mode_label}")
+    } else {
+        let opts = state.effective_palette_options();
+        format!(
+            "seed={}  mode={mode_label}  variant={}",
+            palette.seed_color.to_hex(),
+            opts.variant.as_str()
+        )
+    };
+
+    let mut lines: Vec<Line<'static>> = Vec::with_capacity(5);
+    lines.push(Line::from(vec![
+        Span::styled(
+            t.theme_preview_surface_sample,
+            Style::default()
+                .fg(on_surface_fg)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+        Span::styled(
+            format!(
+                "{} / {}",
+                scheme.surface.to_hex(),
+                scheme.on_surface.to_hex()
+            ),
+            Style::default().fg(muted_fg),
+        ),
+    ]));
+
+    if inner_height >= 5 {
+        lines.push(Line::raw(""));
+    }
+
+    lines.push(Line::from(vec![
+        Span::styled(
+            format!(" {} ", t.role_primary),
+            Style::default()
+                .bg(Color::from(scheme.primary))
+                .fg(Color::from(scheme.on_primary))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+        Span::styled(
+            format!(" {} ", t.role_secondary),
+            Style::default()
+                .bg(Color::from(scheme.secondary))
+                .fg(Color::from(scheme.on_secondary))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+        Span::styled(
+            format!(" {} ", t.role_tertiary),
+            Style::default()
+                .bg(Color::from(scheme.tertiary))
+                .fg(Color::from(scheme.on_tertiary))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+        Span::styled(
+            format!(" {} ", t.role_error),
+            Style::default()
+                .bg(Color::from(scheme.error))
+                .fg(Color::from(scheme.on_error))
+                .add_modifier(Modifier::BOLD),
+        ),
+    ]));
+
+    if inner_height >= 5 {
+        lines.push(Line::raw(""));
+    }
+
+    lines.push(Line::from(vec![
+        Span::styled(
+            "❯ ",
+            Style::default()
+                .fg(Color::from(term.color2))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            "termonet ",
+            Style::default()
+                .fg(on_surface_fg)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(meta_summary, Style::default().fg(muted_fg)),
+    ]));
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
@@ -419,6 +643,7 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState) {
 fn render_role_summary_line(
     label: &'static str,
     color: &RgbColor,
+    tile_fg: Color,
     max_label_width: usize,
     text_color: Color,
 ) -> Line<'static> {
@@ -427,7 +652,13 @@ fn render_role_summary_line(
         .min(SPACES.len());
     let text_style = Style::default().fg(text_color);
     Line::from(vec![
-        color_badge(color),
+        Span::styled(
+            " Aa ",
+            Style::default()
+                .bg(Color::from(*color))
+                .fg(tile_fg)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" "),
         Span::styled(label, text_style.add_modifier(Modifier::BOLD)),
         Span::raw(&SPACES[..pad_len]),
@@ -439,22 +670,43 @@ fn render_role_summary_line(
     ])
 }
 
+const ANSI_WIDE_LABELS: [&str; 16] = [
+    " 0 ", " 1 ", " 2 ", " 3 ", " 4 ", " 5 ", " 6 ", " 7 ", " 8 ", " 9 ", "10 ", "11 ", "12 ",
+    "13 ", "14 ", "15 ",
+];
+const ANSI_COMPACT_LABELS: [&str; 16] = [
+    " 0", " 1", " 2", " 3", " 4", " 5", " 6", " 7", " 8", " 9", "10", "11", "12", "13", "14", "15",
+];
+
 fn render_ansi_strip_line(
     label: &'static str,
     colors: &[RgbColor; 8],
+    start_idx: usize,
     label_color: Color,
+    compact: bool,
 ) -> Line<'static> {
     let pad_len = 10usize
         .saturating_sub(label.chars().count())
         .min(SPACES.len());
-    let mut spans = Vec::with_capacity(11);
-    spans.push(Span::raw(" "));
+    let tile_labels = if compact {
+        &ANSI_COMPACT_LABELS
+    } else {
+        &ANSI_WIDE_LABELS
+    };
+    let mut spans = Vec::with_capacity(18);
     spans.push(Span::styled(label, Style::default().fg(label_color)));
     spans.push(Span::raw(&SPACES[..pad_len]));
-    for color in colors {
+    for (offset, color) in colors.iter().enumerate() {
+        if offset > 0 {
+            spans.push(Span::raw(" "));
+        }
+        let tile = tile_labels.get(start_idx + offset).copied().unwrap_or("  ");
         spans.push(Span::styled(
-            " ██",
-            Style::default().fg(Color::from(*color)),
+            tile,
+            Style::default()
+                .bg(Color::from(*color))
+                .fg(contrast_fg(*color))
+                .add_modifier(Modifier::BOLD),
         ));
     }
     Line::from(spans)

@@ -32,6 +32,9 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
         if state.poll_background_tasks() {
             needs_redraw = true;
         }
+        if state.tick_status_expiry() {
+            needs_redraw = true;
+        }
 
         if needs_redraw {
             guard.draw(|frame| {
@@ -142,7 +145,7 @@ pub(crate) fn render_status_bar(frame: &mut Frame, area: Rect, state: &AppState)
         if state.status_is_error {
             Line::from(vec![
                 Span::styled(
-                    " ✗ ",
+                    " ✗  ",
                     Style::default()
                         .fg(error_color)
                         .add_modifier(Modifier::BOLD),
@@ -152,7 +155,7 @@ pub(crate) fn render_status_bar(frame: &mut Frame, area: Rect, state: &AppState)
         } else {
             Line::from(vec![
                 Span::styled(
-                    " ✔ ",
+                    " ✔  ",
                     Style::default()
                         .fg(primary_color)
                         .add_modifier(Modifier::BOLD),
@@ -165,7 +168,7 @@ pub(crate) fn render_status_bar(frame: &mut Frame, area: Rect, state: &AppState)
         if let Some(notice) = state.registry_notice.as_deref() {
             Line::from(vec![
                 Span::styled(
-                    " ⚠ ",
+                    " ⚠  ",
                     Style::default()
                         .fg(Color::Yellow)
                         .add_modifier(Modifier::BOLD),
@@ -236,7 +239,7 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let suffix_hints = [
         ("[s]", t.hint_settings, key_style),
-        ("[?]", t.hint_help, key_style),
+        ("[F1/?]", t.hint_help, key_style),
         ("[q]", t.hint_quit, quit_key_style),
     ];
 

@@ -190,7 +190,7 @@ pub fn format_help_string() -> String {
             );
         }
         lines.push("  s / F2                   Open compact System Settings modal".to_string());
-        lines.push("  ?                        Show keyboard shortcuts help overlay".to_string());
+        lines.push("  F1 / ?                   Show keyboard shortcuts help overlay".to_string());
         lines.push("  q / Esc                  Close modal or quit".to_string());
     }
 

@@ -128,7 +128,7 @@ impl AppState {
                 self.quit();
                 return;
             }
-            KeyCode::Char('?') => {
+            KeyCode::Char('?') | KeyCode::F(1) => {
                 self.open_help_modal();
                 return;
             }

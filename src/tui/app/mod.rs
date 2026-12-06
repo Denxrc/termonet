@@ -51,6 +51,7 @@ pub struct AppState {
     pub session_create_backups: Option<bool>,
     pub status_message: Option<String>,
     pub status_is_error: bool,
+    pub status_expires_at: Option<std::time::Instant>,
 
     // Step 1: Theme controls & wallpaper seed candidates
     pub selected_theme_row: usize,
@@ -210,6 +211,7 @@ impl AppState {
             session_create_backups: None,
             status_message: None,
             status_is_error: false,
+            status_expires_at: None,
             selected_theme_row: 0,
             preview_right_pane: PreviewRightPane::Contrast,
             seed_candidates: Vec::new(),
@@ -278,6 +280,45 @@ impl AppState {
     pub(super) fn set_status(&mut self, msg: String, is_error: bool) {
         self.status_message = Some(msg);
         self.status_is_error = is_error;
+        self.status_expires_at = if is_error {
+            None
+        } else {
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(4))
+        };
+    }
+
+    /// Clears non-error status messages whose display deadline has elapsed.
+    pub fn tick_status_expiry(&mut self) -> bool {
+        if self
+            .status_expires_at
+            .is_some_and(|exp| std::time::Instant::now() >= exp)
+        {
+            self.status_message = None;
+            self.status_expires_at = None;
+            self.status_is_error = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Recomputes localized reload-hook descriptions for all programs after a language switch.
+    pub(super) fn refresh_localized_program_descriptions(&mut self) {
+        let t = get_translations(self.config.language);
+        for item in &mut self.programs {
+            if item.reload_cmd.is_some() {
+                let name_lower = item.name.to_lowercase();
+                let desc = match name_lower.as_str() {
+                    "kitty" => t.hook_desc_kitty,
+                    "waybar" => t.hook_desc_waybar,
+                    "hyprland" => t.hook_desc_hyprland,
+                    "dunst" => t.hook_desc_dunst,
+                    "sway" => t.hook_desc_sway,
+                    _ => t.hook_desc_generic,
+                };
+                item.reload_desc = Some(desc.to_string());
+            }
+        }
     }
 
     pub(super) fn save_config_target(&self, cfg: &AppConfig) -> Result<()> {

@@ -63,6 +63,10 @@ impl AppState {
                             Language::Ru => Language::En,
                             Language::En => Language::Ru,
                         };
+                        self.refresh_localized_program_descriptions();
+                        self.status_message = None;
+                        self.status_expires_at = None;
+                        self.status_is_error = false;
                         changed = true;
                     }
                     1 => {

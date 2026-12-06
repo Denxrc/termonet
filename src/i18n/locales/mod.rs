@@ -29,6 +29,10 @@ pub struct Translations {
     pub theme_mode_system: &'static str,
     pub theme_ansi_normal: &'static str,
     pub theme_ansi_bright: &'static str,
+    pub theme_preview_title: &'static str,
+    pub theme_preview_surface_sample: &'static str,
+    pub preset_badge_builtin: &'static str,
+    pub preset_badge_local: &'static str,
 
     // Step 2: Preview & WCAG 2.1 contrast audit
     pub preview_code_title: &'static str,
@@ -67,6 +71,7 @@ pub struct Translations {
     pub modal_source_sec_presets: &'static str,
     pub modal_source_auto_wallpaper: &'static str,
     pub modal_source_manual_or_hex: &'static str,
+    pub modal_source_active_tag: &'static str,
     pub modal_source_hint: &'static str,
 
     pub modal_variant_title: &'static str,
@@ -105,7 +110,11 @@ pub struct Translations {
     pub help_theme_activate: &'static str,
     pub help_theme_step: &'static str,
     pub help_theme_contrast: &'static str,
-    pub help_theme_shortcuts: &'static str,
+    pub help_theme_quick_path: &'static str,
+    pub help_theme_quick_auto: &'static str,
+    pub help_theme_quick_pickers: &'static str,
+    pub help_theme_quick_mode: &'static str,
+    pub help_theme_quick_seed: &'static str,
     pub help_preview_toggle: &'static str,
     pub help_apps_nav: &'static str,
     pub help_apps_toggle: &'static str,

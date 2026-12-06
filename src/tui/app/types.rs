@@ -91,7 +91,11 @@ pub enum SourcePickerItem {
     #[cfg(feature = "wallpaper")]
     AutoDetectWallpaper,
     ManualWallpaperOrHex,
-    Preset(PresetInfo),
+    Preset {
+        info: PresetInfo,
+        /// Pre-computed preview swatches: `[background, primary, secondary, tertiary]`.
+        swatches: [RgbColor; 4],
+    },
 }
 
 /// Interactive state for the theme source & preset live-preview picker modal.

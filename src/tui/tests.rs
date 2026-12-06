@@ -746,7 +746,10 @@ fn test_footer_hints_per_step() {
         let footer_row: String = (0..120).map(|x| buffer[(x, 0)].symbol()).collect();
 
         assert!(footer_row.contains("[s]"), "Footer should contain [s]");
-        assert!(footer_row.contains("[?]"), "Footer should contain [?]");
+        assert!(
+            footer_row.contains("[F1/?]"),
+            "Footer should contain [F1/?]"
+        );
         assert!(footer_row.contains("[q]"), "Footer should contain [q]");
 
         match step {
@@ -2920,7 +2923,7 @@ fn test_tui_v2_source_picker_live_preview_rollback_and_confirm() {
         Some(ActiveModal::SourcePicker(sp)) => sp
             .items
             .iter()
-            .position(|item| matches!(item, SourcePickerItem::Preset(_)))
+            .position(|item| matches!(item, SourcePickerItem::Preset { .. }))
             .expect("built-in presets should be listed"),
         other => panic!("expected SourcePicker modal, got {other:?}"),
     };
@@ -3448,6 +3451,247 @@ fn test_tui_v2_lazy_seed_candidate_extraction_on_old_cache() {
         Some(state.seed_candidates[1])
     );
     assert_ne!(state.seed_candidates[1], initial_seed);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_tui_v2_language_switch_refreshes_program_descriptions_and_clears_status() {
+    use crate::config::Language;
+    use crate::i18n::get_translations;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_v2_lang_switch_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let mut state = AppState::new(AppConfig {
+        language: Language::En,
+        ..Default::default()
+    });
+    state.custom_config_path = Some(cfg_path.clone());
+    state.programs = vec![
+        ProgramItem {
+            id: "kitty".into(),
+            name: "Kitty".into(),
+            output_path: "~/.config/kitty/colors.conf".into(),
+            extra_targets: Vec::new(),
+            enabled: true,
+            reload_cmd: Some("killall -SIGUSR1 kitty".into()),
+            reload_desc: Some(get_translations(Language::En).hook_desc_kitty.into()),
+            hook_enabled: true,
+            rule: None,
+            catalog_status: None,
+        },
+        ProgramItem {
+            id: "custom".into(),
+            name: "CustomApp".into(),
+            output_path: "~/.config/custom/colors.conf".into(),
+            extra_targets: Vec::new(),
+            enabled: true,
+            reload_cmd: Some("custom --reload".into()),
+            reload_desc: Some(get_translations(Language::En).hook_desc_generic.into()),
+            hook_enabled: true,
+            rule: None,
+            catalog_status: None,
+        },
+    ];
+    state.status_message = Some("Stale English status".into());
+    state.status_is_error = false;
+    state.status_expires_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
+
+    // Open Settings modal and toggle row 0 (Language En -> Ru)
+    state.open_settings();
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+
+    assert_eq!(state.config.language, Language::Ru);
+    assert!(
+        state.status_message.is_none(),
+        "Language switch must clear stale status_message"
+    );
+    assert!(state.status_expires_at.is_none());
+    assert!(!state.status_is_error);
+    let ru = get_translations(Language::Ru);
+    assert_eq!(
+        state.programs[0].reload_desc.as_deref(),
+        Some(ru.hook_desc_kitty)
+    );
+    assert_eq!(
+        state.programs[1].reload_desc.as_deref(),
+        Some(ru.hook_desc_generic)
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_tui_v2_status_expiry_clears_info_but_preserves_errors() {
+    let mut state = AppState::new(AppConfig::default());
+
+    // Non-error status gets an expiry deadline and clears once expired
+    state.status_message = Some("Theme applied".into());
+    state.status_is_error = false;
+    state.status_expires_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+
+    assert!(state.tick_status_expiry());
+    assert!(state.status_message.is_none());
+    assert!(state.status_expires_at.is_none());
+    assert!(!state.status_is_error);
+
+    // Calling again when empty returns false
+    assert!(!state.tick_status_expiry());
+
+    // Error status has no expiry and must stay visible
+    state.status_message = Some("Fatal error".into());
+    state.status_is_error = true;
+    state.status_expires_at = None;
+
+    assert!(!state.tick_status_expiry());
+    assert_eq!(state.status_message.as_deref(), Some("Fatal error"));
+    assert!(state.status_is_error);
+}
+
+#[test]
+fn test_tui_v2_f1_toggles_help_modal_and_footer_fits_80_cols() {
+    use crate::config::Language;
+
+    for lang in [Language::En, Language::Ru] {
+        let mut state = AppState::new(AppConfig {
+            language: lang,
+            ..Default::default()
+        });
+        let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
+        state.palette = Some(GeneratedPalette::from_seed_color(seed));
+
+        // F1 opens Help modal and F1 closes it
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::F(1),
+        ));
+        assert!(matches!(state.active_modal, Some(ActiveModal::Help)));
+
+        let mut modal_term = Terminal::new(TestBackend::new(80, 26)).unwrap();
+        modal_term
+            .draw(|f| views::render_active_modal(f, f.area(), &state))
+            .unwrap();
+        let modal_buf = modal_term.backend().buffer();
+        let modal_text: String = (0..26)
+            .flat_map(|y| (0..80).map(move |x| modal_buf[(x, y)].symbol()))
+            .collect();
+        assert!(modal_text.contains("F1 / ?"));
+        assert!(modal_text.contains("w / o"));
+
+        state.handle_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::F(1),
+        ));
+        assert!(state.active_modal.is_none());
+
+        // Verify all 4 tabs fit strictly within 80 columns in both EN and RU
+        for step in [Step::Theme, Step::Preview, Step::Apps, Step::Apply] {
+            state.current_step = step;
+            let mut footer_term = Terminal::new(TestBackend::new(80, 1)).unwrap();
+            footer_term
+                .draw(|f| render_footer(f, f.area(), &state))
+                .unwrap();
+            let buf = footer_term.backend().buffer();
+            let row: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+            assert!(
+                row.contains("[F1/?]") && row.contains("[q]"),
+                "Footer for {step:?} ({lang:?}) clipped at 80 cols: '{row}'"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_tui_v2_source_picker_swatches_truncation_and_theme_surface_preview() {
+    use crate::tui::app::SourcePickerItem;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_v2_source_swatches_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    // Create a local custom preset with a very long description to verify safe truncation
+    let long_desc = "A".repeat(160);
+    std::fs::write(
+        presets_dir.join("my-long-custom.toml"),
+        format!(
+            "version = 1\nname = \"Long Custom\"\ndescription = \"{long_desc}\"\nseed = \"#385e72\"\n"
+        ),
+    )
+    .unwrap();
+
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::Ru,
+        ..Default::default()
+    });
+    state.custom_presets_dir = Some(presets_dir);
+    let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
+    state.palette = Some(GeneratedPalette::from_seed_color(seed));
+    state.current_step = Step::Theme;
+
+    // Tall terminal (>= 24 height, >= 76 width) renders Live Surface Preview card
+    let mut tall_term = Terminal::new(TestBackend::new(100, 28)).unwrap();
+    tall_term
+        .draw(|f| views::render_theme(f, f.area(), &state))
+        .unwrap();
+    let tall_buf = tall_term.backend().buffer();
+    let tall_text: String = (0..28)
+        .flat_map(|y| (0..100).map(move |x| tall_buf[(x, y)].symbol()))
+        .collect();
+    assert!(tall_text.contains("Превью поверхности"));
+    assert!(tall_text.contains("Aa"));
+    assert!(!tall_text.contains("Основной (Primary)"));
+
+    // Open SourcePicker and verify pre-computed swatches on every preset item
+    state.open_source_picker();
+    let preset_count = match state.active_modal.as_ref() {
+        Some(ActiveModal::SourcePicker(sp)) => sp
+            .items
+            .iter()
+            .filter(|item| match item {
+                SourcePickerItem::Preset { swatches, .. } => {
+                    swatches.iter().any(|c| *c != RgbColor::new(0, 0, 0))
+                }
+                _ => false,
+            })
+            .count(),
+        other => panic!("expected SourcePicker modal, got {other:?}"),
+    };
+    assert!(
+        preset_count >= 5,
+        "Expected 4 built-in + 1 local preset with populated swatches, got {preset_count}"
+    );
+
+    // Render SourcePicker at 80x24 and verify ellipsis truncation without border corruption
+    let mut picker_term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    picker_term
+        .draw(|f| views::render_active_modal(f, f.area(), &state))
+        .unwrap();
+    let picker_buf = picker_term.backend().buffer();
+    let picker_text: String = (0..24)
+        .flat_map(|y| (0..80).map(move |x| picker_buf[(x, y)].symbol()))
+        .collect();
+    assert!(picker_text.contains("[встроенный]"));
+    assert!(picker_text.contains("[локальный]"));
+    assert!(picker_text.contains('…'));
+
+    // Narrow 40x12 stress check on SourcePicker and Theme view
+    let mut narrow_term = Terminal::new(TestBackend::new(40, 12)).unwrap();
+    narrow_term
+        .draw(|f| {
+            views::render_theme(f, f.area(), &state);
+            views::render_active_modal(f, f.area(), &state);
+        })
+        .unwrap();
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

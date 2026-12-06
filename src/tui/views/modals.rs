@@ -5,7 +5,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap},
 };
 
 use crate::config::{DisplayServer, FontMode, Language, WallpaperBackend};
@@ -64,6 +64,57 @@ fn scroll_for_cursor(inner_height: u16, cursor_row: u16) -> u16 {
     }
 }
 
+fn modal_block<'a>(
+    title: &'a str,
+    border_color: Color,
+    state: &AppState,
+    popup_area: Rect,
+) -> Block<'a> {
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(
+            Style::default()
+                .fg(border_color)
+                .add_modifier(Modifier::BOLD),
+        )
+        .title(title);
+
+    if let Some(scheme) = state.active_scheme() {
+        block = block.style(Style::default().bg(Color::from(scheme.surface)));
+    }
+    if popup_area.height >= 8 && popup_area.width >= 20 {
+        block = block.padding(Padding::new(1, 1, 1, 1));
+    }
+    block
+}
+
+fn preset_concise_subtitle<'a>(id: &str, description: &'a str) -> &'a str {
+    match id {
+        "catppuccin" => "Mocha / Latte",
+        "nord" => "Polar / Snow",
+        "gruvbox" => "Dark / Light",
+        "tokyo-night" => "Night / Day",
+        _ => description,
+    }
+}
+
+fn truncate_with_ellipsis(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let char_count = text.chars().count();
+    if char_count <= max_chars {
+        return text.to_string();
+    }
+    if max_chars == 1 {
+        return "…".to_string();
+    }
+    let mut out: String = text.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
 fn render_source_picker_modal(
     frame: &mut Frame,
     area: Rect,
@@ -74,9 +125,54 @@ fn render_source_picker_modal(
     let (primary_color, secondary_color) = state.ui_colors();
     let text_color = state.text_color();
     let text_muted = state.text_muted();
-    let text_dim = state.text_dim();
+    let hover_bg = state
+        .active_scheme()
+        .map(|s| Color::from(s.surface_variant));
 
-    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(picker.items.len() + 8);
+    let has_presets = picker
+        .items
+        .iter()
+        .any(|item| matches!(item, SourcePickerItem::Preset { .. }));
+    let estimated_rows = picker.items.len()
+        + 1
+        + if has_presets { 2 } else { 0 }
+        + if picker.warnings.is_empty() {
+            0
+        } else {
+            1 + picker.warnings.len()
+        };
+
+    let desired_w = area.width.saturating_sub(6).clamp(48, 86).min(area.width);
+    let desired_h = (estimated_rows as u16)
+        .saturating_add(6)
+        .min(area.height.saturating_sub(2).max(1));
+    let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
+        return;
+    };
+
+    frame.render_widget(Clear, popup_area);
+
+    let block = modal_block(t.modal_source_title, primary_color, state, popup_area);
+    let inner_area = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+
+    let max_preset_name = picker
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            SourcePickerItem::Preset { info, .. } => Some(info.name.chars().count()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(10)
+        .min(SPACES.len());
+
+    let inner_width = usize::from(inner_area.width);
+    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(estimated_rows);
     let mut cursor_row: u16 = 0;
     let mut in_presets_section = false;
 
@@ -91,7 +187,7 @@ fn render_source_picker_modal(
     ]));
 
     for (idx, item) in picker.items.iter().enumerate() {
-        let is_preset = matches!(item, SourcePickerItem::Preset(_));
+        let is_preset = matches!(item, SourcePickerItem::Preset { .. });
         if is_preset && !in_presets_section {
             in_presets_section = true;
             body_lines.push(Line::raw(""));
@@ -111,23 +207,29 @@ fn render_source_picker_modal(
             cursor_row = body_lines.len() as u16;
         }
 
+        let row_bg = if is_selected { hover_bg } else { None };
+        let with_bg = |style: Style| match row_bg {
+            Some(bg) => style.bg(bg),
+            None => style,
+        };
+
         let cursor_span = if is_selected {
             Span::styled(
                 " ➔ ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
+                with_bg(
+                    Style::default()
+                        .fg(primary_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
             )
         } else {
-            Span::raw("   ")
+            Span::styled("   ", with_bg(Style::default()))
         };
 
         let label_style = if is_selected {
-            Style::default()
-                .fg(text_color)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            with_bg(Style::default().fg(text_color).add_modifier(Modifier::BOLD))
         } else {
-            Style::default().fg(text_color)
+            with_bg(Style::default().fg(text_color))
         };
 
         match item {
@@ -136,49 +238,99 @@ fn render_source_picker_modal(
                 let is_active = picker.snapshot.active_preset.is_none()
                     && picker.snapshot.custom_seed_color.is_none()
                     && picker.snapshot.wallpaper_path.is_some();
-                let marker = active_marker(is_active, primary_color, text_dim);
-                body_lines.push(Line::from(vec![
+                let mut spans = vec![
                     cursor_span,
-                    marker,
                     Span::styled(t.modal_source_auto_wallpaper, label_style),
-                ]));
+                ];
+                if is_active {
+                    spans.push(Span::styled(
+                        t.modal_source_active_tag,
+                        with_bg(Style::default().fg(text_muted)),
+                    ));
+                }
+                let mut line = Line::from(spans);
+                if let Some(bg) = row_bg {
+                    line = line.style(Style::default().bg(bg));
+                }
+                body_lines.push(line);
             }
             SourcePickerItem::ManualWallpaperOrHex => {
                 let is_active = picker.snapshot.active_preset.is_none()
                     && picker.snapshot.custom_seed_color.is_some();
-                let marker = active_marker(is_active, primary_color, text_dim);
-                body_lines.push(Line::from(vec![
+                let mut spans = vec![
                     cursor_span,
-                    marker,
                     Span::styled(t.modal_source_manual_or_hex, label_style),
-                ]));
+                ];
+                if is_active {
+                    spans.push(Span::styled(
+                        t.modal_source_active_tag,
+                        with_bg(Style::default().fg(text_muted)),
+                    ));
+                }
+                let mut line = Line::from(spans);
+                if let Some(bg) = row_bg {
+                    line = line.style(Style::default().bg(bg));
+                }
+                body_lines.push(line);
             }
-            SourcePickerItem::Preset(info) => {
+            SourcePickerItem::Preset { info, swatches } => {
                 let is_active = picker
                     .snapshot
                     .active_preset
                     .as_deref()
                     .is_some_and(|id| id.eq_ignore_ascii_case(&info.id));
-                let marker = active_marker(is_active, primary_color, text_dim);
                 let origin_badge = match info.origin {
-                    PresetOrigin::Builtin => "[built-in]",
-                    PresetOrigin::Local(_) => "[local]",
+                    PresetOrigin::Builtin => t.preset_badge_builtin,
+                    PresetOrigin::Local(_) => t.preset_badge_local,
                 };
-                let mut spans = vec![
-                    cursor_span,
-                    marker,
-                    Span::styled(info.name.as_str(), label_style),
-                    Span::raw(" "),
-                    Span::styled(origin_badge, Style::default().fg(secondary_color)),
-                ];
-                if !info.description.is_empty() {
-                    spans.push(Span::raw("  "));
+                let name_chars = info.name.chars().count();
+                let name_pad = max_preset_name.saturating_sub(name_chars).min(SPACES.len());
+
+                let mut spans = Vec::with_capacity(14);
+                spans.push(cursor_span);
+                for swatch in swatches {
                     spans.push(Span::styled(
-                        info.description.as_str(),
-                        Style::default().fg(text_muted),
+                        "  ",
+                        Style::default().bg(Color::from(*swatch)),
                     ));
                 }
-                body_lines.push(Line::from(spans));
+                spans.push(Span::styled(" ", with_bg(Style::default())));
+                spans.push(Span::styled(info.name.as_str(), label_style));
+                spans.push(Span::styled(&SPACES[..name_pad], with_bg(Style::default())));
+                spans.push(Span::styled(" ", with_bg(Style::default())));
+                spans.push(Span::styled(
+                    origin_badge,
+                    with_bg(Style::default().fg(secondary_color)),
+                ));
+
+                // Track exact character columns used so the subtitle never overflows `inner_width`.
+                let mut used_cols = 3 + 8 + 1 + max_preset_name + 1 + origin_badge.chars().count();
+                if is_active {
+                    spans.push(Span::styled(
+                        t.modal_source_active_tag,
+                        with_bg(Style::default().fg(text_muted)),
+                    ));
+                    used_cols += t.modal_source_active_tag.chars().count();
+                }
+
+                let subtitle = preset_concise_subtitle(&info.id, &info.description);
+                if !subtitle.is_empty() && used_cols + 3 < inner_width {
+                    let avail = inner_width.saturating_sub(used_cols + 2);
+                    let clipped = truncate_with_ellipsis(subtitle, avail);
+                    if !clipped.is_empty() {
+                        spans.push(Span::styled("  ", with_bg(Style::default())));
+                        spans.push(Span::styled(
+                            clipped,
+                            with_bg(Style::default().fg(text_muted)),
+                        ));
+                    }
+                }
+
+                let mut line = Line::from(spans);
+                if let Some(bg) = row_bg {
+                    line = line.style(Style::default().bg(bg));
+                }
+                body_lines.push(line);
             }
         }
     }
@@ -188,7 +340,7 @@ fn render_source_picker_modal(
         for warning in &picker.warnings {
             body_lines.push(Line::from(vec![
                 Span::styled(
-                    "  ⚠ ",
+                    "  ⚠  ",
                     Style::default()
                         .fg(Color::Yellow)
                         .add_modifier(Modifier::BOLD),
@@ -196,32 +348,6 @@ fn render_source_picker_modal(
                 Span::styled(warning.as_str(), Style::default().fg(Color::Yellow)),
             ]));
         }
-    }
-
-    let desired_w = area.width.saturating_sub(6).clamp(44, 82).min(area.width);
-    let desired_h = (body_lines.len() as u16)
-        .saturating_add(4)
-        .min(area.height.saturating_sub(2).max(1));
-    let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
-        return;
-    };
-
-    frame.render_widget(Clear, popup_area);
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        )
-        .title(t.modal_source_title);
-    let inner_area = block.inner(popup_area);
-    frame.render_widget(block, popup_area);
-
-    if inner_area.width == 0 || inner_area.height == 0 {
-        return;
     }
 
     let (list_area, footer_area) = split_modal_footer(inner_area);
@@ -306,7 +432,7 @@ fn render_variant_picker_modal(
 
     let desired_w = area.width.saturating_sub(6).clamp(48, 80).min(area.width);
     let desired_h = (body_lines.len() as u16)
-        .saturating_add(4)
+        .saturating_add(6)
         .min(area.height.saturating_sub(2).max(1));
     let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
         return;
@@ -314,15 +440,7 @@ fn render_variant_picker_modal(
 
     frame.render_widget(Clear, popup_area);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        )
-        .title(t.modal_variant_title);
+    let block = modal_block(t.modal_variant_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -477,7 +595,7 @@ fn render_settings_modal(
 
     let desired_w = area.width.saturating_sub(6).clamp(48, 74).min(area.width);
     let desired_h = (body_lines.len() as u16)
-        .saturating_add(4)
+        .saturating_add(6)
         .min(area.height.saturating_sub(2).max(1));
     let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
         return;
@@ -485,15 +603,7 @@ fn render_settings_modal(
 
     frame.render_widget(Clear, popup_area);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        )
-        .title(t.modal_settings_title);
+    let block = modal_block(t.modal_settings_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -533,20 +643,12 @@ fn render_wallpaper_input_modal(
     let text_dim = state.text_dim();
 
     let desired_w = ((u32::from(area.width) * 75) / 100) as u16;
-    let Some(popup_area) = centered_popup(area, desired_w.max(36.min(area.width)), 7) else {
+    let Some(popup_area) = centered_popup(area, desired_w.max(36.min(area.width)), 9) else {
         return;
     };
     frame.render_widget(Clear, popup_area);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        )
-        .title(t.wallpaper_input_title);
+    let block = modal_block(t.wallpaper_input_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -834,7 +936,7 @@ fn render_confirm_modal(
     let modal_width = area.width.saturating_sub(6).clamp(52, 86).min(area.width);
     let max_h = area.height.saturating_sub(2).max(1);
     let modal_height = (body_lines.len() as u16)
-        .saturating_add(5)
+        .saturating_add(8)
         .min(max_h)
         .max(9.min(area.height));
     let Some(popup_area) = centered_popup(area, modal_width, modal_height) else {
@@ -843,15 +945,12 @@ fn render_confirm_modal(
 
     frame.render_widget(Clear, popup_area);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if modal.default_cancel {
-            Color::Yellow
-        } else {
-            primary_color
-        }))
-        .title(modal.title.as_str());
+    let border_color = if modal.default_cancel {
+        Color::Yellow
+    } else {
+        primary_color
+    };
+    let block = modal_block(modal.title.as_str(), border_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -924,6 +1023,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     let t = get_translations(state.config.language);
     let (primary_color, secondary_color) = state.ui_colors();
     let text_color = state.text_color();
+    #[cfg(feature = "registry")]
     let text_muted = state.text_muted();
 
     let key_style = Style::default()
@@ -940,7 +1040,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
         ]),
         help_row("← / →, 1-4", t.help_key_tabs, key_style, text_color),
         help_row("s / F2", t.help_key_settings, key_style, text_color),
-        help_row("?", t.help_key_help, key_style, text_color),
+        help_row("F1 / ?", t.help_key_help, key_style, text_color),
         help_row("q / Esc", t.help_key_quit, key_style, text_color),
         Line::raw(""),
     ];
@@ -972,10 +1072,36 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                 key_style,
                 text_color,
             ));
-            lines.push(Line::from(vec![
-                Span::raw("   "),
-                Span::styled(t.help_theme_shortcuts, Style::default().fg(text_muted)),
-            ]));
+            lines.push(help_row(
+                "w / o",
+                t.help_theme_quick_path,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row(
+                "r",
+                t.help_theme_quick_auto,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row(
+                "p / v",
+                t.help_theme_quick_pickers,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row(
+                "t",
+                t.help_theme_quick_mode,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row(
+                "c",
+                t.help_theme_quick_seed,
+                key_style,
+                text_color,
+            ));
         }
         Step::Preview => {
             lines.push(help_row(
@@ -1013,7 +1139,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let desired_w = area.width.saturating_sub(6).clamp(48, 76).min(area.width);
     let desired_h = (lines.len() as u16)
-        .saturating_add(5)
+        .saturating_add(6)
         .min(area.height.saturating_sub(2).max(1));
     let Some(popup_area) = centered_popup(area, desired_w, desired_h) else {
         return;
@@ -1021,15 +1147,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
 
     frame.render_widget(Clear, popup_area);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        )
-        .title(t.modal_help_title);
+    let block = modal_block(t.modal_help_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 

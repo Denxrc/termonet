@@ -466,6 +466,7 @@ fn test_help_output_matches_enabled_features() {
         assert!(help.contains("Toggle WCAG 2.1 Contrast / 16 ANSI table (in Preview)"));
         assert!(help.contains("Toggle reload hook for selected app (in Apps)"));
         assert!(help.contains("Open compact System Settings modal"));
+        assert!(help.contains("F1 / ?"));
         assert!(help.contains("Show keyboard shortcuts help overlay"));
         assert_eq!(help.contains("install [↓] app"), cfg!(feature = "registry"));
         assert_eq!(

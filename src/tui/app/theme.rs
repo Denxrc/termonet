@@ -84,8 +84,28 @@ impl AppState {
         #[cfg(feature = "wallpaper")]
         items.push(SourcePickerItem::AutoDetectWallpaper);
         items.push(SourcePickerItem::ManualWallpaperOrHex);
+        let is_dark = self.is_dark_mode();
         for preset in presets {
-            items.push(SourcePickerItem::Preset(preset));
+            let swatches = resolve_preset_from(&preset.id, presets_dir.as_deref())
+                .map(|resolved| {
+                    let scheme = resolved.palette.scheme_for(is_dark);
+                    [
+                        scheme.background,
+                        scheme.primary,
+                        scheme.secondary,
+                        scheme.tertiary,
+                    ]
+                })
+                .unwrap_or([
+                    RgbColor::new(0x1e, 0x1e, 0x2e),
+                    RgbColor::new(0x89, 0xb4, 0xfa),
+                    RgbColor::new(0xa6, 0xe3, 0xa1),
+                    RgbColor::new(0xf9, 0xe2, 0xaf),
+                ]);
+            items.push(SourcePickerItem::Preset {
+                info: preset,
+                swatches,
+            });
         }
 
         let selected_idx = self
@@ -95,7 +115,8 @@ impl AppState {
                 items.iter().position(|item| {
                     matches!(
                         item,
-                        SourcePickerItem::Preset(info) if info.id.eq_ignore_ascii_case(active_id)
+                        SourcePickerItem::Preset { info, .. }
+                            if info.id.eq_ignore_ascii_case(active_id)
                     )
                 })
             })
@@ -119,7 +140,7 @@ impl AppState {
         let snapshot_clone = state.snapshot.clone();
 
         match selected {
-            SourcePickerItem::Preset(info) => {
+            SourcePickerItem::Preset { info, .. } => {
                 let presets_dir = self.effective_presets_dir();
                 match resolve_preset_from(&info.id, presets_dir.as_deref()) {
                     Ok(resolved) => {
@@ -214,7 +235,7 @@ impl AppState {
                 };
                 let selected = sp.items.get(sp.selected_idx).cloned();
                 match selected {
-                    Some(SourcePickerItem::Preset(info)) => {
+                    Some(SourcePickerItem::Preset { info, .. }) => {
                         let presets_dir = self.effective_presets_dir();
                         let t = get_translations(self.config.language);
                         match resolve_preset_from(&info.id, presets_dir.as_deref()) {
@@ -535,7 +556,11 @@ impl AppState {
     /// Handles keyboard input while `ActiveModal::Help` is open.
     pub fn handle_help_modal_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Enter => {
+            KeyCode::Esc
+            | KeyCode::Char('?')
+            | KeyCode::F(1)
+            | KeyCode::Char('q')
+            | KeyCode::Enter => {
                 self.active_modal = None;
             }
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
