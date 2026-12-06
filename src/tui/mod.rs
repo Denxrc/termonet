@@ -119,14 +119,14 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
 }
 
 fn has_status_bar(state: &AppState) -> bool {
-    if state.status_message.is_some() {
-        return true;
-    }
     #[cfg(feature = "registry")]
-    if state.registry_notice.is_some() {
-        return true;
+    {
+        state.status_message.is_some() || state.registry_notice.is_some()
     }
-    false
+    #[cfg(not(feature = "registry"))]
+    {
+        state.status_message.is_some()
+    }
 }
 
 /// Renders the unified single-line global status/toast bar when a message or registry notice is active.

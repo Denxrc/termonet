@@ -79,9 +79,9 @@ jobs:
             flags: --no-default-features --features x11
           - label: de
             flags: --no-default-features --features de
-          - label: tui,images
+          - label: tui-images
             flags: --no-default-features --features "tui,images"
-          - label: tui,registry
+          - label: tui-registry
             flags: --no-default-features --features "tui,registry"
     runs-on: ubuntu-24.04
     steps:
