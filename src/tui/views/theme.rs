@@ -191,7 +191,7 @@ fn append_row_value(
                     .and_then(|n| n.to_str())
                     .filter(|s| !s.is_empty())
                     .unwrap_or(path.as_str());
-                format!("Wallpaper ({basename})")
+                format!("{} ({basename})", t.hint_wallpaper)
             } else {
                 t.no_wallpaper.to_string()
             };

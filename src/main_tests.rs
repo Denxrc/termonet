@@ -213,17 +213,31 @@ fn test_load_tui_palette_with_cache_hit_and_stale_invalidation() {
         ..Default::default()
     };
 
-    let (pal, hash) = load_tui_palette_with_cache(
+    let (pal, hash, candidates) = load_tui_palette_with_cache(
         &temp_file,
         Some(&cache),
         termonet::core::PaletteOptions::default(),
     )
     .expect("matching fingerprint should hit seed color cache without decoding");
-    assert_eq!(
-        pal.seed_color,
-        termonet::core::RgbColor::new(0x11, 0x22, 0x33)
-    );
+    let seed_rgb = termonet::core::RgbColor::new(0x11, 0x22, 0x33);
+    assert_eq!(pal.seed_color, seed_rgb);
     assert_eq!(hash.as_deref(), cache.last_wallpaper_hash.as_deref());
+    assert_eq!(candidates, vec![seed_rgb]);
+
+    // Cache hit with cached seed candidates must populate them without decoding and keep seed_rgb at index 0
+    let mut cache_with_candidates = cache.clone();
+    let alt_a = termonet::core::RgbColor::new(0xaa, 0xbb, 0xcc);
+    let alt_b = termonet::core::RgbColor::new(0x44, 0x55, 0x66);
+    cache_with_candidates.set_seed_candidates(&[alt_a, seed_rgb, alt_b]);
+    let (pal2, hash2, candidates2) = load_tui_palette_with_cache(
+        &temp_file,
+        Some(&cache_with_candidates),
+        termonet::core::PaletteOptions::default(),
+    )
+    .expect("cache hit with candidates should avoid decoding");
+    assert_eq!(pal2.seed_color, seed_rgb);
+    assert_eq!(hash2.as_deref(), cache.last_wallpaper_hash.as_deref());
+    assert_eq!(candidates2, vec![seed_rgb, alt_a, alt_b]);
 
     // Stale hash must invalidate cache and fall back to image decoding (which rejects invalid PNG)
     let stale_cache = termonet::config::AppStateCache {

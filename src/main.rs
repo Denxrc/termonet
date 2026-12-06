@@ -84,7 +84,11 @@ fn load_tui_palette_with_cache(
     path: &std::path::Path,
     cache: Option<&termonet::config::AppStateCache>,
     options: PaletteOptions,
-) -> Result<(GeneratedPalette, Option<String>)> {
+) -> Result<(
+    GeneratedPalette,
+    Option<String>,
+    Vec<termonet::core::RgbColor>,
+)> {
     let current_hash = termonet::config::AppStateCache::compute_hash(path);
     if let Some(cache) = cache
         && let Some(ref cur_hash) = current_hash
@@ -102,14 +106,21 @@ fn load_tui_palette_with_cache(
                     .is_some_and(|(p1, p2)| p1 == p2)
             });
         if path_matches {
+            let mut candidates = cache.cached_seed_candidates();
+            if candidates.first().copied() != Some(seed_rgb) {
+                candidates.retain(|&c| c != seed_rgb);
+                candidates.insert(0, seed_rgb);
+                candidates.truncate(5);
+            }
             return Ok((
                 GeneratedPalette::from_seed_color_with_options(seed_rgb.into(), options),
                 current_hash,
+                candidates,
             ));
         }
     }
-    let palette = GeneratedPalette::from_image_path_with_options(path, options)?;
-    Ok((palette, current_hash))
+    let (palette, candidates) = GeneratedPalette::from_image_path_with_candidates(path, options)?;
+    Ok((palette, current_hash, candidates))
 }
 
 #[cfg(feature = "tui")]
@@ -157,6 +168,8 @@ fn init_tui_palette_state(
                 state.active_preset_hash = Some(resolved.fingerprint);
                 state.wallpaper_path = None;
                 state.custom_seed_color = None;
+                state.seed_candidates.clear();
+                state.selected_seed_idx = 0;
                 return Ok(());
             }
             Err(err) if from_cli => return Err(err),
@@ -173,6 +186,8 @@ fn init_tui_palette_state(
                 ));
                 state.wallpaper_path = None;
                 state.custom_seed_color = None;
+                state.seed_candidates.clear();
+                state.selected_seed_idx = 0;
                 return Ok(());
             }
         }
@@ -190,20 +205,24 @@ fn init_tui_palette_state(
         state.palette = Some(palette);
         state.custom_seed_color = Some(color);
         state.wallpaper_path = None;
+        state.seed_candidates.clear();
+        state.selected_seed_idx = 0;
     } else if let Some(path) = resolved_wallpaper {
         #[cfg(feature = "images")]
         {
             let state_cache = termonet::config::AppStateCache::load().ok();
             match load_tui_palette_with_cache(&path, state_cache.as_ref(), options) {
-                Ok((palette, current_hash)) => {
+                Ok((palette, current_hash, candidates)) => {
                     if let Some(hash) = current_hash {
                         state
                             .monitor_palettes
-                            .insert(path.clone(), (hash, palette.clone()));
+                            .insert(path.clone(), (hash, palette.clone(), candidates.clone()));
                     }
                     state.palette = Some(palette);
                     state.wallpaper_path = Some(path.display().to_string());
                     state.custom_seed_color = None;
+                    state.seed_candidates = candidates;
+                    state.selected_seed_idx = 0;
                 }
                 Err(e) => {
                     state.status_message = Some(format!(
@@ -228,6 +247,8 @@ fn init_tui_palette_state(
         let palette = GeneratedPalette::from_seed_color_with_options(default_seed, options);
         state.palette = Some(palette);
         state.wallpaper_path = None;
+        state.seed_candidates.clear();
+        state.selected_seed_idx = 0;
     }
 
     Ok(())

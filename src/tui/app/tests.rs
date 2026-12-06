@@ -14,7 +14,7 @@ fn test_tui_submit_hex_in_wallpaper_modal_works_without_images() {
     }
     state.handle_key(KeyEvent::from(KeyCode::Enter));
 
-    assert!(state.wallpaper_input.is_none());
+    assert!(state.wallpaper_input().is_none());
     let expected = crate::core::RgbColor::new(0x38, 0x5e, 0x72);
     assert_eq!(state.custom_seed_color, Some(expected));
     assert_eq!(state.palette.as_ref().map(|p| p.seed_color), Some(expected));
@@ -22,7 +22,7 @@ fn test_tui_submit_hex_in_wallpaper_modal_works_without_images() {
     #[cfg(not(feature = "images"))]
     {
         state.open_wallpaper_input();
-        if let Some(ref mut inp) = state.wallpaper_input {
+        if let Some(ActiveModal::WallpaperInput(ref mut inp)) = state.active_modal {
             inp.input.clear();
             inp.cursor_pos = 0;
         }
@@ -32,8 +32,7 @@ fn test_tui_submit_hex_in_wallpaper_modal_works_without_images() {
         state.handle_key(KeyEvent::from(KeyCode::Enter));
 
         let err = state
-            .wallpaper_input
-            .as_ref()
+            .wallpaper_input()
             .and_then(|w| w.error_msg.as_deref())
             .expect("expected error message when images feature is disabled");
         assert!(
@@ -208,7 +207,7 @@ fn test_cycle_monitor_wallpaper_caches_palette_and_invalidates_on_file_change() 
     let p2_hash = crate::config::AppStateCache::compute_hash(&p2).unwrap();
     state
         .monitor_palettes
-        .insert(p2.clone(), (p2_hash, sentinel_pal));
+        .insert(p2.clone(), (p2_hash, sentinel_pal, vec![sentinel_seed]));
 
     // Cycling to HDMI-1 must hit the in-memory cache
     state.cycle_monitor_wallpaper();
@@ -416,15 +415,15 @@ fn test_empty_programs_views_render_empty_message_at_minimal_inner_height() {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    // Wide terminal so long localized `programs_empty` is not clipped; height 5 -> header(2) + box(3 => inner_height=1)
-    let backend = TestBackend::new(160, 5);
+    // Wide terminal so long localized `programs_empty` is not wrapped; height 3 -> box(3 => inner_height=1)
+    let backend = TestBackend::new(220, 3);
     let mut terminal = Terminal::new(backend).unwrap();
 
     let state = AppState::new_deferred(AppConfig::default(), false);
     let t = get_translations(state.config.language);
     terminal
         .draw(|f| {
-            crate::tui::views::render_programs(f, f.area(), &state);
+            crate::tui::views::render_apps(f, f.area(), &state);
         })
         .unwrap();
     let buf_text: String = terminal
@@ -436,7 +435,7 @@ fn test_empty_programs_views_render_empty_message_at_minimal_inner_height() {
         .collect();
     assert!(
         buf_text.contains(t.programs_empty),
-        "render_programs must still show programs_empty when inner_height == 1"
+        "render_apps must still show programs_empty when inner_height == 1"
     );
 
     // Wizard Programs step with empty catalog and height 7 -> header(3) + body(3 => inner_height=1) + footer(1)
