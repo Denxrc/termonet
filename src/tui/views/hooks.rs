@@ -75,7 +75,7 @@ pub fn render_hooks(frame: &mut Frame, area: Rect, state: &AppState) {
             .filter(|p| p.enabled && p.reload_cmd.is_some())
             .enumerate()
         {
-            let is_cursor = cursor_idx == state.selected_hook_idx;
+            let is_cursor = cursor_idx == 0;
 
             let cursor_marker = if is_cursor {
                 Span::styled(
@@ -134,7 +134,7 @@ pub fn render_hooks(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     let inner_height = chunks[1].height.saturating_sub(2);
-    let cursor_row = (state.selected_hook_idx as u16).saturating_mul(2);
+    let cursor_row = 0u16;
     let scroll_y = if inner_height > 0 && cursor_row.saturating_add(1) >= inner_height {
         cursor_row.saturating_add(2).saturating_sub(inner_height)
     } else {

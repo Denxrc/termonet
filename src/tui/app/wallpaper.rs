@@ -1,6 +1,6 @@
 //! Wallpaper loading, multi-monitor cycling, manual input, and theme application.
 
-use super::{AppState, WallpaperInputState};
+use super::{ActiveModal, AppState, WallpaperInputState};
 use crate::config::AppPaths;
 #[cfg(any(feature = "wallpaper", feature = "images"))]
 use crate::config::WallpaperBackend;
@@ -10,6 +10,13 @@ use crate::i18n::get_translations;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl AppState {
+    fn wallpaper_input_mut(&mut self) -> Option<&mut WallpaperInputState> {
+        match self.active_modal.as_mut() {
+            Some(ActiveModal::WallpaperInput(state)) => Some(state),
+            _ => None,
+        }
+    }
+
     /// Opens the manual wallpaper path input dialog.
     pub fn open_wallpaper_input(&mut self) {
         let current_path = if self.is_wizard {
@@ -22,7 +29,9 @@ impl AppState {
                 .as_deref()
                 .or(self.config.manual_wallpaper_path.as_deref())
         };
-        self.wallpaper_input = Some(WallpaperInputState::new(current_path));
+        self.active_modal = Some(ActiveModal::WallpaperInput(WallpaperInputState::new(
+            current_path,
+        )));
     }
 
     /// Attempts to apply the entered wallpaper path or HEX color, generating a new palette.
@@ -30,7 +39,7 @@ impl AppState {
         let t = get_translations(self.config.language);
         let trimmed = raw_path.trim();
         if trimmed.is_empty() {
-            if let Some(ref mut input_state) = self.wallpaper_input {
+            if let Some(input_state) = self.wallpaper_input_mut() {
                 input_state.error_msg = Some(t.status_input_empty.to_string());
             }
             return false;
@@ -56,11 +65,14 @@ impl AppState {
             self.wallpaper_path = None;
             self.active_preset = None;
             self.active_preset_hash = None;
+            self.seed_candidates.clear();
+            self.selected_seed_idx = 0;
+            self.clamp_theme_row();
             self.set_status(
                 format!("{} {}", t.status_seed_applied, color.to_hex()),
                 false,
             );
-            self.wallpaper_input = None;
+            self.active_modal = None;
             return true;
         }
 
@@ -68,7 +80,7 @@ impl AppState {
         #[cfg(not(feature = "images"))]
         {
             let _ = resolved_candidate;
-            if let Some(ref mut input_state) = self.wallpaper_input {
+            if let Some(input_state) = self.wallpaper_input_mut() {
                 input_state.error_msg = Some(t.status_images_disabled.to_string());
             }
             false
@@ -77,7 +89,7 @@ impl AppState {
         #[cfg(feature = "images")]
         {
             if !resolved_candidate.exists() {
-                if let Some(ref mut input_state) = self.wallpaper_input {
+                if let Some(input_state) = self.wallpaper_input_mut() {
                     input_state.error_msg = Some(format!(
                         "{}: {}",
                         t.wallpaper_error_not_found,
@@ -88,14 +100,17 @@ impl AppState {
             }
 
             let options = self.effective_palette_options();
-            match GeneratedPalette::from_image_path_with_options(&resolved_candidate, options) {
-                Ok(palette) => {
+            match GeneratedPalette::from_image_path_with_candidates(&resolved_candidate, options) {
+                Ok((palette, candidates)) => {
                     let path_str = resolved_candidate.display().to_string();
                     self.palette = Some(palette);
                     self.wallpaper_path = Some(path_str.clone());
                     self.custom_seed_color = None;
                     self.active_preset = None;
                     self.active_preset_hash = None;
+                    self.seed_candidates = candidates;
+                    self.selected_seed_idx = 0;
+                    self.clamp_theme_row();
 
                     if self.is_wizard {
                         if let Some(ref mut wizard) = self.wizard_state {
@@ -114,11 +129,11 @@ impl AppState {
                         }
                     }
 
-                    self.wallpaper_input = None;
+                    self.active_modal = None;
                     true
                 }
                 Err(e) => {
-                    if let Some(ref mut input_state) = self.wallpaper_input {
+                    if let Some(input_state) = self.wallpaper_input_mut() {
                         input_state.error_msg =
                             Some(format!("{}: {}", t.wallpaper_error_decode, e));
                     }
@@ -210,10 +225,11 @@ impl AppState {
         {
             self.monitor_palettes.clear();
             let options = self.effective_palette_options();
-            let palette = GeneratedPalette::from_image_path_with_options(&path, options)?;
+            let (palette, candidates) =
+                GeneratedPalette::from_image_path_with_candidates(&path, options)?;
             if let Some(hash) = crate::config::AppStateCache::compute_hash(&path) {
                 self.monitor_palettes
-                    .insert(path.clone(), (hash, palette.clone()));
+                    .insert(path.clone(), (hash, palette.clone(), candidates.clone()));
             }
             let path_str = path.display().to_string();
             self.palette = Some(palette);
@@ -221,6 +237,9 @@ impl AppState {
             self.custom_seed_color = None;
             self.active_preset = None;
             self.active_preset_hash = None;
+            self.seed_candidates = candidates;
+            self.selected_seed_idx = 0;
+            self.clamp_theme_row();
             self.set_status(t.status_wallpaper_reloaded.to_string(), false);
             Ok(())
         }
@@ -233,14 +252,26 @@ impl AppState {
         }
     }
 
-    /// Cycles through active multi-monitor outputs on Step 1 (Palette), previewing the wallpaper in memory.
+    /// Cycles forward through active multi-monitor outputs on Step 1 (`Theme`), previewing the wallpaper in memory.
     pub fn cycle_monitor_wallpaper(&mut self) {
+        self.cycle_monitor_wallpaper_dir(true);
+    }
+
+    /// Cycles through active multi-monitor outputs in the requested direction (`forward` / backward).
+    pub fn cycle_monitor_wallpaper_dir(&mut self, forward: bool) {
         if self.active_monitors.len() <= 1 {
             return;
         }
         let t = get_translations(self.config.language);
 
-        self.current_monitor_idx = (self.current_monitor_idx + 1) % self.active_monitors.len();
+        let len = self.active_monitors.len();
+        self.current_monitor_idx = if forward {
+            (self.current_monitor_idx + 1) % len
+        } else if self.current_monitor_idx == 0 {
+            len - 1
+        } else {
+            self.current_monitor_idx - 1
+        };
         let (name, path) = self.active_monitors[self.current_monitor_idx].clone();
         self.config.primary_monitor = Some(name.clone());
 
@@ -250,30 +281,33 @@ impl AppState {
             let cached_palette = current_hash.as_deref().and_then(|hash| {
                 self.monitor_palettes
                     .get(&path)
-                    .filter(|(saved_hash, _)| saved_hash == hash)
-                    .map(|(_, pal)| pal.clone())
+                    .filter(|(saved_hash, _, _)| saved_hash == hash)
+                    .map(|(_, pal, cands)| (pal.clone(), cands.clone()))
             });
 
             let options = self.effective_palette_options();
             let palette_res = match cached_palette {
-                Some(pal) => Ok(pal),
-                None => {
-                    GeneratedPalette::from_image_path_with_options(&path, options).inspect(|pal| {
+                Some(cached) => Ok(cached),
+                None => GeneratedPalette::from_image_path_with_candidates(&path, options).inspect(
+                    |(pal, cands)| {
                         if let Some(hash) = current_hash.clone() {
                             self.monitor_palettes
-                                .insert(path.clone(), (hash, pal.clone()));
+                                .insert(path.clone(), (hash, pal.clone(), cands.clone()));
                         }
-                    })
-                }
+                    },
+                ),
             };
 
             match palette_res {
-                Ok(palette) => {
+                Ok((palette, candidates)) => {
                     self.wallpaper_path = Some(path.display().to_string());
                     self.custom_seed_color = None;
                     self.active_preset = None;
                     self.active_preset_hash = None;
                     self.palette = Some(palette);
+                    self.seed_candidates = candidates;
+                    self.selected_seed_idx = 0;
+                    self.clamp_theme_row();
                     self.set_status(format!("{} {}", t.status_monitor_switched, name), false);
                 }
                 Err(e) => {
@@ -314,23 +348,27 @@ impl AppState {
 
     /// Handles keyboard interaction when typing a manual wallpaper path.
     pub fn handle_wallpaper_input_key(&mut self, key: KeyEvent) {
-        let Some(ref mut input_state) = self.wallpaper_input else {
+        if !matches!(self.active_modal, Some(ActiveModal::WallpaperInput(_))) {
             return;
-        };
+        }
 
         match key.code {
             KeyCode::Esc => {
-                self.wallpaper_input = None;
+                self.active_modal = None;
             }
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.wallpaper_input = None;
+                self.active_modal = None;
             }
             KeyCode::Enter => {
-                let input = input_state.input.clone();
+                let input = self
+                    .wallpaper_input()
+                    .map(|s| s.input.clone())
+                    .unwrap_or_default();
                 self.apply_manual_wallpaper(&input);
             }
             KeyCode::Backspace => {
-                if input_state.cursor_pos > 0
+                if let Some(input_state) = self.wallpaper_input_mut()
+                    && input_state.cursor_pos > 0
                     && let Some((prev_idx, _)) = input_state.input[..input_state.cursor_pos]
                         .char_indices()
                         .last()
@@ -341,13 +379,16 @@ impl AppState {
                 }
             }
             KeyCode::Delete => {
-                if input_state.cursor_pos < input_state.input.len() {
+                if let Some(input_state) = self.wallpaper_input_mut()
+                    && input_state.cursor_pos < input_state.input.len()
+                {
                     input_state.input.remove(input_state.cursor_pos);
                     input_state.error_msg = None;
                 }
             }
             KeyCode::Left => {
-                if input_state.cursor_pos > 0
+                if let Some(input_state) = self.wallpaper_input_mut()
+                    && input_state.cursor_pos > 0
                     && let Some((prev_idx, _)) = input_state.input[..input_state.cursor_pos]
                         .char_indices()
                         .last()
@@ -356,7 +397,9 @@ impl AppState {
                 }
             }
             KeyCode::Right => {
-                if input_state.cursor_pos < input_state.input.len() {
+                if let Some(input_state) = self.wallpaper_input_mut()
+                    && input_state.cursor_pos < input_state.input.len()
+                {
                     if let Some((next_offset, _)) = input_state.input[input_state.cursor_pos..]
                         .char_indices()
                         .nth(1)
@@ -368,15 +411,21 @@ impl AppState {
                 }
             }
             KeyCode::Home => {
-                input_state.cursor_pos = 0;
+                if let Some(input_state) = self.wallpaper_input_mut() {
+                    input_state.cursor_pos = 0;
+                }
             }
             KeyCode::End => {
-                input_state.cursor_pos = input_state.input.len();
+                if let Some(input_state) = self.wallpaper_input_mut() {
+                    input_state.cursor_pos = input_state.input.len();
+                }
             }
             KeyCode::Char(c) => {
-                input_state.input.insert(input_state.cursor_pos, c);
-                input_state.cursor_pos += c.len_utf8();
-                input_state.error_msg = None;
+                if let Some(input_state) = self.wallpaper_input_mut() {
+                    input_state.input.insert(input_state.cursor_pos, c);
+                    input_state.cursor_pos += c.len_utf8();
+                    input_state.error_msg = None;
+                }
             }
             _ => {}
         }
@@ -533,6 +582,7 @@ impl AppState {
                 config_fp,
                 options,
             );
+            cache.set_seed_candidates(&self.seed_candidates);
             cache.save_to_path(&state_path)?;
         }
 

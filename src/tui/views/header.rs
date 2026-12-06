@@ -78,9 +78,9 @@ fn render_step_tabs(
     secondary_color: Color,
 ) {
     let steps = [
-        (Step::Palette, t.tab_palette),
-        (Step::Programs, t.tab_programs),
-        (Step::Hooks, t.tab_hooks),
+        (Step::Theme, t.tab_palette),
+        (Step::Preview, t.tab_hooks),
+        (Step::Apps, t.tab_programs),
         (Step::Apply, t.tab_apply),
     ];
 

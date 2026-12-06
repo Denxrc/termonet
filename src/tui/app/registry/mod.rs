@@ -99,7 +99,6 @@ impl AppState {
                 wizard.selected_idx = wizard.catalog.len().saturating_sub(1);
             }
         }
-        self.ensure_hook_index_valid();
     }
 
     /// Refreshes `programs` and `wizard_state.catalog` from attached registry + local rules.
@@ -188,7 +187,6 @@ impl AppState {
                             wizard.selected_idx = wizard.catalog.len().saturating_sub(1);
                         }
                     }
-                    self.ensure_hook_index_valid();
                 }
                 Err(err) => {
                     let t = get_translations(self.config.language);

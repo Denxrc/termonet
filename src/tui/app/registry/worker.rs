@@ -6,7 +6,7 @@ use crate::i18n::get_translations;
 use crate::registry::{AutoUpdateOutcome, CatalogStatus, PreparedInstall};
 use crate::template::HookTrustLevel;
 
-use super::super::{AppState, ConfirmAction, ConfirmModalState, RegistryTaskResult};
+use super::super::{ActiveModal, AppState, ConfirmAction, ConfirmModalState, RegistryTaskResult};
 
 impl AppState {
     pub(in crate::tui::app) fn apply_registry_task_result(&mut self, result: RegistryTaskResult) {
@@ -50,14 +50,14 @@ impl AppState {
                         .iter()
                         .any(|p| p.preview.reload_trust == HookTrustLevel::Yellow);
                     let warning_lines = Self::build_install_warning_lines(&prepared);
-                    self.confirm_modal = Some(ConfirmModalState {
+                    self.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
                         title: t.registry_confirm_install_title.to_string(),
                         warning_lines,
                         action: ConfirmAction::InstallProgram { id, prepared },
                         scroll: 0,
                         default_cancel: has_yellow,
                         focus_cancel: has_yellow,
-                    });
+                    }));
                     if self.status_message.as_deref() == Some(t.registry_loading) {
                         self.status_message = None;
                     }
@@ -84,7 +84,7 @@ impl AppState {
                     } else {
                         t.registry_confirm_install_title.to_string()
                     };
-                    self.confirm_modal = Some(ConfirmModalState {
+                    self.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
                         title,
                         warning_lines,
                         action: ConfirmAction::WizardInstall {
@@ -94,7 +94,7 @@ impl AppState {
                         scroll: 0,
                         default_cancel: has_yellow,
                         focus_cancel: has_yellow,
-                    });
+                    }));
                     if self.status_message.as_deref() == Some(t.registry_loading) {
                         self.status_message = None;
                     }
@@ -135,14 +135,14 @@ impl AppState {
                             ));
                         }
                         warning_lines.push(t.registry_modal_update_desc.to_string());
-                        self.confirm_modal = Some(ConfirmModalState {
+                        self.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
                             title: t.registry_confirm_update_title.to_string(),
                             warning_lines,
                             action: ConfirmAction::ForceUpdatePrograms { ids },
                             scroll: 0,
                             default_cancel: true,
                             focus_cancel: true,
-                        });
+                        }));
                         if self.status_message.as_deref() == Some(t.registry_loading) {
                             self.status_message = None;
                         }

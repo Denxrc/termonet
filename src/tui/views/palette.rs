@@ -29,7 +29,7 @@ pub fn render_palette(frame: &mut Frame, area: Rect, state: &AppState) {
         .alignment(ratatui::layout::Alignment::Center)
         .block(Block::default().borders(Borders::ALL).title(t.roles_title));
         frame.render_widget(no_palette_msg, area);
-        if state.wallpaper_input.is_some() {
+        if state.wallpaper_input().is_some() {
             render_wallpaper_input_modal(frame, area, state);
         }
         return;
@@ -254,14 +254,14 @@ pub fn render_palette(frame: &mut Frame, area: Rect, state: &AppState) {
     );
 
     // 3. Render wallpaper input modal dialog if active
-    if state.wallpaper_input.is_some() {
+    if state.wallpaper_input().is_some() {
         render_wallpaper_input_modal(frame, area, state);
     }
 }
 
 /// Renders an interactive modal popup for typing or pasting manual wallpaper path.
 pub fn render_wallpaper_input_modal(frame: &mut Frame, area: Rect, state: &AppState) {
-    let Some(ref input_state) = state.wallpaper_input else {
+    let Some(input_state) = state.wallpaper_input() else {
         return;
     };
     let t = get_translations(state.config.language);

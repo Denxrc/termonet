@@ -18,15 +18,21 @@ use crate::template::{ProgramRule, TemplateEngine};
 
 mod input;
 mod registry;
+mod settings_modal;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod types;
 mod wallpaper;
 mod wizard;
 
+pub use types::{
+    ActiveModal, EnvSubStep, PalettePreviewSnapshot, PreviewRightPane, ProgramItem,
+    SettingsModalState, SourcePickerItem, SourcePickerState, Step, ThemeControlRow,
+    VariantPickerState, WallpaperInputState, WizardState, WizardStep,
+};
 #[cfg(feature = "registry")]
 pub use types::{ConfirmAction, ConfirmModalState, RegistryTaskResult};
-pub use types::{EnvSubStep, ProgramItem, Step, WallpaperInputState, WizardState, WizardStep};
 
 /// TUI application state.
 pub struct AppState {
@@ -46,29 +52,28 @@ pub struct AppState {
     pub status_message: Option<String>,
     pub status_is_error: bool,
 
-    // Step 2: Programs interactive state
+    // Step 1: Theme controls & wallpaper seed candidates
+    pub selected_theme_row: usize,
+    pub preview_right_pane: PreviewRightPane,
+    pub seed_candidates: Vec<crate::core::RgbColor>,
+    pub selected_seed_idx: usize,
+
+    // Step 3: Apps interactive state
     pub programs: Vec<ProgramItem>,
     pub selected_program_idx: usize,
-
-    // Step 3: Hooks interactive state (pointer into active hooks)
-    pub selected_hook_idx: usize,
 
     // First-run setup wizard state
     pub is_wizard: bool,
     pub wizard_state: Option<WizardState>,
 
-    // Interactive wallpaper path input modal state
-    pub wallpaper_input: Option<WallpaperInputState>,
-
-    // Registry confirmation / warning modal state
-    #[cfg(feature = "registry")]
-    pub confirm_modal: Option<ConfirmModalState>,
+    // Unified active modal overlay state
+    pub active_modal: Option<ActiveModal>,
 
     // Multi-monitor active displays and cycling
     pub active_monitors: Vec<(String, PathBuf)>,
     pub current_monitor_idx: usize,
-    // In-memory palette cache keyed by wallpaper path + non-empty file fingerprint for instant monitor cycling
-    pub monitor_palettes: HashMap<PathBuf, (String, GeneratedPalette)>,
+    // In-memory palette + seed candidates cache keyed by wallpaper path + non-empty file fingerprint
+    pub monitor_palettes: HashMap<PathBuf, (String, GeneratedPalette, Vec<crate::core::RgbColor>)>,
 
     // Registry service and non-fatal status notice
     #[cfg(feature = "registry")]
@@ -84,6 +89,8 @@ pub struct AppState {
     pub custom_templates_dir: Option<PathBuf>,
     // Optional isolated state cache file override (used in tests)
     pub custom_state_path: Option<PathBuf>,
+    // Optional isolated presets directory override (used in tests)
+    pub custom_presets_dir: Option<PathBuf>,
     // Scroll offset for Step 4 summary
     pub apply_scroll: u16,
     // Enables non-blocking background threads for registry actions (enabled in `run_tui`)
@@ -189,7 +196,7 @@ impl AppState {
         let resolved_is_dark = config.tui_theme.is_dark();
 
         Self {
-            current_step: Step::Palette,
+            current_step: Step::Theme,
             is_running: true,
             config,
             resolved_is_dark,
@@ -203,14 +210,15 @@ impl AppState {
             session_create_backups: None,
             status_message: None,
             status_is_error: false,
+            selected_theme_row: 0,
+            preview_right_pane: PreviewRightPane::Contrast,
+            seed_candidates: Vec::new(),
+            selected_seed_idx: 0,
             programs,
             selected_program_idx: 0,
-            selected_hook_idx: 0,
             is_wizard,
             wizard_state,
-            wallpaper_input: None,
-            #[cfg(feature = "registry")]
-            confirm_modal: None,
+            active_modal: None,
             active_monitors: Vec::new(),
             current_monitor_idx: 0,
             monitor_palettes: HashMap::new(),
@@ -222,6 +230,7 @@ impl AppState {
             custom_rules_dir: None,
             custom_templates_dir: None,
             custom_state_path: None,
+            custom_presets_dir: None,
             apply_scroll: 0,
             async_registry: false,
             #[cfg(feature = "registry")]
@@ -276,6 +285,31 @@ impl AppState {
             cfg.save_to_path(custom_path)
         } else {
             cfg.save().map(|_| ())
+        }
+    }
+
+    pub(super) fn effective_presets_dir(&self) -> Option<PathBuf> {
+        self.custom_presets_dir
+            .clone()
+            .or_else(|| crate::config::AppPaths::presets_dir().ok())
+    }
+
+    /// Returns a reference to the active `WallpaperInputState` when that modal is open.
+    #[must_use]
+    pub fn wallpaper_input(&self) -> Option<&WallpaperInputState> {
+        match self.active_modal.as_ref() {
+            Some(ActiveModal::WallpaperInput(state)) => Some(state),
+            _ => None,
+        }
+    }
+
+    /// Returns a reference to the active `ConfirmModalState` when that modal is open.
+    #[cfg(feature = "registry")]
+    #[must_use]
+    pub fn confirm_modal(&self) -> Option<&ConfirmModalState> {
+        match self.active_modal.as_ref() {
+            Some(ActiveModal::Confirm(state)) => Some(state),
+            _ => None,
         }
     }
 

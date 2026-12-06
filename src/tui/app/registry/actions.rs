@@ -8,7 +8,7 @@ use crate::registry::CatalogStatus;
 
 use super::super::AppState;
 #[cfg(feature = "registry")]
-use super::super::{ConfirmAction, ConfirmModalState, RegistryTaskResult};
+use super::super::{ActiveModal, ConfirmAction, ConfirmModalState, RegistryTaskResult};
 
 impl AppState {
     /// Toggles the currently selected program item in Step 2, or opens install warning for `[↓]` items.
@@ -45,7 +45,6 @@ impl AppState {
         if let Some(item_mut) = self.programs.get_mut(self.selected_program_idx) {
             item_mut.enabled = !item_mut.enabled;
         }
-        self.ensure_hook_index_valid();
     }
 
     /// Triggers manual repository index sync and updates installed programs.
@@ -90,59 +89,59 @@ impl AppState {
             }
         }
         warning_lines.push(t.registry_modal_remove_safe.to_string());
-        self.confirm_modal = Some(ConfirmModalState {
+        self.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
             title: t.registry_confirm_remove_title.to_string(),
             warning_lines,
             action: ConfirmAction::RemoveProgram { id: item.id },
             scroll: 0,
             default_cancel: false,
             focus_cancel: false,
-        });
+        }));
     }
 
     /// Handles keyboard confirmation inside `ConfirmModalState` without cloning modal payloads on scroll/nav.
     #[cfg(feature = "registry")]
     pub fn handle_confirm_modal_key(&mut self, key: KeyEvent) {
-        if self.confirm_modal.is_none() {
+        if !matches!(self.active_modal, Some(ActiveModal::Confirm(_))) {
             return;
         }
         let t = get_translations(self.config.language);
 
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => {
-                if let Some(ref mut m) = self.confirm_modal {
+                if let Some(ActiveModal::Confirm(ref mut m)) = self.active_modal {
                     m.scroll = m.scroll.saturating_sub(1);
                 }
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                if let Some(ref mut m) = self.confirm_modal {
+                if let Some(ActiveModal::Confirm(ref mut m)) = self.active_modal {
                     m.scroll = m.scroll.saturating_add(1);
                 }
             }
             KeyCode::PageUp => {
-                if let Some(ref mut m) = self.confirm_modal {
+                if let Some(ActiveModal::Confirm(ref mut m)) = self.active_modal {
                     m.scroll = m.scroll.saturating_sub(5);
                 }
             }
             KeyCode::PageDown => {
-                if let Some(ref mut m) = self.confirm_modal {
+                if let Some(ActiveModal::Confirm(ref mut m)) = self.active_modal {
                     m.scroll = m.scroll.saturating_add(5);
                 }
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Tab => {
-                if let Some(ref mut m) = self.confirm_modal {
+                if let Some(ActiveModal::Confirm(ref mut m)) = self.active_modal {
                     m.focus_cancel = !m.focus_cancel;
                 }
             }
             KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
-                self.confirm_modal = None;
+                self.active_modal = None;
             }
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.confirm_modal = None;
+                self.active_modal = None;
             }
             KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
                 let explicit_yes = matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'));
-                let Some(modal) = self.confirm_modal.take() else {
+                let Some(ActiveModal::Confirm(modal)) = self.active_modal.take() else {
                     return;
                 };
                 if !explicit_yes && modal.focus_cancel {

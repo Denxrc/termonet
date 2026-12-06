@@ -122,8 +122,8 @@ impl AppState {
         self.complete_wizard_save(saved_config)
     }
 
-    /// Opens the settings wizard on demand from the active main TUI screen.
-    pub fn open_settings(&mut self) {
+    /// Opens the full First-Run Setup Wizard on demand from the active main TUI screen.
+    pub fn open_wizard_from_main(&mut self) {
         let wizard = WizardState::new_deferred(self.config.clone(), true);
         self.wizard_state = Some(wizard);
         self.is_wizard = true;

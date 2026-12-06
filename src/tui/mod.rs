@@ -67,9 +67,10 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
 
                 // 2. Render Active View
                 match state.current_step {
-                    Step::Palette => views::render_palette(frame, root_layout[1], &state),
-                    Step::Programs => views::render_programs(frame, root_layout[1], &state),
-                    Step::Hooks => views::render_hooks(frame, root_layout[1], &state),
+                    Step::Theme | Step::Preview => {
+                        views::render_palette(frame, root_layout[1], &state)
+                    }
+                    Step::Apps => views::render_programs(frame, root_layout[1], &state),
                     Step::Apply => views::render_apply(frame, root_layout[1], &state),
                 }
 
@@ -124,14 +125,17 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
     push_hint(&mut footer_spans, " [1-4] ", t.hint_jump);
 
     match state.current_step {
-        Step::Palette => {
+        Step::Theme => {
             push_hint(&mut footer_spans, " [w] ", t.hint_wallpaper);
             push_hint(&mut footer_spans, " [r] ", t.hint_auto_detect);
             if state.active_monitors.len() > 1 {
                 push_hint(&mut footer_spans, " [Tab/m] ", t.hint_switch_monitor);
             }
         }
-        Step::Programs => {
+        Step::Preview => {
+            push_hint(&mut footer_spans, " [Space] ", t.hint_space);
+        }
+        Step::Apps => {
             push_hint(&mut footer_spans, " [↑/↓] ", t.hint_select);
             push_hint(&mut footer_spans, " [Space] ", t.hint_space);
             #[cfg(feature = "registry")]
@@ -139,10 +143,6 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
                 push_hint(&mut footer_spans, " [u] ", t.hint_update_rules);
                 push_hint(&mut footer_spans, " [d] ", t.hint_remove_rule);
             }
-        }
-        Step::Hooks => {
-            push_hint(&mut footer_spans, " [↑/↓] ", t.hint_select);
-            push_hint(&mut footer_spans, " [Space] ", t.hint_space);
         }
         Step::Apply => {
             push_hint(&mut footer_spans, " [Enter] ", t.hint_choose);

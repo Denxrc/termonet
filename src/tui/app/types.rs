@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 
 use crate::config::{AppConfig, AppPaths};
+use crate::core::presets::PresetInfo;
+use crate::core::{GeneratedPalette, RgbColor, SchemeVariant};
 #[cfg(feature = "registry")]
 use crate::error::Result;
 #[cfg(feature = "registry")]
@@ -14,9 +16,9 @@ use crate::template::ProgramRule;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Step {
     #[default]
-    Palette = 0,
-    Programs = 1,
-    Hooks = 2,
+    Theme = 0,
+    Preview = 1,
+    Apps = 2,
     Apply = 3,
 }
 
@@ -25,9 +27,9 @@ impl Step {
     #[must_use]
     pub fn next(self) -> Self {
         match self {
-            Self::Palette => Self::Programs,
-            Self::Programs => Self::Hooks,
-            Self::Hooks => Self::Apply,
+            Self::Theme => Self::Preview,
+            Self::Preview => Self::Apps,
+            Self::Apps => Self::Apply,
             Self::Apply => Self::Apply,
         }
     }
@@ -36,10 +38,10 @@ impl Step {
     #[must_use]
     pub fn previous(self) -> Self {
         match self {
-            Self::Palette => Self::Palette,
-            Self::Programs => Self::Palette,
-            Self::Hooks => Self::Programs,
-            Self::Apply => Self::Hooks,
+            Self::Theme => Self::Theme,
+            Self::Preview => Self::Theme,
+            Self::Apps => Self::Preview,
+            Self::Apply => Self::Apps,
         }
     }
 
@@ -48,6 +50,82 @@ impl Step {
     pub const fn index(self) -> usize {
         self as usize
     }
+}
+
+/// Interactive control rows shown in `Step::Theme`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeControlRow {
+    Mode,
+    Source,
+    Monitor,
+    Seed,
+    Variant,
+    Contrast,
+}
+
+/// Toggleable right pane in `Step::Preview`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviewRightPane {
+    #[default]
+    Contrast,
+    AnsiTable,
+}
+
+/// Snapshot of live palette state used for lossless `Esc` rollback in live-preview modals.
+#[derive(Debug, Clone)]
+pub struct PalettePreviewSnapshot {
+    pub palette: Option<GeneratedPalette>,
+    pub active_preset: Option<String>,
+    pub active_preset_hash: Option<String>,
+    pub wallpaper_path: Option<String>,
+    pub custom_seed_color: Option<RgbColor>,
+    pub seed_candidates: Vec<RgbColor>,
+    pub selected_seed_idx: usize,
+    pub session_scheme_variant: Option<SchemeVariant>,
+    pub session_contrast_level: Option<f64>,
+}
+
+/// Selectable item inside `SourcePickerState`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourcePickerItem {
+    #[cfg(feature = "wallpaper")]
+    AutoDetectWallpaper,
+    ManualWallpaperOrHex,
+    Preset(PresetInfo),
+}
+
+/// Interactive state for the theme source & preset live-preview picker modal.
+#[derive(Debug, Clone)]
+pub struct SourcePickerState {
+    pub items: Vec<SourcePickerItem>,
+    pub selected_idx: usize,
+    pub snapshot: PalettePreviewSnapshot,
+    pub warnings: Vec<String>,
+}
+
+/// Interactive state for the Material 3 scheme variant live-preview picker modal.
+#[derive(Debug, Clone)]
+pub struct VariantPickerState {
+    pub selected_idx: usize,
+    pub snapshot: PalettePreviewSnapshot,
+}
+
+/// Interactive state for the compact non-duplicated system settings modal.
+#[derive(Debug, Clone, Default)]
+pub struct SettingsModalState {
+    pub selected_idx: usize,
+}
+
+/// Unified modal overlay stack for the TUI.
+#[derive(Debug, Clone)]
+pub enum ActiveModal {
+    SourcePicker(SourcePickerState),
+    VariantPicker(VariantPickerState),
+    Settings(SettingsModalState),
+    WallpaperInput(WallpaperInputState),
+    #[cfg(feature = "registry")]
+    Confirm(ConfirmModalState),
+    Help,
 }
 
 /// First-run configuration wizard steps.

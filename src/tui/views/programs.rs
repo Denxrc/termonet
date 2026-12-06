@@ -221,7 +221,7 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
     );
 
     #[cfg(feature = "registry")]
-    if state.confirm_modal.is_some() {
+    if state.confirm_modal().is_some() {
         render_confirm_modal(frame, area, state);
     }
 }
@@ -229,7 +229,7 @@ pub fn render_programs(frame: &mut Frame, area: Rect, state: &AppState) {
 /// Renders centered registry warning/confirmation modal over the active view.
 #[cfg(feature = "registry")]
 pub fn render_confirm_modal(frame: &mut Frame, area: Rect, state: &AppState) {
-    let Some(ref modal) = state.confirm_modal else {
+    let Some(modal) = state.confirm_modal() else {
         return;
     };
     let t = get_translations(state.config.language);
