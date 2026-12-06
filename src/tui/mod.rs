@@ -74,9 +74,8 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
 
                 // 3. Render Active View
                 match state.current_step {
-                    Step::Theme | Step::Preview => {
-                        views::render_palette(frame, root_layout[2], &state)
-                    }
+                    Step::Theme => views::render_theme(frame, root_layout[2], &state),
+                    Step::Preview => views::render_preview(frame, root_layout[2], &state),
                     Step::Apps => views::render_programs(frame, root_layout[2], &state),
                     Step::Apply => views::render_apply(frame, root_layout[2], &state),
                 }
