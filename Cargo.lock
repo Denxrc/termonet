@@ -1867,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "termonet"
-version = "1.7.3"
+version = "2.0.0"
 dependencies = [
  "crossterm",
  "directories",

@@ -9,7 +9,7 @@
 **Fast, dynamic Material You system theme and palette generator for Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.7.3-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
+[![Release](https://img.shields.io/badge/release-v2.0.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
 [![Rust](https://img.shields.io/badge/rust-edition_2024-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -25,7 +25,7 @@
 
 **Termonet** extracts dominant colors from your active desktop wallpaper (or a direct HEX seed), derives harmonized **Material You (Material 3)** light/dark schemes alongside 16-color ANSI terminal palettes, and injects them safely into your application dotfiles without altering custom settings. It runs with zero root privileges and zero Python/Node runtime dependencies, exposing both an interactive `ratatui` dashboard and a sub-5ms headless CLI.
 
-> **Status (`v1.7.3`)**: Interactive 4-workspace **TUI v2** (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview source/variant pickers, top-5 seed candidates, WCAG 2.1 contrast audit, compact system settings modal & first-run onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), Material 3 scheme variants & contrast tuning (`--variant`, `--contrast`), built-in & custom dual-mode presets (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Status (`v2.0.0`)**: Interactive 4-workspace **TUI v2** (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview source/variant pickers, top-5 seed candidates, WCAG 2.1 contrast audit, compact system settings modal & first-run onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), Material 3 scheme variants & contrast tuning (`--variant`, `--contrast`), built-in & custom dual-mode presets (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -36,7 +36,7 @@
 Download the prebuilt static Linux archive (`x86_64` or `aarch64`, zero `glibc` version lock-in, built with all 7 default features enabled), verify `SHA256SUMS.txt`, and install to `~/.local/bin`:
 
 ```bash
-VERSION="v1.7.3" ARCH="$(uname -m)"
+VERSION="v2.0.0" ARCH="$(uname -m)"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/termonet-${VERSION}-linux-${ARCH}.tar.gz"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
@@ -85,7 +85,7 @@ cargo build --release --locked --no-default-features --features "tui,wayland"
 ### First Launch
 
 ```bash
-termonet --version       # termonet 1.7.3 (+tui +registry +images +wallpaper +wayland +x11 +de)
+termonet --version       # termonet 2.0.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
 termonet                 # Launch interactive TUI (opens onboarding wizard on first run)
 termonet --apply         # Headless: apply theme from active wallpaper and exit
 termonet --toggle-theme  # Instantly toggle dark/light theme (< 5 ms from cache)
@@ -111,7 +111,7 @@ cargo test --locked --no-default-features --features wayland
 
 ## ▸ Design & Capabilities
 
-| Pillar | Implementation (`v1.7.3`) |
+| Pillar | Implementation (`v2.0.0`) |
 | :--- | :--- |
 | **Material You Core** | `material-colors` with 9 Material 3 variants (`content`..`fruit-salad`), continuous contrast (`-1.0..=1.0`), 19 MD3 semantic roles + contrast/monochrome-aware light/dark ANSI 16 palettes via HCT. |
 | **Dual-Mode Presets** | Built-in `catppuccin`, `nord`, `gruvbox`, and `tokyo-night` presets (dark/light via `--toggle-theme`) plus custom partial-override TOML presets in `~/.config/termonet/presets/*.toml`. |
@@ -536,9 +536,9 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 
 ## ▸ Roadmap
 
-Released versions (`v0.1.0` – `v1.7.3`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+Released versions (`v0.1.0` – `v2.0.0`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
-- [x] **v2.0 — Advanced Color Science, Presets & Visual UX** *(implemented on branch; `Cargo.toml` stays `1.7.3` until release packaging)*
+- [x] **v2.0 — Advanced Color Science, Presets & Visual UX**
   - [x] Extended multi-file rules (`[[files]]`), `is_dark`/`mode` template context, structured `ini` / `json` (JSONC) / `marker_block` `[[patches]]`, and Registry v2 `extra_templates`
   - [x] Material 3 scheme variant customization (all 9 variants: `content`..`fruit-salad`) & continuous contrast (`-1.0..=1.0`) via Schema v4 config, `--variant`, `--contrast`, and `--save`
   - [x] Built-in dual-mode presets (`catppuccin`, `nord`, `gruvbox`, `tokyo-night`) and custom `~/.config/termonet/presets/*.toml` partial overrides via `--preset <name|none>` and `--list-presets`
