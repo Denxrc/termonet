@@ -214,6 +214,21 @@ impl GeneratedPalette {
         Ok(Self::from_pixels_with_options(&pixels, options))
     }
 
+    /// Extracts colors, top-5 seed candidates, and generates a complete Material You palette
+    /// from an image file in a single decode pass.
+    ///
+    /// # Errors
+    /// Returns `TermonetError` if file reading or decoding fails.
+    #[cfg(feature = "images")]
+    pub fn from_image_path_with_candidates<P: AsRef<Path>>(
+        image_path: P,
+        options: PaletteOptions,
+    ) -> Result<(Self, Vec<RgbColor>)> {
+        let image = load_and_preprocess_image(image_path)?;
+        let pixels = to_material_pixels(&image);
+        Ok(Self::from_pixels_with_candidates(&pixels, options))
+    }
+
     /// Generates a palette directly from a slice of Material RGB pixels.
     #[cfg(feature = "images")]
     #[must_use]
@@ -229,6 +244,64 @@ impl GeneratedPalette {
         Self::from_seed_color_with_options(seed_rgb, options)
     }
 
+    /// Generates a palette and returns up to 5 ranked seed candidates from a slice of Material RGB pixels.
+    #[cfg(feature = "images")]
+    #[must_use]
+    pub fn from_pixels_with_candidates(
+        pixels: &[MaterialRgb],
+        options: PaletteOptions,
+    ) -> (Self, Vec<RgbColor>) {
+        let candidates = Self::extract_seed_candidates(pixels);
+        let seed_rgb = candidates
+            .first()
+            .copied()
+            .unwrap_or_else(|| MaterialRgb::new(0x3d, 0x66, 0x47));
+        let palette = Self::from_seed_color_with_options(seed_rgb, options);
+        let rgb_candidates = candidates.into_iter().map(RgbColor::from).collect();
+        (palette, rgb_candidates)
+    }
+
+    /// Extracts up to 5 deduplicated seed color candidates from an image.
+    ///
+    /// Index `0` is guaranteed to match `extract_best_seed(pixels)`, placing the first
+    /// vibrant candidate (`chroma >= 25.0`) at the front followed by the remaining
+    /// unique MCU-ranked colors.
+    #[cfg(feature = "images")]
+    #[must_use]
+    pub fn extract_seed_candidates(pixels: &[MaterialRgb]) -> Vec<MaterialRgb> {
+        let fallback = MaterialRgb::new(0x3d, 0x66, 0x47);
+        if pixels.is_empty() {
+            return vec![fallback];
+        }
+
+        let result = QuantizerCelebi::quantize(pixels, 128);
+        let ranked = Score::score(&result.color_to_count, Some(5), None, Some(true));
+
+        if ranked.is_empty() {
+            return vec![fallback];
+        }
+
+        let best_idx = ranked
+            .iter()
+            .position(|&c| {
+                let hct: Hct = c.into();
+                hct.get_chroma() >= 25.0
+            })
+            .unwrap_or(0);
+
+        let mut out = Vec::with_capacity(ranked.len().min(5));
+        out.push(ranked[best_idx]);
+        for &c in &ranked {
+            if !out.contains(&c) {
+                out.push(c);
+                if out.len() >= 5 {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     /// Extracts the most representative and vibrant seed color from an image.
     ///
     /// In Google MCU, `Score::score` ranks colors with 70% weight on pixel population.
@@ -239,27 +312,10 @@ impl GeneratedPalette {
     #[cfg(feature = "images")]
     #[must_use]
     pub fn extract_best_seed(pixels: &[MaterialRgb]) -> MaterialRgb {
-        if pixels.is_empty() {
-            return MaterialRgb::new(0x3d, 0x66, 0x47); // Default fallback slate color
-        }
-
-        let result = QuantizerCelebi::quantize(pixels, 128);
-        let ranked = Score::score(&result.color_to_count, Some(5), None, Some(true));
-
-        if ranked.is_empty() {
-            return MaterialRgb::new(0x3d, 0x66, 0x47);
-        }
-
-        // Search in rank order: if #0 has sufficient chroma (>= 25.0), it is immediately returned.
-        // Otherwise, if a vibrant accent is ranked among the top candidates, prefer it.
-        ranked
-            .iter()
-            .find(|&&c| {
-                let hct: Hct = c.into();
-                hct.get_chroma() >= 25.0
-            })
+        Self::extract_seed_candidates(pixels)
+            .first()
             .copied()
-            .unwrap_or_else(|| ranked[0])
+            .unwrap_or_else(|| MaterialRgb::new(0x3d, 0x66, 0x47))
     }
 
     /// Generates light/dark schemes and harmonized terminal colors from a given seed color.

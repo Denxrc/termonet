@@ -4,6 +4,32 @@ use serde::{Deserialize, Serialize};
 
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
+/// WCAG 2.1 contrast compliance level for foreground/background color pairs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WcagLevel {
+    /// Enhanced contrast (>= 7.0:1).
+    Aaa,
+    /// Standard normal-text contrast (>= 4.5:1).
+    Aa,
+    /// Large-text / UI component contrast (>= 3.0:1).
+    AaLarge,
+    /// Below minimum WCAG 2.1 threshold (< 3.0:1).
+    Fail,
+}
+
+impl WcagLevel {
+    /// Returns a compact uppercase badge label suitable for TUI indicators.
+    #[must_use]
+    pub const fn as_badge(self) -> &'static str {
+        match self {
+            Self::Aaa => "AAA",
+            Self::Aa => "AA",
+            Self::AaLarge => "AA-L",
+            Self::Fail => "LOW",
+        }
+    }
+}
+
 /// Represents an sRGB color with 8-bit channels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RgbColor {
@@ -119,6 +145,44 @@ impl RgbColor {
             Err(crate::error::TermonetError::Config(format!(
                 "Invalid hex color '{s}': expected #RRGGBB or #RGB"
             )))
+        }
+    }
+
+    /// Computes W3C WCAG 2.1 relative luminance in `[0.0, 1.0]`.
+    #[must_use]
+    pub fn relative_luminance(&self) -> f64 {
+        fn linearize(channel: u8) -> f64 {
+            let c = f64::from(channel) / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linearize(self.r) + 0.7152 * linearize(self.g) + 0.0722 * linearize(self.b)
+    }
+
+    /// Computes the symmetric W3C WCAG 2.1 contrast ratio against `other` in `[1.0, 21.0]`.
+    #[must_use]
+    pub fn contrast_ratio(&self, other: &Self) -> f64 {
+        let l1 = self.relative_luminance();
+        let l2 = other.relative_luminance();
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// Classifies the WCAG 2.1 contrast level between `self` and `other`.
+    #[must_use]
+    pub fn wcag_level(&self, other: &Self) -> WcagLevel {
+        let ratio = self.contrast_ratio(other);
+        if ratio >= 7.0 {
+            WcagLevel::Aaa
+        } else if ratio >= 4.5 {
+            WcagLevel::Aa
+        } else if ratio >= 3.0 {
+            WcagLevel::AaLarge
+        } else {
+            WcagLevel::Fail
         }
     }
 }

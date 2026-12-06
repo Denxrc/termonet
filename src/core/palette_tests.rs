@@ -351,3 +351,72 @@ fn test_contrast_level_scales_dark_and_light_ansi_tones() {
     );
     assert_eq!(nan_palette, GeneratedPalette::from_seed_color(seed));
 }
+
+#[cfg(feature = "images")]
+#[test]
+fn test_extract_seed_candidates_preserves_best_seed_at_zero_and_deduplicates() {
+    // Empty pixels must return 1-element fallback vector
+    let empty_candidates = GeneratedPalette::extract_seed_candidates(&[]);
+    assert_eq!(empty_candidates, vec![MaterialRgb::new(0x3d, 0x66, 0x47)]);
+    assert_eq!(
+        empty_candidates[0],
+        GeneratedPalette::extract_best_seed(&[])
+    );
+
+    // Multi-color slice: muted background + multiple vibrant clusters
+    let mut pixels = vec![MaterialRgb::new(50, 50, 50); 600];
+    pixels.extend(vec![MaterialRgb::new(240, 40, 40); 150]);
+    pixels.extend(vec![MaterialRgb::new(30, 120, 240); 120]);
+    pixels.extend(vec![MaterialRgb::new(40, 200, 90); 100]);
+    pixels.extend(vec![MaterialRgb::new(230, 190, 30); 80]);
+
+    let candidates = GeneratedPalette::extract_seed_candidates(&pixels);
+    assert!(
+        (1..=5).contains(&candidates.len()),
+        "Expected 1..=5 candidates, got {}",
+        candidates.len()
+    );
+    assert_eq!(
+        candidates[0],
+        GeneratedPalette::extract_best_seed(&pixels),
+        "candidates[0] must match extract_best_seed"
+    );
+
+    // All candidates must be unique
+    for (i, a) in candidates.iter().enumerate() {
+        for b in &candidates[i + 1..] {
+            assert_ne!(a, b, "Duplicate seed candidate found: {a:?}");
+        }
+    }
+
+    // from_pixels_with_candidates must match from_pixels and align seed_color with candidates[0]
+    let (palette, rgb_candidates) =
+        GeneratedPalette::from_pixels_with_candidates(&pixels, PaletteOptions::default());
+    assert_eq!(palette, GeneratedPalette::from_pixels(&pixels));
+    assert_eq!(rgb_candidates.len(), candidates.len());
+    assert_eq!(palette.seed_color, rgb_candidates[0]);
+
+    // from_image_path_with_candidates must decode once and return matching seed & candidates
+    let mut img = RgbImage::new(32, 32);
+    for (x, y, pixel) in img.enumerate_pixels_mut() {
+        *pixel = if x < 16 && y < 16 {
+            Rgb([220, 45, 50])
+        } else if x >= 16 && y < 16 {
+            Rgb([40, 130, 230])
+        } else {
+            Rgb([45, 190, 95])
+        };
+    }
+    let temp_png = std::env::temp_dir().join(format!(
+        "termonet_test_seed_candidates_{}.png",
+        std::process::id()
+    ));
+    img.save(&temp_png).expect("save synthetic png");
+
+    let (img_palette, img_candidates) =
+        GeneratedPalette::from_image_path_with_candidates(&temp_png, PaletteOptions::default())
+            .expect("decode synthetic png");
+    assert!((1..=5).contains(&img_candidates.len()));
+    assert_eq!(img_palette.seed_color, img_candidates[0]);
+    let _ = std::fs::remove_file(&temp_png);
+}

@@ -424,3 +424,150 @@ fn test_state_cache_invalidates_on_variant_contrast_and_preset_fingerprint() -> 
     let _ = fs::remove_dir_all(&temp_dir);
     Ok(())
 }
+
+#[test]
+fn test_state_cache_seed_candidates_roundtrip_and_stale_clearing() -> Result<()> {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_state_candidates_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir)?;
+
+    let state_file = temp_dir.join("state.toml");
+    let wall_a = temp_dir.join("wall_a.png");
+    let wall_b = temp_dir.join("wall_b.png");
+    fs::write(&wall_a, b"wallpaper_a_bytes")?;
+    fs::write(&wall_b, b"wallpaper_b_bytes")?;
+
+    let six_candidates = [
+        RgbColor::new(0x11, 0x22, 0x33),
+        RgbColor::new(0x44, 0x55, 0x66),
+        RgbColor::new(0x77, 0x88, 0x99),
+        RgbColor::new(0xaa, 0xbb, 0xcc),
+        RgbColor::new(0xdd, 0xee, 0xff),
+        RgbColor::new(0x12, 0x34, 0x56),
+    ];
+
+    // 1. set_seed_candidates caps at 5 and roundtrips through TOML
+    let mut cache = AppStateCache::default();
+    let wall_a_src = CacheSource::Wallpaper(&wall_a);
+    cache.update_source_with_options(
+        &wall_a_src,
+        true,
+        &six_candidates[0],
+        None,
+        PaletteOptions::default(),
+    );
+    cache.set_seed_candidates(&six_candidates);
+    assert_eq!(cache.last_seed_candidates.as_ref().map(Vec::len), Some(5));
+
+    cache.save_to_path(&state_file)?;
+    let loaded = AppStateCache::load_from_path(&state_file)?;
+    assert_eq!(loaded.cached_seed_candidates(), six_candidates[..5]);
+
+    // 2. Invalid entries in last_seed_candidates are skipped gracefully
+    let mut mixed = loaded.clone();
+    mixed.last_seed_candidates = Some(vec![
+        "#112233".into(),
+        "not-a-color".into(),
+        "#445566".into(),
+    ]);
+    assert_eq!(
+        mixed.cached_seed_candidates(),
+        vec![six_candidates[0], six_candidates[1]]
+    );
+
+    // 3. Empty slice clears last_seed_candidates to None
+    mixed.set_seed_candidates(&[]);
+    assert_eq!(mixed.last_seed_candidates, None);
+    assert!(mixed.cached_seed_candidates().is_empty());
+
+    // 4. Legacy TOML without last_seed_candidates deserializes cleanly
+    let legacy_file = temp_dir.join("legacy.toml");
+    fs::write(
+        &legacy_file,
+        "last_seed_color = \"#112233\"\nlast_is_dark = true\n",
+    )?;
+    let legacy = AppStateCache::load_from_path(&legacy_file)?;
+    assert_eq!(legacy.last_seed_candidates, None);
+    assert!(legacy.cached_seed_candidates().is_empty());
+
+    // 5. Updating with the SAME wallpaper (same path & hash) preserves candidates
+    let mut same_wall = loaded.clone();
+    same_wall.update_source_with_options(
+        &wall_a_src,
+        false,
+        &six_candidates[1],
+        None,
+        PaletteOptions::default(),
+    );
+    assert_eq!(
+        same_wall.cached_seed_candidates(),
+        six_candidates[..5],
+        "Updating same wallpaper (unchanged path & hash) must preserve candidates"
+    );
+
+    // 6. Switching to a DIFFERENT wallpaper path clears stale candidates
+    let mut diff_path = loaded.clone();
+    diff_path.update_source_with_options(
+        &CacheSource::Wallpaper(&wall_b),
+        true,
+        &six_candidates[0],
+        None,
+        PaletteOptions::default(),
+    );
+    assert_eq!(
+        diff_path.last_seed_candidates, None,
+        "Switching to a different wallpaper path must clear stale candidates"
+    );
+
+    // 7. Modifying the same wallpaper file (hash change) clears stale candidates
+    let mut diff_hash = loaded.clone();
+    fs::write(&wall_a, b"wallpaper_a_modified_content_longer")?;
+    diff_hash.update_source_with_options(
+        &CacheSource::Wallpaper(&wall_a),
+        true,
+        &six_candidates[0],
+        None,
+        PaletteOptions::default(),
+    );
+    assert_eq!(
+        diff_hash.last_seed_candidates, None,
+        "Wallpaper file hash change must clear stale candidates"
+    );
+
+    // 8. Switching to Color source clears stale candidates
+    let mut to_color = loaded.clone();
+    to_color.update_source_with_options(
+        &CacheSource::Color(six_candidates[0]),
+        true,
+        &six_candidates[0],
+        None,
+        PaletteOptions::default(),
+    );
+    assert_eq!(
+        to_color.last_seed_candidates, None,
+        "Switching to Color source must clear stale candidates"
+    );
+
+    // 9. Switching to Preset source clears stale candidates
+    let mut to_preset = loaded;
+    to_preset.update_source_with_options(
+        &CacheSource::Preset {
+            name: "nord",
+            fingerprint: "builtin:nord:v1",
+        },
+        true,
+        &six_candidates[0],
+        None,
+        PaletteOptions::default(),
+    );
+    assert_eq!(
+        to_preset.last_seed_candidates, None,
+        "Switching to Preset source must clear stale candidates"
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+    Ok(())
+}

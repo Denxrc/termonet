@@ -38,6 +38,8 @@ pub struct AppStateCache {
     pub last_preset: Option<String>,
     #[serde(default)]
     pub last_preset_fingerprint: Option<String>,
+    #[serde(default)]
+    pub last_seed_candidates: Option<Vec<String>>,
 }
 
 impl AppStateCache {
@@ -124,6 +126,30 @@ impl AppStateCache {
         Some(format!("{len}:{mtime}:{ino}"))
     }
 
+    /// Stores up to 5 seed candidates as lowercase `#rrggbb` strings (`None` if empty).
+    pub fn set_seed_candidates(&mut self, candidates: &[RgbColor]) {
+        if candidates.is_empty() {
+            self.last_seed_candidates = None;
+        } else {
+            self.last_seed_candidates =
+                Some(candidates.iter().take(5).map(RgbColor::to_hex).collect());
+        }
+    }
+
+    /// Parses valid HEX entries from `last_seed_candidates`, skipping invalid entries.
+    #[must_use]
+    pub fn cached_seed_candidates(&self) -> Vec<RgbColor> {
+        self.last_seed_candidates
+            .as_ref()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|s| RgbColor::from_hex(s).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Updates cache with a specific source, theme mode, and seed color.
     pub fn update_source(&mut self, source: &CacheSource, is_dark: bool, seed_color: &RgbColor) {
         self.update_source_with_options(
@@ -171,8 +197,13 @@ impl AppStateCache {
         };
         match source {
             CacheSource::Wallpaper(p) => {
-                self.last_wallpaper_path = Some(p.display().to_string());
-                self.last_wallpaper_hash = Self::compute_hash(p);
+                let new_path = Some(p.display().to_string());
+                let new_hash = Self::compute_hash(p);
+                if self.last_wallpaper_path != new_path || self.last_wallpaper_hash != new_hash {
+                    self.last_seed_candidates = None;
+                }
+                self.last_wallpaper_path = new_path;
+                self.last_wallpaper_hash = new_hash;
                 self.last_scheme_variant = Some(options.variant);
                 self.last_contrast_level = Some(normalized_contrast);
                 self.last_preset = None;
@@ -181,6 +212,7 @@ impl AppStateCache {
             CacheSource::Color(_) => {
                 self.last_wallpaper_path = None;
                 self.last_wallpaper_hash = None;
+                self.last_seed_candidates = None;
                 self.last_scheme_variant = Some(options.variant);
                 self.last_contrast_level = Some(normalized_contrast);
                 self.last_preset = None;
@@ -189,6 +221,7 @@ impl AppStateCache {
             CacheSource::Preset { name, fingerprint } => {
                 self.last_wallpaper_path = None;
                 self.last_wallpaper_hash = None;
+                self.last_seed_candidates = None;
                 self.last_scheme_variant = None;
                 self.last_contrast_level = None;
                 self.last_preset = Some((*name).to_string());
