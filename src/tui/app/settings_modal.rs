@@ -107,7 +107,7 @@ impl AppState {
                         }
                     }
                     4 => {
-                        self.config.create_backups = !self.config.create_backups;
+                        self.config.create_backups = !self.effective_create_backups();
                         self.session_create_backups = None;
                         changed = true;
                     }

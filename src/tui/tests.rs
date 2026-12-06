@@ -3153,15 +3153,25 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
         assert_eq!(state.config.wallpaper_backend, backend_before);
     }
 
-    // Row 4: CreateBackups false -> true and clears session_create_backups
+    // Row 4: CreateBackups starts with config=false + session=Some(true) (displayed as On).
+    // First toggle flips visible On -> Off (config=false, session=None);
+    // second toggle flips Off -> On (config=true, persisted on disk).
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
     ));
+    assert!(state.effective_create_backups());
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert!(!state.config.create_backups);
+    assert!(state.session_create_backups.is_none());
+    assert!(!state.effective_create_backups());
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Enter,
     ));
     assert!(state.config.create_backups);
     assert!(state.session_create_backups.is_none());
+    assert!(state.effective_create_backups());
 
     // Row 5: AutoUpdateRules false -> true
     state.handle_key(crossterm::event::KeyEvent::from(

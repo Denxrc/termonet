@@ -228,6 +228,99 @@ fn test_cycle_monitor_wallpaper_caches_palette_and_invalidates_on_file_change() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn test_cycle_monitor_wallpaper_noop_when_active_preset_is_some() {
+    let mut state = AppState::new_deferred(AppConfig::default(), false);
+    state.active_monitors = vec![
+        ("DP-1".into(), std::path::PathBuf::from("/tmp/dp1.png")),
+        ("HDMI-1".into(), std::path::PathBuf::from("/tmp/hdmi1.png")),
+    ];
+    state.current_monitor_idx = 0;
+    state.config.primary_monitor = Some("DP-1".into());
+    state.active_preset = Some("catppuccin".into());
+    let initial_seed = crate::core::RgbColor::new(0x1e, 0x1e, 0x2e);
+    state.palette = Some(GeneratedPalette::from_seed_color(initial_seed.into()));
+
+    state.cycle_monitor_wallpaper_dir(true);
+    state.cycle_monitor_wallpaper_dir(false);
+
+    assert_eq!(state.current_monitor_idx, 0);
+    assert_eq!(state.config.primary_monitor.as_deref(), Some("DP-1"));
+    assert_eq!(state.active_preset.as_deref(), Some("catppuccin"));
+    assert_eq!(
+        state.palette.as_ref().map(|p| p.seed_color),
+        Some(initial_seed)
+    );
+}
+
+#[cfg(feature = "images")]
+#[test]
+fn test_cycle_monitor_wallpaper_recomputes_cached_palette_with_updated_options() {
+    use crate::core::{PaletteOptions, SchemeVariant};
+
+    let dir = std::env::temp_dir().join(format!(
+        "termonet_tui_mon_cache_opts_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let p1 = dir.join("mon1.png");
+    let p2 = dir.join("mon2.png");
+    // Write non-PNG bytes to p2 so any accidental disk re-decode would fail with an error.
+    std::fs::write(&p1, b"placeholder-1").unwrap();
+    std::fs::write(&p2, b"not-a-png-must-use-cache").unwrap();
+
+    let mut state = AppState::new_deferred(AppConfig::default(), false);
+    state.active_monitors = vec![("DP-1".into(), p1), ("HDMI-1".into(), p2.clone())];
+    state.current_monitor_idx = 0;
+
+    let sentinel_seed = crate::core::RgbColor::new(0x38, 0x5e, 0x72);
+    let second_seed = crate::core::RgbColor::new(0x88, 0x44, 0x22);
+    let stale_options = PaletteOptions {
+        variant: SchemeVariant::Content,
+        contrast_level: 0.0,
+    };
+    let stale_pal =
+        GeneratedPalette::from_seed_color_with_options(sentinel_seed.into(), stale_options);
+    let p2_hash = crate::config::AppStateCache::compute_hash(&p2).unwrap();
+    state.monitor_palettes.insert(
+        p2,
+        (p2_hash, stale_pal.clone(), vec![sentinel_seed, second_seed]),
+    );
+
+    // Update variant and contrast before switching to the cached monitor.
+    let updated_options = PaletteOptions {
+        variant: SchemeVariant::Vibrant,
+        contrast_level: 0.75,
+    };
+    state.config.scheme_variant = updated_options.variant;
+    state.config.contrast_level = updated_options.contrast_level;
+
+    state.cycle_monitor_wallpaper_dir(true);
+
+    assert!(
+        !state.status_is_error,
+        "cached monitor switch must recompute from cached seed without re-decoding the file"
+    );
+    assert_eq!(state.seed_candidates, vec![sentinel_seed, second_seed]);
+
+    let expected =
+        GeneratedPalette::from_seed_color_with_options(sentinel_seed.into(), updated_options);
+    let actual = state.palette.as_ref().expect("palette should be set");
+    assert_eq!(actual.seed_color, sentinel_seed);
+    assert_eq!(actual.dark.primary, expected.dark.primary);
+    assert_eq!(actual.dark.on_surface, expected.dark.on_surface);
+    assert_eq!(actual.light.primary, expected.light.primary);
+    assert_ne!(
+        (actual.dark.primary, actual.dark.on_surface),
+        (stale_pal.dark.primary, stale_pal.dark.on_surface),
+        "regenerated palette must reflect updated variant and contrast"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(feature = "registry")]
 #[test]
 fn test_scheduled_startup_auto_update_runs_in_background_worker() {

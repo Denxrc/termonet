@@ -259,6 +259,9 @@ impl AppState {
 
     /// Cycles through active multi-monitor outputs in the requested direction (`forward` / backward).
     pub fn cycle_monitor_wallpaper_dir(&mut self, forward: bool) {
+        if self.active_preset.is_some() {
+            return;
+        }
         if self.active_monitors.len() <= 1 {
             return;
         }
@@ -287,7 +290,13 @@ impl AppState {
 
             let options = self.effective_palette_options();
             let palette_res = match cached_palette {
-                Some(cached) => Ok(cached),
+                Some((pal, cands)) => {
+                    let regenerated = GeneratedPalette::from_seed_color_with_options(
+                        pal.seed_color.into(),
+                        options,
+                    );
+                    Ok((regenerated, cands))
+                }
                 None => GeneratedPalette::from_image_path_with_candidates(&path, options).inspect(
                     |(pal, cands)| {
                         if let Some(hash) = current_hash.clone() {
