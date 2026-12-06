@@ -78,14 +78,15 @@ fn render_step_tabs(
     secondary_color: Color,
 ) {
     let steps = [
-        (Step::Theme, t.tab_palette),
-        (Step::Preview, t.tab_hooks),
-        (Step::Apps, t.tab_programs),
+        (Step::Theme, t.tab_theme),
+        (Step::Preview, t.tab_preview),
+        (Step::Apps, t.tab_apps),
         (Step::Apply, t.tab_apply),
     ];
 
-    let mut tab_spans = Vec::new();
-    for (step, label) in steps {
+    let sep = if area.width < 72 { "   " } else { "     " };
+    let mut tab_spans = Vec::with_capacity(steps.len() * 2);
+    for (idx, (step, label)) in steps.into_iter().enumerate() {
         let is_active = state.current_step == step;
         if is_active {
             // Clean, non-cluttered active indicator: just bold and underlined with primary color
@@ -99,7 +100,9 @@ fn render_step_tabs(
             // Inactive tabs: clean secondary color
             tab_spans.push(Span::styled(label, Style::default().fg(secondary_color)));
         }
-        tab_spans.push(Span::raw("       ")); // Clean spacing between tabs
+        if idx + 1 < 4 {
+            tab_spans.push(Span::raw(sep));
+        }
     }
 
     let tabs_paragraph = Paragraph::new(Line::from(tab_spans))

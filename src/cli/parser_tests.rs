@@ -462,34 +462,27 @@ fn test_help_output_matches_enabled_features() {
     assert_eq!(help.contains("TUI Controls:"), cfg!(feature = "tui"));
     #[cfg(feature = "tui")]
     {
+        assert!(help.contains("Theme / Preview / Apps / Apply"));
+        assert!(help.contains("Toggle WCAG 2.1 Contrast / 16 ANSI table (in Preview)"));
+        assert!(help.contains("Toggle reload hook for selected app (in Apps)"));
+        assert!(help.contains("Open compact System Settings modal"));
+        assert!(help.contains("Show keyboard shortcuts help overlay"));
+        assert_eq!(help.contains("install [↓] app"), cfg!(feature = "registry"));
         assert_eq!(
-            help.contains("install available [↓] program"),
-            cfg!(feature = "registry")
-        );
-        assert_eq!(
-            help.contains("Toggle program or reload hook"),
+            help.contains("Activate option, toggle app, or apply theme"),
             !cfg!(feature = "registry")
         );
         assert_eq!(
-            help.contains("Sync repositories and update installed rules"),
+            help.contains("Sync repositories and update installed rules (in Apps)"),
             cfg!(feature = "registry")
         );
         assert_eq!(
-            help.contains("Remove downloaded registry program files"),
+            help.contains("Remove downloaded registry program files (in Apps)"),
             cfg!(feature = "registry")
         );
-        assert_eq!(help.contains("Tab / m"), cfg!(feature = "wallpaper"));
         assert_eq!(
-            help.contains("Auto-detect wallpaper from active daemon"),
+            help.contains("Auto-detect wallpaper from active daemon (in Theme)"),
             cfg!(feature = "wallpaper")
-        );
-        assert_eq!(
-            help.contains("Enter manual wallpaper path or HEX color (in Step 1)"),
-            cfg!(feature = "images")
-        );
-        assert_eq!(
-            help.contains("Enter seed HEX color (in Step 1)"),
-            !cfg!(feature = "images")
         );
     }
 }

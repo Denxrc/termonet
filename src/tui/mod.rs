@@ -9,7 +9,7 @@ use crossterm::event::{self, Event};
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::Paragraph,
 };
@@ -53,29 +53,36 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
                     3
                 };
 
+                let status_height = u16::from(has_status_bar(&state));
                 let root_layout = Layout::default()
                     .direction(Direction::Vertical)
                     .constraints([
                         Constraint::Length(header_height), // Header with logo & tabs
+                        Constraint::Length(status_height), // Optional unified status/toast bar
                         Constraint::Min(8),                // Active step view
-                        Constraint::Length(1),             // Bottom footer with key hints
+                        Constraint::Length(1),             // Bottom concise footer with key hints
                     ])
                     .split(total_area);
 
                 // 1. Render Header
                 views::render_header(frame, root_layout[0], &state);
 
-                // 2. Render Active View
-                match state.current_step {
-                    Step::Theme | Step::Preview => {
-                        views::render_palette(frame, root_layout[1], &state)
-                    }
-                    Step::Apps => views::render_programs(frame, root_layout[1], &state),
-                    Step::Apply => views::render_apply(frame, root_layout[1], &state),
+                // 2. Render Optional Unified Status/Toast Bar
+                if status_height > 0 {
+                    render_status_bar(frame, root_layout[1], &state);
                 }
 
-                // 3. Render Footer Bar with localized hints
-                render_footer(frame, root_layout[2], &state);
+                // 3. Render Active View
+                match state.current_step {
+                    Step::Theme | Step::Preview => {
+                        views::render_palette(frame, root_layout[2], &state)
+                    }
+                    Step::Apps => views::render_programs(frame, root_layout[2], &state),
+                    Step::Apply => views::render_apply(frame, root_layout[2], &state),
+                }
+
+                // 4. Render Concise Footer Bar with localized hints
+                render_footer(frame, root_layout[3], &state);
             })?;
             needs_redraw = false;
             state.trigger_scheduled_startup_auto_update();
@@ -104,59 +111,166 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
     Ok(())
 }
 
-/// Renders the bottom footer bar with navigation hints based on the active step.
+fn has_status_bar(state: &AppState) -> bool {
+    if state.status_message.is_some() {
+        return true;
+    }
+    #[cfg(feature = "registry")]
+    if state.registry_notice.is_some() {
+        return true;
+    }
+    false
+}
+
+/// Renders the unified single-line global status/toast bar when a message or registry notice is active.
+pub(crate) fn render_status_bar(frame: &mut Frame, area: Rect, state: &AppState) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let (primary_color, _) = state.ui_colors();
+    let error_color = state
+        .active_scheme()
+        .map(|s| Color::from(s.error))
+        .unwrap_or(Color::LightRed);
+
+    let line = if let Some(msg) = state.status_message.as_deref() {
+        if state.status_is_error {
+            Line::from(vec![
+                Span::styled(
+                    " ✗ ",
+                    Style::default()
+                        .fg(error_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(msg, Style::default().fg(error_color)),
+            ])
+        } else {
+            Line::from(vec![
+                Span::styled(
+                    " ✔ ",
+                    Style::default()
+                        .fg(primary_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(msg, Style::default().fg(state.text_color())),
+            ])
+        }
+    } else {
+        #[cfg(feature = "registry")]
+        if let Some(notice) = state.registry_notice.as_deref() {
+            Line::from(vec![
+                Span::styled(
+                    " ⚠ ",
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(notice, Style::default().fg(state.text_muted())),
+            ])
+        } else {
+            return;
+        }
+        #[cfg(not(feature = "registry"))]
+        return;
+    };
+
+    frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
+}
+
+/// Renders the concise bottom footer bar with contextual hints based on the active step.
 fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
     let t = get_translations(state.config.language);
     let (primary_color, secondary_color) = state.ui_colors();
     let text_muted = state.text_muted();
     let key_style = Style::default()
         .fg(primary_color)
         .add_modifier(Modifier::BOLD);
+    let quit_key_style = Style::default()
+        .fg(secondary_color)
+        .add_modifier(Modifier::BOLD);
     let muted_style = Style::default().fg(text_muted);
 
-    let mut footer_spans = Vec::with_capacity(24);
-    let push_hint = |spans: &mut Vec<Span<'static>>, key: &'static str, label: &'static str| {
-        spans.push(Span::styled(key, key_style));
-        spans.push(Span::styled(label, muted_style));
-        spans.push(Span::raw("  "));
-    };
+    let budget = usize::from(area.width);
+    let sep = if budget < 100 { " " } else { "  " };
+    let sep_len = sep.len();
+    let hint_len = |key: &str, label: &str| key.chars().count() + 1 + label.chars().count();
 
-    push_hint(&mut footer_spans, " [← / →] ", t.hint_steps_nav);
-    push_hint(&mut footer_spans, " [1-4] ", t.hint_jump);
+    // Essential hints that stay strictly <= 80 columns in both EN and RU across all 4 steps.
+    let mut primary_hints: Vec<(&'static str, &'static str)> = Vec::with_capacity(6);
+    primary_hints.push(("[←/→]", t.hint_steps_nav));
 
+    let mut optional_hints: Vec<(&'static str, &'static str)> = Vec::with_capacity(4);
     match state.current_step {
         Step::Theme => {
-            push_hint(&mut footer_spans, " [w] ", t.hint_wallpaper);
-            push_hint(&mut footer_spans, " [r] ", t.hint_auto_detect);
-            if state.active_monitors.len() > 1 {
-                push_hint(&mut footer_spans, " [Tab/m] ", t.hint_switch_monitor);
-            }
+            primary_hints.push(("[Enter]", t.hint_edit));
+            #[cfg(feature = "wallpaper")]
+            primary_hints.push(("[r]", t.hint_auto_detect));
+            optional_hints.push(("[↑/↓]", t.hint_select));
         }
         Step::Preview => {
-            push_hint(&mut footer_spans, " [Space] ", t.hint_space);
+            primary_hints.push(("[Tab]", t.hint_preview_toggle));
         }
         Step::Apps => {
-            push_hint(&mut footer_spans, " [↑/↓] ", t.hint_select);
-            push_hint(&mut footer_spans, " [Space] ", t.hint_space);
+            primary_hints.push(("[Space]", t.hint_space));
+            primary_hints.push(("[x]", t.hint_hook));
             #[cfg(feature = "registry")]
             {
-                push_hint(&mut footer_spans, " [u] ", t.hint_update_rules);
-                push_hint(&mut footer_spans, " [d] ", t.hint_remove_rule);
+                optional_hints.push(("[u]", t.hint_update_rules));
+                optional_hints.push(("[d]", t.hint_remove_rule));
             }
+            optional_hints.push(("[↑/↓]", t.hint_select));
         }
         Step::Apply => {
-            push_hint(&mut footer_spans, " [Enter] ", t.hint_choose);
+            primary_hints.push(("[Enter]", t.hint_choose));
         }
     }
 
-    push_hint(&mut footer_spans, " [s] ", t.hint_settings);
-    footer_spans.push(Span::styled(
-        " [q/Esc] ",
-        Style::default()
-            .fg(secondary_color)
-            .add_modifier(Modifier::BOLD),
-    ));
-    footer_spans.push(Span::styled(t.hint_quit, muted_style));
+    let suffix_hints = [
+        ("[s]", t.hint_settings, key_style),
+        ("[?]", t.hint_help, key_style),
+        ("[q]", t.hint_quit, quit_key_style),
+    ];
+
+    let mut used_width = 0usize;
+    for (idx, (k, l)) in primary_hints.iter().enumerate() {
+        if idx > 0 {
+            used_width += sep_len;
+        }
+        used_width += hint_len(k, l);
+    }
+    for (k, l, _) in &suffix_hints {
+        used_width += sep_len + hint_len(k, l);
+    }
+
+    // Append secondary hints only when they fit inside the available terminal width.
+    for (k, l) in optional_hints {
+        let extra = sep_len + hint_len(k, l);
+        if used_width + extra <= budget {
+            primary_hints.push((k, l));
+            used_width += extra;
+        }
+    }
+
+    let mut footer_spans = Vec::with_capacity((primary_hints.len() + suffix_hints.len()) * 4);
+    for (idx, (key, label)) in primary_hints.into_iter().enumerate() {
+        if idx > 0 {
+            footer_spans.push(Span::raw(sep));
+        }
+        footer_spans.push(Span::styled(key, key_style));
+        footer_spans.push(Span::raw(" "));
+        footer_spans.push(Span::styled(label, muted_style));
+    }
+    for (key, label, style) in suffix_hints {
+        footer_spans.push(Span::raw(sep));
+        footer_spans.push(Span::styled(key, style));
+        footer_spans.push(Span::raw(" "));
+        footer_spans.push(Span::styled(label, muted_style));
+    }
 
     frame.render_widget(
         Paragraph::new(Line::from(footer_spans)).alignment(Alignment::Center),

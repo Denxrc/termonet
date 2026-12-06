@@ -145,51 +145,53 @@ pub fn format_help_string() -> String {
     {
         lines.push(String::new());
         lines.push("TUI Controls:".to_string());
-        lines.push("  Left / Right (h / l)     Switch between steps / windows (1..4)".to_string());
-        lines.push("  1, 2, 3, 4               Jump directly to specific step".to_string());
-        lines.push("  Up / Down (k / j)        Navigate programs and hooks list".to_string());
-        if cfg!(feature = "registry") {
-            lines.push(
-                "  Space                    Toggle program/hook or install available [↓] program"
-                    .to_string(),
-            );
-            lines.push(
-                "  u                        Sync repositories and update installed rules (in Step 2)"
-                    .to_string(),
-            );
-            lines.push(
-                "  d / Delete               Remove downloaded registry program files (in Step 2)"
-                    .to_string(),
-            );
-        } else {
-            lines.push("  Space                    Toggle program or reload hook".to_string());
-        }
         lines.push(
-            "  Enter                    Apply theme (in Step 4) / Toggle or save (in Wizard)"
+            "  Left / Right (h / l)     Switch between tabs (1. Theme .. 4. Apply)".to_string(),
+        );
+        lines.push(
+            "  1, 2, 3, 4               Jump directly to Theme / Preview / Apps / Apply"
                 .to_string(),
         );
-        if cfg!(feature = "wallpaper") {
+        lines.push(
+            "  Up / Down (k / j)        Navigate controls, apps, pickers, or summary".to_string(),
+        );
+        if cfg!(feature = "registry") {
             lines.push(
-                "  Tab / m                  Cycle active monitor wallpapers (in Step 1, multi-monitor)"
-                    .to_string(),
-            );
-        }
-        if cfg!(feature = "images") {
-            lines.push(
-                "  w / o                    Enter manual wallpaper path or HEX color (in Step 1)"
+                "  Enter / Space            Activate option, toggle app, or install [↓] app"
                     .to_string(),
             );
         } else {
-            lines.push("  w / o                    Enter seed HEX color (in Step 1)".to_string());
-        }
-        if cfg!(feature = "wallpaper") {
             lines.push(
-                "  r                        Auto-detect wallpaper from active daemon (in Step 1)"
+                "  Enter / Space            Activate option, toggle app, or apply theme"
                     .to_string(),
             );
         }
-        lines.push("  s / F2                   Open settings wizard".to_string());
-        lines.push("  q / Esc                  Quit".to_string());
+        lines.push(
+            "  Tab                      Toggle WCAG 2.1 Contrast / 16 ANSI table (in Preview)"
+                .to_string(),
+        );
+        lines.push(
+            "  x                        Toggle reload hook for selected app (in Apps)".to_string(),
+        );
+        if cfg!(feature = "registry") {
+            lines.push(
+                "  u                        Sync repositories and update installed rules (in Apps)"
+                    .to_string(),
+            );
+            lines.push(
+                "  d / Delete               Remove downloaded registry program files (in Apps)"
+                    .to_string(),
+            );
+        }
+        if cfg!(feature = "wallpaper") {
+            lines.push(
+                "  r                        Auto-detect wallpaper from active daemon (in Theme)"
+                    .to_string(),
+            );
+        }
+        lines.push("  s / F2                   Open compact System Settings modal".to_string());
+        lines.push("  ?                        Show keyboard shortcuts help overlay".to_string());
+        lines.push("  q / Esc                  Close modal or quit".to_string());
     }
 
     lines.join("\n")
