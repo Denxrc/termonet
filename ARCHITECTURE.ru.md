@@ -82,15 +82,15 @@ src/
 │   │   ├── mod.rs            # Типы настроек, validate(), детектор темной темы, save/load
 │   │   ├── toml.rs           # Комментированный TOML-сериализатор Schema v4
 │   │   └── tests.rs          # Модульные тесты схемы настроек и миграций
-│   ├── state.rs              # Персистентный кэш AppStateCache (~/.local/state/termonet/state.toml; CacheSource::Preset)
+│   ├── state.rs              # Персистентный кэш AppStateCache (~/.local/state/termonet/state.toml; CacheSource::Preset и last_seed_candidates)
 │   └── state_tests.rs        # Модульные тесты кэша состояния
 ├── core/                     # Чистый домен: типы цветов, квантование, палитры и пресеты (компилируется всегда)
 │   ├── mod.rs                # Реэкспорты ядра (подмодуль `image` за флагом `images`)
 │   ├── image.rs              # [feature = "images"] Загрузка картинок, извлечение 1-го кадра GIF/WebP, сжатие
 │   ├── image_tests.rs        # [feature = "images"] Тесты загрузки и сжатия изображений
-│   ├── color.rs              # RgbColor (zero-alloc HEX; `to_ratatui` за флагом `tui`), MaterialScheme, TerminalPalette
-│   ├── color_tests.rs        # Тесты цветовых пространств и контрастности WCAG
-│   ├── palette.rs            # SchemeVariant (9), PaletteOptions, GeneratedPalette (`from_seed_color*` всегда; `from_image_*` на `images`)
+│   ├── color.rs              # RgbColor (zero-alloc HEX, безусловный WCAG 2.1 luminance/contrast; `From<RgbColor> for ratatui::style::Color` на `tui`), WcagLevel, MaterialScheme, TerminalPalette
+│   ├── color_tests.rs        # Тесты цветовых пространств и контрастности WCAG 2.1
+│   ├── palette.rs            # SchemeVariant (9), PaletteOptions, GeneratedPalette (`from_seed_color*` всегда; `extract_seed_candidates` и `from_image_path_with_candidates` на `images`)
 │   ├── palette_tests.rs      # Тесты генерации палитр Material 3, контрастности и 16 ANSI-цветов
 │   ├── presets.rs            # 4 двухрежимных встроенных пресета, локальный TOML-загрузчик, FNV-1a отпечатки, валидация
 │   └── presets_tests.rs      # Тесты встроенных и локальных пресетов, алиасов и валидации имён
@@ -123,21 +123,22 @@ src/
 │   ├── backup_tests.rs       # Тесты создания бэкапов, атомарной записи и отката
 │   ├── engine/               # TemplateEngine (MiniJinja: `mod.rs`, `filters.rs`, `views.rs` с `is_dark`/`mode`, `tests.rs`)
 │   └── rules/                # Правила (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`, `tests.rs`, `patch*_tests.rs`)
-├── tui/                      # [feature = "tui"] Интерактивный терминальный интерфейс на Ratatui и Crossterm
-│   ├── mod.rs                # Цикл событий run_tui, опрос 50 мс и рендер нижней панели подсказок
+├── tui/                      # [feature = "tui"] Интерактивный TUI v2 на Ratatui и Crossterm
+│   ├── mod.rs                # Цикл событий run_tui, глобальная 1-строчная панель статуса/уведомлений, 80-col width-budgeted футер, глобальные модалки
 │   ├── terminal.rs           # RAII-обертка TerminalGuard (raw mode и alternate screen)
 │   ├── terminal_tests.rs     # Тесты управления терминалом и восстановления состояния
 │   ├── font.rs               # Битовый 5px шрифт PixelFont на полублоках Unicode (█, ▀, ▄)
 │   ├── font_tests.rs         # Тесты растеризации шрифта PixelFont
-│   ├── app/                  # Конечный автомат (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `tests.rs`)
-│   └── views/                # Модульные рендереры экранов
-│       ├── mod.rs            # Реэкспорты представлений
-│       ├── header.rs         # Адаптивная шапка с логотипом, вкладками шагов и бейджем монитора
-│       ├── palette.rs        # Seed-цвет, сетка ролей Material 3, 16 цветов ANSI, ввод пути/HEX
-│       ├── programs.rs       # Общий список программ/реестра, бейджи и модалка подтверждения
-│       ├── hooks.rs          # Список команд перезапуска с переключением
-│       ├── apply.rs          # Подтверждение применения, сводка и статус выполнения
-│       └── wizard/           # Мастер настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
+│   ├── app/                  # Конечный автомат (`mod.rs`, `types.rs`, `input.rs`, `theme.rs`, `settings_modal.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `tests.rs`)
+│   └── views/                # Модульные рендереры со скруглёнными карточками (`BorderType::Rounded`, `< 76` колонок — вертикальный стек)
+│       ├── mod.rs            # Реэкспорты представлений (`render_theme`, `render_preview`, `render_apps`, `render_apply`, `render_active_modal`, `render_header`, `render_wizard`)
+│       ├── header.rs         # Адаптивная шапка с логотипом, 4 вкладками (`1. Тема`..`4. Применить`) и бейджем монитора
+│       ├── theme.rs          # Шаг 1 (`1. Тема`): фокусируемые контролы (Режим, Источник, Монитор, Seed, Вариант, Контраст) + карточка активной палитры
+│       ├── preview.rs        # Шаг 2 (`2. Предпросмотр`): мокап терминала/кода/UI + аудит контраста WCAG 2.1 / таблица 16 ANSI (`Tab`)
+│       ├── programs.rs       # Шаг 3 (`3. Приложения`): чистый список локальных/установленных/реестровых программ + карточка деталей (`[[files]]`/`[[patches]]`, `x` для хука)
+│       ├── apply.rs          # Шаг 4 (`4. Применить`): сводка активной темы, вложенные `extra_targets` и статус выполнения
+│       ├── modals.rs         # Глобальный рендерер стека `ActiveModal` (`SourcePicker`, `VariantPicker`, `Settings`, `WallpaperInput`, `Confirm`, `Help`)
+│       └── wizard/           # Мастер первичной настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
 └── i18n/                     # Интернационализация и словари локализации
     ├── mod.rs                # Диспетчер get_translations
     ├── locales/              # Словари локализации (`mod.rs` — `Translations`, `en.rs`, `ru.rs`)
@@ -156,15 +157,15 @@ src/
 | `src/cli/parser.rs` | Строгая проверка CLI-флагов, 4-категорийная матрица конфликтов и feature-проверки | `parse_cli_args()`, `enum CliAction` (`ListPresets`, `Run`, ...) |
 | `src/cli/help.rs` | Форматирование справочных текстов `--help` и `--version` (EN/RU) | `format_version_string()`, `format_help_string()`, `print_help()` |
 | `src/cli/registry_cmd.rs` | CLI-команды реестра (`--install`, `--update-rules`, `--list-rules`, `--sync-repos`) | `execute_install_with_io()`, `execute_remove_rule_with_io()` |
-| `src/config/state.rs` | Кэширование обоев/цвета/пресета, параметров движка, темы, отпечатка правил и `last_registry_sync_at` | `struct AppStateCache`, `enum CacheSource` (`Wallpaper`, `Color`, `Preset`), `is_up_to_date_with_options()`, `save()` |
+| `src/config/state.rs` | Кэширование обоев/цвета/пресета, параметров движка, темы, отпечатка правил, `last_seed_candidates` и `last_registry_sync_at` | `struct AppStateCache` (`last_seed_candidates`, `cached_seed_candidates()`), `enum CacheSource` (`Wallpaper`, `Color`, `Preset`), `is_up_to_date_with_options()`, `save()` |
 | `src/config/mod.rs` | Реэкспорты модуля конфигурации (`AppPaths`, `AppConfig`, enum-ы) | Реэкспорты модуля |
 | `src/config/paths.rs` | Канонические директории XDG (`~/.config/termonet/`, `~/.local/state/termonet/`) и `~` | `struct AppPaths`, `presets_dir()`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
 | `src/config/settings/mod.rs` | Схема настроек (`v4`), `validate()`, миграции v1..v3 -> v4, `auto_update_rules`, детектор темной темы | `struct AppConfig` (`scheme_variant`, `contrast_level`, `preset`, ...), `Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend` |
 | `src/config/settings/toml.rs` | Сериализатор комментированного `config.toml` (Schema v4) | `to_commented_toml()` |
 | `src/core/mod.rs` | Реэкспорты доменного ядра (`GeneratedPalette`, `PaletteOptions`, `SchemeVariant`, `MaterialScheme`, `RgbColor`, `presets`) | Реэкспорты модуля |
 | `src/core/image.rs` | Загрузка изображений, извлечение первого кадра GIF/WebP, сжатие | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
-| `src/core/color.rs` | Zero-alloc сериализация RGB, 19-ролевая схема MD3, парсер HEX, палитра ANSI | `struct RgbColor`, `from_hex()`, `struct MaterialScheme`, `struct TerminalPalette` |
-| `src/core/palette.rs` | Извлечение цветов CAM16, квантование Celebi, 9 вариантов и контрастность MD3 + масштабирование ANSI 16 | `enum SchemeVariant`, `struct PaletteOptions`, `struct GeneratedPalette`, `from_seed_color_with_options()` |
+| `src/core/color.rs` | Zero-alloc сериализация RGB, безусловная математика WCAG 2.1, 19-ролевая схема MD3, парсер HEX, палитра ANSI | `struct RgbColor` (`relative_luminance`, `contrast_ratio`, `wcag_level`), `enum WcagLevel`, `from_hex()`, `struct MaterialScheme`, `struct TerminalPalette` |
+| `src/core/palette.rs` | Извлечение цветов CAM16, квантование Celebi, топ-5 seed-кандидатов, 9 вариантов и контрастность MD3 + масштабирование ANSI 16 | `enum SchemeVariant`, `struct PaletteOptions`, `struct GeneratedPalette`, `from_seed_color_with_options()`, `extract_seed_candidates()`, `from_image_path_with_candidates()` |
 | `src/core/presets.rs` | 4 встроенных двухрежимных пресета, загрузчик `~/.config/termonet/presets/*.toml` (`deny_unknown_fields`), FNV-1a отпечатки | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
 | `src/registry/mod.rs` | Координатор реестра, 7-дневное автообновление и реэкспорты операций | `struct RegistryService`, `trait RegistryOps` |
 | `src/registry/{repos,catalog,adopt,install,update}.rs` | Репозитории, каталог, перехват, установка v2 (`extra_templates`, кросс-пакетное владение, откат), удаление | `prepare_install()`, `commit_install()`, `remove_program()` |
@@ -182,17 +183,20 @@ src/
 | `src/template/backup.rs` | Защита конфигов: вечный `.original`, временный `.bak`, атомарная запись | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
 | `src/template/rules/` | Схема правил (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`) | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
 | `src/template/rules/safety.rs` | Контекст проверки путей, блокировка опасных `reload_cmd` и классификация хуков | `PathSafetyContext`, `check_target_path_safety()`, `classify_reload_cmd()` |
-| `src/tui/mod.rs` | Драйвер цикла событий TUI (опрос 50 мс) и рендер нижней панели подсказок (`tests.rs` рядом) | `run_tui()`, `render_footer()` |
+| `src/tui/mod.rs` | Драйвер цикла событий TUI v2, глобальная 1-строчная панель статуса/уведомлений, 80-col width-budgeted футер и глобальные модалки (`tests.rs` рядом) | `run_tui()`, `render_status_bar()`, `render_footer()` |
 | `src/tui/terminal.rs` | RAII-обертка для безопасного входа/выхода из raw mode и alternate screen | `struct TerminalGuard`, `struct TuiTerminal` |
 | `src/tui/font.rs` | Генератор 5px битового логотипа на полублоках Unicode (█, ▀, ▄) | `struct PixelFont`, `render()`, `termonet_banner()` |
-| `src/tui/app/` | Конечный автомат (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `tests.rs`) | `struct AppState`, `struct ConfirmModalState`, `enum Step`, `enum WizardStep`, `handle_key()` |
-| `src/tui/views/mod.rs` | Реэкспорты представлений TUI | `render_apply`, `render_header`, `render_hooks`, `render_palette`, `render_programs`, `render_wizard` |
-| `src/tui/views/header.rs` | Адаптивная шапка, вкладки шагов и индикатор активного монитора | `render_header()` |
-| `src/tui/views/palette.rs` | Seed-цвет, сетка Material 3, 16 цветов ANSI и модальное окно пути/HEX | `render_palette()` |
-| `src/tui/views/programs.rs` | Общий список программ/реестра, бейджи `(+N)`, модалки установки/удаления v2 | `render_programs()`, `render_confirm_modal()` |
-| `src/tui/views/hooks.rs` | Список команд перезапуска с чекбоксами | `render_hooks()` |
-| `src/tui/views/apply.rs` | Сводка перед записью (с вложенными `extra_targets`), подтверждение и статус | `render_apply()` |
-| `src/tui/views/wizard/` | Пошаговый мастер настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
+| `src/tui/app/` | Конечный автомат TUI v2 (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `tests.rs`) | `struct AppState`, `enum Step` (`Theme`, `Preview`, `Apps`, `Apply`), `enum ActiveModal`, `struct PalettePreviewSnapshot`, `enum WizardStep`, `handle_key()` |
+| `src/tui/app/theme.rs` | Контролы `1. Тема`, live-preview пикеры `SourcePicker`/`VariantPicker` с откатом без потерь по `Esc`, ленивый перебор топ-5 seed-кандидатов | `visible_theme_rows()`, `open_source_picker()`, `open_variant_picker()`, `cycle_seed_candidate()` |
+| `src/tui/app/settings_modal.rs` | Компактная модалка системных настроек (`s` / `F2`, 6 настроек `0..=5`) + 7-я строка (индекс 6) запуска мастера первичной настройки | `open_settings()`, `handle_settings_modal_key()`, `struct SettingsModalState` |
+| `src/tui/views/mod.rs` | Реэкспорты представлений TUI v2 | `render_apply`, `render_header`, `render_active_modal`, `render_preview`, `render_apps`, `render_theme`, `render_wizard` |
+| `src/tui/views/header.rs` | Адаптивная шапка, 4 вкладки (`1. Тема`..`4. Применить`) и индикатор активного монитора | `render_header()` |
+| `src/tui/views/theme.rs` | Шаг 1 (`1. Тема`): скруглённая карточка контролов + карточка активной палитры и полоса 16 ANSI (`< 76` кол. — вертикальный стек) | `render_theme()` |
+| `src/tui/views/preview.rs` | Шаг 2 (`2. Предпросмотр`): мокап терминала/кода Rust/UI + аудит контраста WCAG 2.1 / таблица 16 ANSI (`Tab`) | `render_preview()` |
+| `src/tui/views/programs.rs` | Шаг 3 (`3. Приложения`): чистый список локальных/установленных/реестровых программ + динамическая карточка деталей (`extra_targets`, `x` для хука) | `render_apps()` |
+| `src/tui/views/apply.rs` | Шаг 4 (`4. Применить`): сводка активной темы (с вложенными `extra_targets`), подтверждение и статус | `render_apply()` |
+| `src/tui/views/modals.rs` | Глобальный рендерер всех вариантов `ActiveModal` (`BorderType::Rounded`) поверх основных экранов и мастера | `render_active_modal()` |
+| `src/tui/views/wizard/` | Пошаговый мастер первичной настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
 | `src/i18n/mod.rs` | Диспетчер локализации | `get_translations(Language)` |
 | `src/i18n/locales/` | Словари для английского (`en.rs`) и русского (`ru.rs`) языков, `mod.rs` | `struct Translations` |
 
@@ -226,7 +230,7 @@ flowchart LR
 
 | Подсистема | Условие компиляции | Поведение при отключении |
 | :--- | :--- | :--- |
-| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image` и `GeneratedPalette::from_image_*` закрыты флагом `images`; `RgbColor::to_ratatui()` — флагом `tui`. | `RgbColor::from_hex()`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme` и `TerminalPalette` доступны всегда. |
+| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, `extract_seed_candidates` и `GeneratedPalette::from_image_*` закрыты флагом `images`; `From<RgbColor> for ratatui::style::Color` — флагом `tui`. | `RgbColor::from_hex()`, `RgbColor::{relative_luminance, contrast_ratio, wcag_level}`, `WcagLevel`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme` и `TerminalPalette` доступны всегда. |
 | **`wallpaper`** (`src/wallpaper/`) | Весь модуль в `src/lib.rs` закрыт флагом `wallpaper`; `wayland/` — `wayland`; `de.rs` — `de`; `FehProvider`/`NitrogenProvider` — `x11`. | `get_wallpaper_monitors()` возвращает `disabled_backend_error()` с именем отсутствующего флага; `query_auto_monitors()` корректно сообщает об ошибке, если не включён ни один из `wayland`/`x11`/`de`. |
 | **`registry`** (`src/registry/`) | Модуль в `src/lib.rs` открывается при `any(feature = "registry", feature = "tui")`; `client`, `RegistryService`, `sha256_hex` и CLI-команды реестра требуют `registry`. | Когда включён `tui` без `registry`, компилируются только `registry::types::{CatalogEntry, CatalogStatus}`, позволяя `AppState` отображать локальные программы без `ureq` и `sha2`. |
 | **`tui`** (`src/tui/`) | Весь модуль в `src/lib.rs` закрыт флагом `tui`; внутри `tui` операции реестра привязаны к `registry`, декодирование картинок — к `images`, опрос демонов — к `wallpaper`. | Запуск `termonet` без `-a`/`--toggle-theme`/`--theme` возвращает `tui_disabled_error()` (`TermonetError::Config`). Внутри `tui` отключённые опции выводят локализованный статус вместо ошибки сборки. |
@@ -297,18 +301,18 @@ flowchart TD
 
 ---
 
-### 3.2 Жизненный цикл интерактивного TUI и конечный автомат
+### 3.2 Жизненный цикл интерактивного TUI v2 и конечный автомат
 
-При запуске `termonet` без `-a`, `--toggle-theme` и `--theme` открывается интерактивный TUI-дашборд на `ratatui` и `crossterm`.
+При запуске `termonet` без headless-флагов (`-a`, `--toggle-theme`, `--theme`) открывается интерактивный 4-вкладочный дашборд **TUI v2** на `ratatui` (скруглённые карточки `BorderType::Rounded`, вертикальный стек при ширине `< 76` колонок, глобальная 1-строчная панель статуса/уведомлений и width-budgeted футер под 80 колонок) и `crossterm`.
 
 ```mermaid
 flowchart TD
     A["termonet (без headless-флагов)"] --> B["Инициализация TerminalGuard (Raw Mode, Alternate Screen)"]
-    B --> C["Загрузка AppConfig и правил"]
+    B --> C["Загрузка AppConfig, правил и стартовых seed-кандидатов"]
     C --> D{"Первый запуск или флаг -i?"}
     
-    D -- Да --> E["Инициализация AppState в режиме мастера (is_wizard = true)"]
-    D -- Нет --> F["Инициализация AppState в основном режиме (Step::Palette)"]
+    D -- Да --> E["Инициализация AppState в мастере первого запуска (is_wizard = true)"]
+    D -- Нет --> F["Инициализация AppState в основном режиме (Step::Theme)"]
     
     E --> G["Главный цикл событий (run_tui)"]
     F --> G
@@ -316,51 +320,54 @@ flowchart TD
     subgraph EventLoop ["Событийный цикл отрисовки"]
         G --> H["Опрос фонового mpsc-воркера и draw при needs_redraw"]
         H --> I{"Активен ли мастер?"}
-        I -- Да --> J["render_wizard (Язык, Тема, Сервер, Программы, Итог)"]
-        I -- Нет --> K["render_header + render_active_step + render_footer"]
+        I -- Да --> J["render_wizard + глобальный render_active_modal"]
+        I -- Нет --> K["render_header + опц. render_status_bar + Step::{Theme|Preview|Apps|Apply} + render_footer + глобальный render_active_modal"]
         
-        J --> L["crossterm::event::poll(50ms)"]
+        J --> L["crossterm::event::poll(250ms idle / 80ms worker)"]
         K --> L
         
-        L --> M{"Есть нажатие клавиши?"}
+        L --> M{"Нажатие клавиши или Resize?"}
         M -- Нет --> G
         M -- Да --> N["AppState::handle_key(KeyEvent)"]
         
-        N --> O{"Тип действия?"}
-        O -- Навигация --> P["Смена current_step или wizard_step"]
-        O -- Переключение --> Q["Чекбокс программы или хука в памяти"]
-        O -- Действие --> R["Переопределение обоев (r) / ввод пути или HEX (w/o)"]
-        O -- Применение --> S["Рендер + Бэкап + Инъекция + Фоновые хуки"]
+        N --> O{"ActiveModal или действие вкладки?"}
+        O -- Модалка --> P["Live preview / откат (Esc) / сохранение (Enter) / Settings"]
+        O -- Навигация --> Q["Смена Step::{Theme,Preview,Apps,Apply} или ThemeControlRow"]
+        O -- Приложения --> R["Переключение (Space/Enter), хук (x), обновление (u), удаление (d)"]
+        O -- Применение --> S["Рендер + Бэкап + Инъекция + Отвязанные хуки"]
         O -- Выход --> T["is_running = false"]
         
-        P --> G
-        Q --> G
-        R --> G
-        S --> G
+        P & Q & R & S --> G
     end
     
     T --> U["Drop TerminalGuard -> Восстановление терминала"]
     U --> V["Выход Ok(())"]
 ```
 
-#### Структура конечного автомата (`AppState`):
-- **`current_step`**: текущее окно верхней панели:
-  - `Step::Palette (0)`: seed-цвет, 19 ролей Material 3 и 16 цветов ANSI. При разных обоях на мониторах отображает переключаемые бейджи (`[● DP-1] [○ HDMI-A-1]`, перебор по `Tab` / `m`). По клавишам `w` / `o` открывает модальное окно, принимающее как путь к изображению, так и HEX-цвет (`#385e72`, `0x...`, `abc`); `r` заново опрашивает демон обоев.
-  - `Step::Programs (1)`: список программ с чекбоксами (`Пробел`) и метаданными правил.
-  - `Step::Hooks (2)`: список команд перезапуска с переключением активности (`Пробел`).
-  - `Step::Apply (3)`: сводка изменений. Нажатие `Enter` записывает палитры и импорты на диск, сохраняет выбор активного монитора и запускает включенные хуки в отвязанных фоновых потоках (`spawn_reload_hook_detached()`), чтобы интерфейс не зависал.
-  - Выход: на основном экране `q`, `Esc` и `Ctrl+C` завершают работу (`is_running = false`); внутри модальных окон или мастера настроек `Esc` отменяет ввод и откатывает несохраненные правки конфига.
-- **`is_wizard` и `wizard_step`**: пошаговый мастер настройки:
-  - `WizardStep::Language`: выбор русского или английского языка.
-  - `WizardStep::Appearance`: темная / светлая / системная тема и режим шрифта шапки (`pixel` / `standard`).
-  - `WizardStep::Environment`: выбор Wayland или X11 и бэкенда обоев (`EnvSubStep::ServerAndBackend`). Если на нескольких мониторах стоят разные обои, динамически вставляется подшаг `EnvSubStep::Monitors` (шаг 3.1) для выбора `primary_monitor`.
-  - `WizardStep::Programs`: выбор целевых программ.
-  - `WizardStep::Finish`: проверка настроек, выбор режима бэкапов и сохранение `config.toml`.
-- **`TerminalGuard` (RAII и panic-hook)**: `TerminalGuard::new()` устанавливает обработчик паник с флагом активности `TERMINAL_ACTIVE` (`AtomicBool`), а `Drop` вызывает ту же `restore_terminal_best_effort()` (выход из raw mode, возврат курсора, выход из alternate screen) при любом возврате ошибки или панике.
-- **Изоляция сессионных переопределений, graceful fallback `config.preset` и сохранение пресета в мастере**:
-  - `AppState` хранит превью-флаги CLI в изолированных сессионных полях (`active_preset`, `active_preset_hash`, `session_scheme_variant`, `session_contrast_level`, `session_create_backups`), доступных через `effective_palette_options()` и `effective_create_backups()`. Запуск TUI с `--variant`, `--contrast`, `--preset` или `--no-backup` никогда не протекает в `config.toml`, при этом обычное интерактивное сохранение TUI остаётся автоматическим.
-  - При старте TUI (`init_tui_palette_state`) битый или отсутствующий `config.preset` не роняет приложение, а выставляет `status_is_error = true` и откатывается к обоям/палитре по умолчанию; явный CLI-флаг `--preset <NAME>` при ошибке завершается немедленно с `Err`.
-  - В `complete_wizard_save()` изменение настроек, не затрагивающих обои (язык, тема), сохраняет `config.preset`, `active_preset` и `palette`; изменение бэкенда обоев или ручного пути сбрасывает пресет и перезагружает обои.
+#### Структура конечного автомата (`AppState` и `ActiveModal`):
+- **`current_step` (`Step`)**: 4 чистых рабочих пространства с переключением `←`/`→` (`h`/`l`) или прямым переходом `1`..`4`:
+  - `Step::Theme (0)` (`src/tui/views/theme.rs` и `src/tui/app/theme.rs`): фокусируемая карточка контролов (`ThemeControlRow::{Mode, Source, Monitor, Seed, Variant, Contrast}` — `Monitor` появляется при мультимониторности, а `Seed`/`Variant`/`Contrast` скрываются при активном статическом пресете) + карточка активной палитры (seed-цвет, сводка 19 ролей MD3 и полоса 16 ANSI-свотчей). При ширине `< 76` колонок карточки перестраиваются в вертикальный стек. Клавиша `r` запускает автоопределение обоев, а `Seed` поддерживает ленивое извлечение топ-5 кандидатов, если старый кэш содержал лишь 1 seed-цвет.
+  - `Step::Preview (1)` (`src/tui/views/preview.rs`): живой макет терминала, подсветки кода Rust и UI-элементов в паре с аудитом контраста **WCAG 2.1** (точные соотношения `21.0:1`, `12.4:1` и бейджи `[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`). Клавиша `Tab` переключает правую панель (`PreviewRightPane::{Contrast, AnsiTable}`) на полную таблицу 16 ANSI (HEX + RGB).
+  - `Step::Apps (2)` (`src/tui/views/programs.rs`, заменяет прежние `Programs` + `Hooks`): чистый список установленных, локальных и доступных `[↓]` программ реестра + динамическая карточка деталей с основным путём, дополнительными целями Block A (`[[files]]`/`[[patches]]`) и статусом хука перезапуска. `Space`/`Enter` включает или устанавливает, `x` переключает хук выбранного приложения, `u` обновляет правила реестра, `d`/`Delete` удаляет пакеты реестра.
+  - `Step::Apply (3)` (`src/tui/views/apply.rs`): сводка активной темы (источник, режим, вариант/контраст, список файлов с вложенными `extra_targets` и активные хуки). Нажатие `Enter` записывает палитры/импорты на диск, обновляет `state.toml` (включая `last_seed_candidates`) и запускает хуки в отвязанных фоновых потоках (`spawn_reload_hook_detached()`).
+- **Глобальный стек модальных окон `ActiveModal` (`src/tui/views/modals.rs`)**: рендерится глобально поверх **и основных вкладок, и мастера первого запуска** (`views::render_active_modal(frame, total_area, &state)`):
+  - `ActiveModal::SourcePicker(SourcePickerState)` и `ActiveModal::VariantPicker(VariantPickerState)`: при открытии снимают снимок `PalettePreviewSnapshot`. Навигация `↑`/`↓` (`k`/`j`) мгновенно обновляет превью интерфейса; `Enter` сохраняет выбор в `config.toml`; `Esc` восстанавливает `PalettePreviewSnapshot` **без единой записи на диск**.
+  - `ActiveModal::Settings(SettingsModalState)` (`s` / `F2`, `src/tui/app/settings_modal.rs`): компактная модалка недублируемых системных настроек (6 настроек с индексами `0..=5`: `Язык`, `Шрифт шапки`, `Дисплейный сервер`, `Бэкенд обоев`, `Бэкапы`, `Автообновление правил`) + 7-я строка (индекс 6: `Запустить мастер первичной настройки…`) для вызова полного мастера.
+  - `ActiveModal::WallpaperInput(WallpaperInputState)`: ввод пути к обоям или HEX-цвета (`#385e72`, `0x...`, `abc`).
+  - `ActiveModal::Confirm(ConfirmModalState)`: модалка подтверждения установки/обновления/удаления пакетов реестра (работает поверх `Step::Apps` и `WizardStep::Finish`; для жёлтых хуков фокус по умолчанию на «Отмена»).
+  - `ActiveModal::Help` (`?`): справочное окно всех горячих клавиш.
+- **Глобальный хром (`src/tui/mod.rs`)**:
+  - **1-строчная панель статуса / уведомлений (`render_status_bar`)**: динамически занимает 1 строку сразу под шапкой при наличии `status_message` или `registry_notice` (`✔` статус, `✗` ошибка, `⚠` уведомление реестра).
+  - **Width-budgeted футер под 80 колонок (`render_footer`)**: приоритизированные контекстные подсказки клавиш, которые корректно отбрасывают второстепенные пункты на узких терминалах без переносов и обрезки.
+- **`is_wizard` и `wizard_step` (мастер первого запуска)**: предназначен для первичной настройки (отсутствующий `config.toml`, флаг `-i`/`--wizard` или запуск из 7-й строки (индекс 6) `Settings`): `WizardStep::{Language, Appearance, Environment (ServerAndBackend / Monitors), Programs, Finish}`.
+- **`TerminalGuard` (RAII и panic-hook)**: `TerminalGuard::new()` устанавливает обработчик паник с флагом активности `TERMINAL_ACTIVE` (`AtomicBool`), а `Drop` вызывает `restore_terminal_best_effort()` при любом возврате ошибки или панике.
+- **Единый контракт взаимодействия и персистентности TUI**:
+  - **Немедленное сохранение (`save_config_target()`)**: `Mode` и `Contrast` на вкладке `1. Тема`, подтверждённый выбор в `SourcePicker`/`VariantPicker`, ручной ввод пути к файлу обоев, автоопределение обоев по `r`, все 6 строк настроек (`0..=5`) в `SettingsModal`, а также коммиты установки/удаления из реестра сразу сохраняются в `config.toml`.
+  - **Сохранение при применении (`4. Применить`, `apply_theme()`)**: переключение монитора (`primary_monitor`) и включение/отключение программ на `3. Приложения` (`enabled_programs`) записываются в `config.toml` при применении темы.
+  - **Только в памяти текущей сессии**: переключение хука перезапуска на `3. Приложения` (`x`, `ProgramItem::hook_enabled`) действует только для текущего применения и не изменяет `config.toml`.
+  - **Откат live-preview без потерь**: открытие `SourcePicker` или `VariantPicker` сохраняет состояние палитры/источника/сессии в `PalettePreviewSnapshot`; `Esc` восстанавливает все поля без записи на диск.
+  - **Изоляция сессионных переопределений CLI**: превью-флаги CLI (`--variant`, `--contrast`, `--preset`, `--no-backup`) хранятся в сессионных полях (`active_preset`, `active_preset_hash`, `session_scheme_variant`, `session_contrast_level`, `session_create_backups`) и читаются через `effective_palette_options()` и `effective_create_backups()`. Явное подтверждение нового значения в TUI очищает соответствующий сессионный оверрайд и сохраняет выбор пользователя в `config.toml`.
+  - **Graceful fallback пресета и сохранение в мастере**: при старте TUI (`init_tui_palette_state`) битый или отсутствующий `config.preset` выставляет `status_is_error = true` и откатывается к обоям/палитре по умолчанию (тогда как CLI `--preset <NAME>` завершается с `Err`). В `complete_wizard_save()` изменение настроек, не затрагивающих обои, сохраняет `config.preset` и `palette`, а смена бэкенда обоев или ручного пути сбрасывает пресет и перезагружает обои.
 
 ---
 
@@ -446,6 +453,8 @@ flowchart LR
 - **Масштабирование ANSI 16 по контрасту и монохрому**:
   - `Monochrome` обнуляет хрому (`0.0`) во всех 16 слотах ANSI; `Neutral` ограничивает хрому диапазоном `4.0..=14.0`; остальные варианты — `16.0..=36.0`.
   - Непрерывный `contrast_level` сдвигает тона тёмного терминала вверх (`+contrast * 12 / 8 / 10 / 3`), а светлого — вниз (`-contrast * 14 / 12 / 8 / 10`) в пределах безопасных границ читаемости.
+- **Топ-5 seed-кандидатов обоев (`extract_seed_candidates` и `from_image_path_with_candidates`)**: под `#[cfg(feature = "images")]` метод `GeneratedPalette::extract_seed_candidates()` запускает `QuantizerCelebi::quantize` + `Score::score(..., Some(5), ...)` и возвращает до 5 уникальных кандидатов `MaterialRgb` с гарантией, что индекс `0` совпадает с `extract_best_seed()` (приоритет первого яркого кандидата с `HCT chroma >= 25.0`). `from_image_path_with_candidates()` декодирует изображение за один проход и возвращает `(GeneratedPalette, Vec<RgbColor>)` для перебора в TUI v2 и кэширования в `state.toml`.
+- **Безусловная математика контраста WCAG 2.1 (`src/core/color.rs`)**: компилируется всегда (включая `--no-default-features`). Методы `RgbColor::relative_luminance()`, `RgbColor::contrast_ratio(other)` и `RgbColor::wcag_level(other)` реализуют стандарт W3C WCAG 2.1, возвращая `WcagLevel::{Aaa (>= 7.0), Aa (>= 4.5), AaLarge (>= 3.0), Fail (< 3.0)}` и компактные бейджи (`AAA`, `AA`, `AA-L`, `LOW`).
 
 #### Встроенные и локальные двухрежимные пресеты (`src/core/presets.rs`):
 - **4 встроенных двухрежимных пресета**: `catppuccin` (Mocha/Latte; алиасы `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `nord` (Polar Night/Snow Storm; алиасы `nord-dark`, `nord-light`), `gruvbox` (Dark/Light Medium; алиасы `gruvbox-dark`, `gruvbox-light`) и `tokyo-night` (Night/Day; алиасы `tokyonight`, `tokyo_night`, `tokyo-night-day`). Каждый задаёт полные `dark`, `light`, `terminal` и `terminal_light`.
@@ -618,6 +627,7 @@ flowchart TD
 * `last_is_dark`,
 * `last_config_fingerprint` (детерминированный хэш от отсортированного списка `enabled_programs`, версий/содержимого правил и шаблонов),
 * `last_scheme_variant` и `last_contrast_level` (для динамических источников `CacheSource::Wallpaper` и `CacheSource::Color`),
+* `last_seed_candidates` (до 5 HEX-кандидатов, возвращаемых через `cached_seed_candidates()` для мгновенного старта TUI v2 без повторного декодирования обоев),
 * `last_preset` и `last_preset_fingerprint` (для `CacheSource::Preset { name, fingerprint }`: `"builtin:<id>:v1"` или `"local:<id>:<fnv1a>"`).
 
 Если изменились источник (обои / HEX-цвет / пресет или содержимое локального TOML-пресета), `scheme_variant`, `contrast_level` (сравнение в милли-единицах), режим темы или набор программ/шаблонов — `is_up_to_date_with_options()` возвращает `false`. Флаг `-f` / `--force` принудительно обходит проверку кэша.
@@ -639,7 +649,7 @@ flowchart TD
    - **Санитизация идентификаторов и имён файлов**: все ID и пути проходят `validate_program_id()`, `sanitize_relative_repo_path()` и `sanitize_single_filename()` (запрещены `.`, `..`, `/`, `\`, NUL, `%`, `?`, `#` и управляющие символы).
    - **Registry v2 (`schema_version` 1 | 2) и pre-flight валидация**: `RegistryManifest` поддерживает `schema_version` `1` (требует верхнеуровневые `template` и `template_sha256`) и `2` (опциональный основной шаблон и `extra_templates: Vec<RegistryTemplateAsset>`). `prepare_install()` проверяет `min_termonet_version`, загружает ассеты в память, сверяет SHA-256 без учёта регистра, проверяет наличие всех шаблонов из `referenced_extra_template_names()`, валидирует MiniJinja (`SemiStrict`, включая встроенный `content` и значения `patch.set` через `validate_toml_value_jinja()`), проверяет `PathSafetyContext` по всем путям основного, `[[files]]` и `[[patches]]` блоков и классифицирует `reload_cmd` (`HookTrustLevel::Red` блокируется глобально).
    - **Блокировки, кросс-пакетное владение и многофайловый откат**: изменения `installed.toml` и `state.toml` сериализуются через `flock` (`.toml.lock`, таймаут 5с), повреждённый `installed.toml` возвращает явную ошибку. `commit_install()` гарантирует эксклюзивное владение именами файлов внутри `templates/` между всеми установленными пакетами, удаляет устаревшие шаблоны предыдущей версии обновляемого пакета и ведёт журнал многофайлового отката (правила, шаблоны, `extra_templates`, `installed.toml`), а `remove_program()` использует аналогичный откат при удалении.
-   - **Universal Install Guard и жёлтые предупреждения**: CLI (`--install` с `PreviewFileTarget`/`PreviewPatchTarget`, `--update-rules` со `skipped_hook_changed`), `Step::Programs` (бейджи `(+N)` и модалки v2), `Step::Apply` (`extra_targets`) и `WizardStep::Finish` выводят `output_path`, `target_config`, дополнительные файлы/патчи, `reload_cmd` и конфликты; для нестандартных хуков (`Yellow`) и обновлений с изменённым хуком фокус модального окна TUI по умолчанию устанавливается на **Отмена**.
+   - **Universal Install Guard и жёлтые предупреждения**: CLI (`--install` с `PreviewFileTarget`/`PreviewPatchTarget`, `--update-rules` со `skipped_hook_changed`), `Step::Apps` (бейджи `(+N)`, карточка деталей и модалки v2), `Step::Apply` (`extra_targets`) и `WizardStep::Finish` выводят `output_path`, `target_config`, дополнительные файлы/патчи, `reload_cmd` и конфликты; для нестандартных хуков (`Yellow`) и обновлений с изменённым хуком фокус модального окна TUI по умолчанию устанавливается на **Отмена**.
 8. **Стабильность схемы конфигурации и матрицы фич**: отключение любого подмножества флагов Cargo не должно ломать совместимость `config.toml` / `state.toml` или приводить к паникам и тихим пропускам. `AppConfig` и его enum-ы всегда доступны под `--no-default-features`, вызов отключённого CLI-флага или бэкенда обоев возвращает явный `TermonetError::Config` / `TermonetError::WallpaperNotFound` с указанием недостающего флага, а `--version` выводит точное состояние `+`/`-` всех 7 флагов.
 
 ---

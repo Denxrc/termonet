@@ -77,12 +77,12 @@ src/
 │   ├── mod.rs                # Public config re-exports
 │   ├── paths.rs              # AppPaths: XDG dirs (presets/, repos/, registry_cache/, installed.toml) and ~ expansion
 │   ├── settings/             # AppConfig schema (v4), validate(), v1..v3 -> v4 migrations (`mod.rs`), commented TOML (`toml.rs`)
-│   └── state.rs              # AppStateCache persistence (~/.local/state/termonet/state.toml; CacheSource::Preset & engine options)
+│   └── state.rs              # AppStateCache persistence (~/.local/state/termonet/state.toml; CacheSource::Preset, engine options & last_seed_candidates)
 ├── core/                     # Pure domain: color types, quantization, palette math, and presets (always compiled)
 │   ├── mod.rs                # Core module re-exports (gates `image` on `images`)
 │   ├── image.rs              # [feature = "images"] Image loading, animated GIF/WebP frame-0, downscaling
-│   ├── color.rs              # RgbColor (zero-alloc hex; `to_ratatui` gated on `tui`), MaterialScheme, TerminalPalette
-│   ├── palette.rs            # SchemeVariant (9), PaletteOptions, GeneratedPalette (`from_seed_color*` always; `from_image_*` on `images`)
+│   ├── color.rs              # RgbColor (zero-alloc hex, unconditional WCAG 2.1 luminance/contrast; `From<RgbColor> for ratatui::style::Color` on `tui`), WcagLevel, MaterialScheme, TerminalPalette
+│   ├── palette.rs            # SchemeVariant (9), PaletteOptions, GeneratedPalette (`from_seed_color*` always; `extract_seed_candidates` & `from_image_path_with_candidates` on `images`)
 │   └── presets.rs            # 4 dual-mode built-in presets, local TOML partial-override loader, FNV-1a fingerprinting, name validation
 ├── registry/                 # [any(feature = "registry", feature = "tui")] External apps registry
 │   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, RegistryPaths
@@ -106,19 +106,20 @@ src/
 │   ├── backup.rs             # Master backup (.original), safety backup (.bak), and safe_write
 │   ├── engine/               # TemplateEngine (`mod.rs`), `filters.rs`, and lazy PaletteContextObject (`views.rs`: `is_dark`/`mode`)
 │   └── rules/                # ProgramRule (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`
-├── tui/                      # [feature = "tui"] Interactive terminal interface built with Ratatui & Crossterm
-│   ├── mod.rs                # run_tui event loop driver, 50ms polling, and footer rendering
+├── tui/                      # [feature = "tui"] Interactive TUI v2 built with Ratatui & Crossterm
+│   ├── mod.rs                # run_tui event loop, global 1-line status/toast bar, 80-col width-budgeted footer, global modal overlay
 │   ├── terminal.rs           # TerminalGuard RAII wrapper (raw mode and alternate screen)
 │   ├── font.rs               # PixelFont bitmap font rendered using Unicode half-blocks (█, ▀, ▄)
-│   ├── app/                  # AppState (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`)
-│   └── views/                # Modular view renderers
-│       ├── mod.rs            # Views re-exports
-│       ├── header.rs         # Responsive header logo, navigation tabs, and monitor badge
-│       ├── palette.rs        # Seed color, Material 3 role grid, ANSI 16 palette, manual path dialog
-│       ├── programs.rs       # Unified installed/remote/local program list & confirmation modals
-│       ├── hooks.rs          # Checkable reload hook commands
-│       ├── apply.rs          # Apply confirmation, execution summary, and live status
-│       └── wizard/           # Onboarding wizard (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
+│   ├── app/                  # AppState (`mod.rs`, `types.rs`, `input.rs`, `theme.rs`, `settings_modal.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`)
+│   └── views/                # Modular rounded-card view renderers (`BorderType::Rounded`, `< 76` col vertical stacking)
+│       ├── mod.rs            # Views re-exports (`render_theme`, `render_preview`, `render_apps`, `render_apply`, `render_active_modal`, `render_header`, `render_wizard`)
+│       ├── header.rs         # Responsive header logo, 4 workspace tabs (`1. Theme`..`4. Apply`), and monitor badge
+│       ├── theme.rs          # Step 1 (`1. Theme`): focusable controls (Mode, Source, Monitor, Seed, Variant, Contrast) + Active Palette card
+│       ├── preview.rs        # Step 2 (`2. Preview`): live terminal/code/UI mockup + WCAG 2.1 contrast audit / 16 ANSI HEX+RGB table (`Tab`)
+│       ├── programs.rs       # Step 3 (`3. Apps`): clean installed/remote/local list + dynamic Details card (`[[files]]`/`[[patches]]`, `x` hook toggle)
+│       ├── apply.rs          # Step 4 (`4. Apply`): active theme summary, indented `extra_targets`, and execution status
+│       ├── modals.rs         # Global `ActiveModal` overlay renderer (`SourcePicker`, `VariantPicker`, `Settings`, `WallpaperInput`, `Confirm`, `Help`)
+│       └── wizard/           # First-run onboarding wizard (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
 └── i18n/                     # Internationalization and localization catalogs
     ├── mod.rs                # get_translations lookup function
     └── locales/              # Translations struct (`mod.rs`) with `en.rs` and `ru.rs` string catalogs
@@ -136,14 +137,14 @@ src/
 | `src/cli/parser.rs` | Strict CLI flag validation, 4-category conflict matrix, and dispatch action construction | `parse_cli_args()`, `enum CliAction` (`ListPresets`, `Run`, ...) |
 | `src/cli/help.rs` | Feature-aware `--help` and `--version` formatting | `format_version_string()`, `format_help_string()`, `print_help()` |
 | `src/cli/registry_cmd.rs` | CLI registry command execution (`--install`, `--update-rules`, `--list-rules`, `--sync-repos`) | `execute_install_with_io()`, `execute_remove_rule_with_io()` |
-| `src/config/state.rs` | Tracks last-applied wallpaper/color/preset, engine options, config fingerprint, and `last_registry_sync_at` | `struct AppStateCache`, `enum CacheSource` (`Wallpaper`, `Color`, `Preset`), `is_up_to_date_with_options()`, `save()` |
+| `src/config/state.rs` | Tracks last-applied wallpaper/color/preset, engine options, config fingerprint, `last_seed_candidates`, and `last_registry_sync_at` | `struct AppStateCache` (`last_seed_candidates`, `cached_seed_candidates()`), `enum CacheSource` (`Wallpaper`, `Color`, `Preset`), `is_up_to_date_with_options()`, `save()` |
 | `src/config/mod.rs` | Config module re-exports (`AppPaths`, `AppConfig`, enums) | Module re-exports |
 | `src/config/paths.rs` | Canonical XDG directories (`~/.config/termonet/`, `~/.local/state/termonet/`) and tilde expansion | `struct AppPaths`, `presets_dir()`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
 | `src/config/settings/mod.rs` | Configuration schema (`v4`), `validate()`, v1..v3 -> v4 migrations, load/save (`toml.rs` renders commented TOML) | `struct AppConfig` (`scheme_variant`, `contrast_level`, `preset`, ...), `Language`, `TuiTheme`, `DisplayServer`, `WallpaperBackend` |
 | `src/core/mod.rs` | Core module re-exports (`GeneratedPalette`, `PaletteOptions`, `SchemeVariant`, `MaterialScheme`, `RgbColor`, `presets`) | Module re-exports |
 | `src/core/image.rs` | High-performance image loading, animated first-frame extraction (GIF/WebP), downscaling | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
-| `src/core/color.rs` | Zero-allocation RGB serialization, 19-role MD3 semantic scheme, ANSI terminal palette | `struct RgbColor`, `struct MaterialScheme` (19 roles), `struct TerminalPalette` |
-| `src/core/palette.rs` | Material You CAM16 extraction, Celebi quantization, 9-variant/contrast MD3 & ANSI 16 scaling | `enum SchemeVariant`, `struct PaletteOptions`, `struct GeneratedPalette`, `from_seed_color_with_options()` |
+| `src/core/color.rs` | Zero-allocation RGB serialization, unconditional WCAG 2.1 luminance/contrast math, 19-role MD3 scheme, ANSI palette | `struct RgbColor` (`relative_luminance`, `contrast_ratio`, `wcag_level`), `enum WcagLevel`, `struct MaterialScheme`, `struct TerminalPalette` |
+| `src/core/palette.rs` | Material You CAM16 extraction, Celebi quantization, top-5 seed candidates, 9-variant/contrast MD3 & ANSI 16 scaling | `enum SchemeVariant`, `struct PaletteOptions`, `struct GeneratedPalette`, `from_seed_color_with_options()`, `extract_seed_candidates()`, `from_image_path_with_candidates()` |
 | `src/core/presets.rs` | 4 built-in dual-mode presets, local `~/.config/termonet/presets/*.toml` loader (`deny_unknown_fields`), FNV-1a fingerprinting | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
 | `src/registry/mod.rs` | Transactional install/update/remove coordinator (`repos.rs`, `catalog.rs`, `adopt.rs`) | `struct RegistryService`, `trait RegistryOps`, `RegistryPaths` |
 | `src/registry/install.rs` | Package preparation, SHA-256/safety validation, cross-package template ownership, atomic commit & rollback | `prepare_install()`, `commit_install()`, `install_programs()` |
@@ -162,17 +163,20 @@ src/
 | `src/template/backup.rs` | Non-destructive file protection: immutable master `.original`, temporary `.bak`, atomic write | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
 | `src/template/rules/mod.rs` | Rule schema (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs` | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
 | `src/template/rules/safety.rs` | Batch path containment context, dangerous `reload_cmd` blocker, hook trust classification | `PathSafetyContext`, `check_target_path_safety()`, `classify_reload_cmd()` |
-| `src/tui/mod.rs` | Terminal UI event loop driver, 50ms polling, and footer status rendering (`tests.rs` alongside) | `run_tui()`, `render_footer()` |
+| `src/tui/mod.rs` | TUI v2 event loop driver, global 1-line status/toast bar, 80-col width-budgeted footer, global modal overlay (`tests.rs` alongside) | `run_tui()`, `render_status_bar()`, `render_footer()` |
 | `src/tui/terminal.rs` | RAII lifecycle guard managing alternate screen buffer and raw mode enter/exit | `struct TerminalGuard`, `struct TuiTerminal` |
 | `src/tui/font.rs` | 5px bitmap header logo generator rendered via Unicode half-blocks (█, ▀, ▄) | `struct PixelFont`, `render()`, `termonet_banner()` |
-| `src/tui/app/mod.rs` | Central TUI state machine (`types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`) | `struct AppState`, `struct ConfirmModalState`, `enum Step`, `enum WizardStep`, `handle_key()` |
-| `src/tui/views/mod.rs` | View re-exports | `render_apply`, `render_header`, `render_hooks`, `render_palette`, `render_programs`, `render_wizard` |
-| `src/tui/views/header.rs` | Responsive header logo, navigation tabs, and monitor badge | `render_header()` |
-| `src/tui/views/palette.rs` | Seed color, Material 3 role grid, ANSI 16 palette, manual path dialog | `render_palette()` |
-| `src/tui/views/programs.rs` | Unified installed/remote/local list, `(+N)` extra target badges, v2 install/remove modals | `render_programs()`, `render_confirm_modal()` |
-| `src/tui/views/hooks.rs` | Checkable reload hook commands list | `render_hooks()` |
-| `src/tui/views/apply.rs` | Apply confirmation, indented `extra_targets` summary, and live status feedback | `render_apply()` |
-| `src/tui/views/wizard/mod.rs` | Onboarding wizard shell (`intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
+| `src/tui/app/mod.rs` | Central TUI v2 state machine (`types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`) | `struct AppState`, `enum Step` (`Theme`, `Preview`, `Apps`, `Apply`), `enum ActiveModal`, `struct PalettePreviewSnapshot`, `enum WizardStep`, `handle_key()` |
+| `src/tui/app/theme.rs` | `1. Theme` control rows, live-preview `SourcePicker`/`VariantPicker` commit & lossless `Esc` rollback, lazy top-5 seed candidate cycling | `visible_theme_rows()`, `open_source_picker()`, `open_variant_picker()`, `cycle_seed_candidate()` |
+| `src/tui/app/settings_modal.rs` | Compact 6-row non-duplicated system settings modal (`s` / `F2`) + row 6 launch of full First-Run Setup Wizard | `open_settings()`, `handle_settings_modal_key()`, `struct SettingsModalState` |
+| `src/tui/views/mod.rs` | View re-exports | `render_apply`, `render_header`, `render_active_modal`, `render_preview`, `render_apps`, `render_theme`, `render_wizard` |
+| `src/tui/views/header.rs` | Responsive header logo, 4 workspace tabs (`1. Theme`..`4. Apply`), and monitor badge | `render_header()` |
+| `src/tui/views/theme.rs` | Step 1 (`1. Theme`): rounded Controls card + Active Palette card & 16 ANSI strip (`< 76` col vertical stack) | `render_theme()` |
+| `src/tui/views/preview.rs` | Step 2 (`2. Preview`): terminal/Rust code/UI mockup + WCAG 2.1 contrast audit / 16 ANSI table (`Tab`) | `render_preview()` |
+| `src/tui/views/programs.rs` | Step 3 (`3. Apps`): clean installed/remote/local list + dynamic Details card (`extra_targets`, `x` reload hook toggle) | `render_apps()` |
+| `src/tui/views/apply.rs` | Step 4 (`4. Apply`): active theme summary, indented `extra_targets`, and execution status | `render_apply()` |
+| `src/tui/views/modals.rs` | Global `BorderType::Rounded` overlay renderer for all `ActiveModal` variants (over main views and Wizard) | `render_active_modal()` |
+| `src/tui/views/wizard/mod.rs` | First-run onboarding wizard shell (`intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
 | `src/i18n/mod.rs` | Translation catalog dispatcher | `get_translations(Language)` |
 | `src/i18n/locales/mod.rs` | Localization schema (`mod.rs`) with English (`en.rs`) and Russian (`ru.rs`) catalogs | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
 
@@ -206,7 +210,7 @@ flowchart LR
 
 | Subsystem | Compile-Time Gate | Behavior When Disabled |
 | :--- | :--- | :--- |
-| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, and `GeneratedPalette::from_image_*` are gated on `images`; `RgbColor::to_ratatui()` is gated on `tui`. | `RgbColor::from_hex()`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme`, and `TerminalPalette` remain always available. |
+| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, `extract_seed_candidates`, and `GeneratedPalette::from_image_*` are gated on `images`; `From<RgbColor> for ratatui::style::Color` is gated on `tui`. | `RgbColor::from_hex()`, `RgbColor::{relative_luminance, contrast_ratio, wcag_level}`, `WcagLevel`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme`, and `TerminalPalette` remain always available. |
 | **`wallpaper`** (`src/wallpaper/`) | Whole module in `src/lib.rs` is gated on `wallpaper`; `wayland/` on `wayland`; `de.rs` on `de`; `FehProvider`/`NitrogenProvider` on `x11`. | `get_wallpaper_monitors()` returns `disabled_backend_error()` naming the missing feature when a gated backend is requested; `query_auto_monitors()` fails cleanly if none of `wayland`/`x11`/`de` are compiled. |
 | **`registry`** (`src/registry/`) | Module in `src/lib.rs` is gated on `any(feature = "registry", feature = "tui")`; `client`, `RegistryService`, `sha256_hex`, and CLI subcommands require `registry`. | When only `tui` is enabled without `registry`, `registry::types::{CatalogEntry, CatalogStatus}` compile so `AppState` renders local/installed programs without pulling `ureq` or `sha2`. |
 | **`tui`** (`src/tui/`) | Whole module in `src/lib.rs` is gated on `tui`; inside `tui`, registry actions/catalog sync are gated on `registry`, image decoding on `images`, and daemon probing on `wallpaper`. | Running `termonet` without `-a`/`--toggle-theme`/`--theme` returns `tui_disabled_error()` (`TermonetError::Config`). Inside `tui`, missing optional features surface localized status errors instead of failing to compile. |
@@ -277,18 +281,18 @@ flowchart TD
 
 ---
 
-### 3.2 Interactive TUI Lifecycle & State Machine
+### 3.2 Interactive TUI v2 Lifecycle & State Machine
 
-The interactive TUI mode is invoked when running `termonet` without `-a`. It provides a responsive, keyboard-driven terminal dashboard built on `ratatui` and `crossterm`.
+The interactive TUI v2 mode is invoked when running `termonet` without headless flags (`-a`, `--toggle-theme`, `--theme`). It provides a responsive, keyboard-driven 4-workspace dashboard built on `ratatui` (`BorderType::Rounded` Material-inspired cards, `< 76` column vertical stacking, global 1-line status/toast bar, and 80-col width-budgeted footer) and `crossterm`.
 
 ```mermaid
 flowchart TD
-    A["termonet (without -a)"] --> B["Initialize TerminalGuard (Raw Mode, Alternate Screen)"]
-    B --> C["Load AppConfig & Rules"]
+    A["termonet (without headless flags)"] --> B["Initialize TerminalGuard (Raw Mode, Alternate Screen)"]
+    B --> C["Load AppConfig, Rules & Startup Seed Candidates"]
     C --> D{"First run or -i flag?"}
     
-    D -- Yes --> E["Initialize AppState in Wizard Mode (is_wizard = true)"]
-    D -- No --> F["Initialize AppState in Normal Mode (Step::Palette)"]
+    D -- Yes --> E["Initialize AppState in First-Run Wizard (is_wizard = true)"]
+    D -- No --> F["Initialize AppState in Main Mode (Step::Theme)"]
     
     E --> G["Main Event Loop (run_tui)"]
     F --> G
@@ -296,8 +300,8 @@ flowchart TD
     subgraph EventLoop ["Event-Driven Render & Poll Loop"]
         G --> H["Poll background mpsc registry worker & draw only when needs_redraw"]
         H --> I{"is_wizard active?"}
-        I -- Yes --> J["render_wizard (Language, Appearance, Server, Programs)"]
-        I -- No --> K["render_header + render_active_step + render_footer"]
+        I -- Yes --> J["render_wizard + global render_active_modal"]
+        I -- No --> K["render_header + optional render_status_bar + Step::{Theme|Preview|Apps|Apply} + render_footer + global render_active_modal"]
         
         J --> L["crossterm::event::poll(250ms idle / 80ms worker)"]
         K --> L
@@ -306,41 +310,44 @@ flowchart TD
         M -- No --> G
         M -- Yes --> N["AppState::handle_key(KeyEvent)"]
         
-        N --> O{"Key Type?"}
-        O -- Navigation --> P["Update current_step or wizard_step"]
-        O -- Toggle --> Q["Toggle program / hook checkbox in state"]
-        O -- Action --> R["Trigger wallpaper re-detection (r) / path prompt (w)"]
-        O -- Apply --> S["Execute Apply Batch (Render + Backup + Inject + Hooks)"]
+        N --> O{"ActiveModal or View Action?"}
+        O -- Modal --> P["Live preview / rollback (Esc) / commit (Enter) / Settings toggle"]
+        O -- Navigation --> Q["Switch Step::{Theme,Preview,Apps,Apply} or ThemeControlRow"]
+        O -- Apps --> R["Toggle app (Space/Enter), hook (x), update (u), remove (d)"]
+        O -- Apply --> S["Execute Apply Batch (Render + Backup + Inject + Detached Hooks)"]
         O -- Quit --> T["Set is_running = false"]
         
-        P --> G
-        Q --> G
-        R --> G
-        S --> G
+        P & Q & R & S --> G
     end
     
     T --> U["Drop TerminalGuard -> Restore Terminal (Normal Screen, Leave Raw Mode)"]
     U --> V["Exit Ok(())"]
 ```
 
-#### State Machine Layout (`AppState`):
-- **`current_step`**: Enum representing active top-level view:
-  - `Step::Palette (0)`: Displays seed color, Material 3 semantic roles, and ANSI 16 terminal palette. Displays active multi-monitor pills (`[● DP-1] [○ HDMI-A-1]`) with live in-memory display cycling (`Tab` / `m`). Pressing `w` or `o` opens the modal input dialog accepting either a wallpaper image path or a HEX color (`#385e72`, `0x...`, `abc`); `r` triggers daemon auto-detection.
-  - `Step::Programs (1)`: Lists target applications with enable/disable checkboxes (`Space`) and template/rule paths.
-  - `Step::Hooks (2)`: Lists target reload commands with enable/disable toggles (`Space`).
-  - `Step::Apply (3)`: Execution summary screen. Pressing `Enter` commits changes to disk, persists any display switch, and launches enabled reload hooks in detached background threads (`spawn_reload_hook_detached()`) so the TUI never stalls.
-  - Exiting: pressing `q`, `Esc`, or `Ctrl+C` on the main screen sets `is_running = false` (whereas inside modals or the settings wizard, `Esc` cancels and rolls back unsaved edits).
-- **`is_wizard` & `wizard_step`**: Onboarding wizard state machine:
-  - `WizardStep::Language`: Select Russian or English interface.
-  - `WizardStep::Appearance`: Select Dark, Light, or System luminance theme.
-  - `WizardStep::Environment`: Select Wayland vs X11 and wallpaper backend daemon (`EnvSubStep::ServerAndBackend`). When multiple connected outputs have divergent active wallpapers, contextually inserts `EnvSubStep::Monitors` (Step 3.1) to pick the primary display.
-  - `WizardStep::Programs`: Select default programs to theme.
-  - `WizardStep::Finish`: Review settings and write initial `config.toml`.
-- **`TerminalGuard` (RAII & Panic Safety)**: `TerminalGuard::new()` installs a process-wide panic hook scoped by `TERMINAL_ACTIVE` (`AtomicBool`) and `Drop` invokes the same `restore_terminal_best_effort()` teardown (raw mode disable, cursor show, alternate screen leave) on early returns or panics.
-- **Session Override Isolation, Graceful Preset Fallback & Wizard Preservation**:
-  - `AppState` isolates CLI preview flags in session-only fields (`active_preset`, `active_preset_hash`, `session_scheme_variant`, `session_contrast_level`, `session_create_backups`) accessed via `effective_palette_options()` and `effective_create_backups()`, so launching TUI with `--variant`, `--contrast`, `--preset`, or `--no-backup` never leaks temporary overrides into `config.toml` while ordinary interactive TUI saves remain automatic.
-  - On TUI startup (`init_tui_palette_state`), a broken or missing `config.preset` degrades gracefully by setting `status_is_error = true` and falling back to wallpaper/default palette loading, whereas an explicit CLI `--preset <NAME>` fails fast with `Err`.
-  - In `complete_wizard_save()`, changing non-wallpaper settings (such as language or theme) preserves `config.preset`, `active_preset`, and `palette`; changing wallpaper backend or manual wallpaper path clears the preset and reloads the wallpaper.
+#### State Machine Layout (`AppState` & `ActiveModal`):
+- **`current_step` (`Step`)**: 4 clean workspaces navigated with `Left`/`Right` (`h`/`l`) or direct `1`..`4` jumps:
+  - `Step::Theme (0)` (`src/tui/views/theme.rs` & `src/tui/app/theme.rs`): Split into a focusable Controls card (`ThemeControlRow::{Mode, Source, Monitor, Seed, Variant, Contrast}` — where `Monitor` appears on multi-monitor setups and `Seed`/`Variant`/`Contrast` dynamically hide when a static preset is active) and an Active Palette card (seed swatch, 19 MD3 role summary, and 16 ANSI swatch strip). Stacks vertically below `76` columns. Supports `r` for daemon wallpaper re-detection and lazy top-5 seed candidate extraction when an older cache has only 1 seed entry.
+  - `Step::Preview (1)` (`src/tui/views/preview.rs`): Live terminal, Rust syntax-highlighted code, and UI button/chip mockup paired with a real-time **WCAG 2.1** contrast audit displaying exact ratios (`21.0:1`, `12.4:1`, etc.) and `[AAA]`/`[AA]`/`[AA-L]`/`[LOW]` badges. Pressing `Tab` toggles the right pane (`PreviewRightPane::{Contrast, AnsiTable}`) to the full 16-color ANSI HEX + RGB table.
+  - `Step::Apps (2)` (`src/tui/views/programs.rs`, replacing legacy `Programs` + `Hooks`): Clean list of installed, local custom, and available `[↓]` registry applications paired with a dynamic Details card showing primary `output_path`/`target_config`, Block A `[[files]]`/`[[patches]]` extra targets, and reload hook status. `Space`/`Enter` toggles or installs, `x` toggles the focused app's reload hook, `u` updates registry rules, and `d`/`Delete` removes downloaded registry packages.
+  - `Step::Apply (3)` (`src/tui/views/apply.rs`): Active theme summary (source, mode, variant/contrast, pending file writes with indented `extra_targets`, and enabled detached hooks). Pressing `Enter` commits changes to disk, updates `state.toml` (including `last_seed_candidates`), and launches enabled reload hooks in detached background threads (`spawn_reload_hook_detached()`).
+- **Global `ActiveModal` Overlay Stack (`src/tui/views/modals.rs`)**: Rendered globally over **both** main workspaces and the First-Run Wizard (`views::render_active_modal(frame, total_area, &state)`):
+  - `ActiveModal::SourcePicker(SourcePickerState)` & `ActiveModal::VariantPicker(VariantPickerState)`: Capture a `PalettePreviewSnapshot` on open. Navigating with `↑`/`↓` (`k`/`j`) live-previews the preset or Material 3 variant immediately across the UI; `Enter` commits and saves to `config.toml`; `Esc` restores the exact `PalettePreviewSnapshot` with **zero disk writes**.
+  - `ActiveModal::Settings(SettingsModalState)` (`s` / `F2`, `src/tui/app/settings_modal.rs`): Compact 6-row modal for non-duplicated system settings (`Language`, `Header Font`, `Display Server`, `Wallpaper Backend`, `Backups`, `Auto-update rules`) plus row 6 (`Run Initial Setup Wizard…`) to launch the full onboarding wizard when needed.
+  - `ActiveModal::WallpaperInput(WallpaperInputState)`: Manual wallpaper path or HEX seed (`#385e72`, `0x...`, `abc`) prompt.
+  - `ActiveModal::Confirm(ConfirmModalState)`: Registry install/update/remove confirmation modal (works over both `Step::Apps` and `WizardStep::Finish`; Yellow hooks default focus to **Cancel**).
+  - `ActiveModal::Help` (`?`): Scroll-free keyboard shortcuts reference overlay.
+- **Global Chrome (`src/tui/mod.rs`)**:
+  - **1-Line Status / Toast Bar (`render_status_bar`)**: Conditionally reserves 1 row directly beneath the header whenever `status_message` or `registry_notice` is active (`✔` info, `✗` error, `⚠` registry notice).
+  - **80-Col Width-Budgeted Footer (`render_footer`)**: Priority-ordered contextual key hints that drop lower-priority items cleanly when terminal width shrinks so hints never wrap or clip awkwardly.
+- **`is_wizard` & `wizard_step` (First-Run Setup Wizard)**: Reserved for initial onboarding (missing `config.toml`, `-i`/`--wizard`, or explicit launch from `Settings` row 6): `WizardStep::{Language, Appearance, Environment (ServerAndBackend / Monitors), Programs, Finish}`.
+- **`TerminalGuard` (RAII & Panic Safety)**: `TerminalGuard::new()` installs a process-wide panic hook scoped by `TERMINAL_ACTIVE` (`AtomicBool`) and `Drop` invokes `restore_terminal_best_effort()` on early returns or panics.
+- **Unified TUI Interaction & Persistence Contract**:
+  - **Immediate `save_config_target()`**: `Mode` and `Contrast` in `1. Theme`, confirmed `SourcePicker`/`VariantPicker` selections, manual wallpaper file path entry, `r` wallpaper auto-detect, all 6 setting rows (`0..=5`) in `SettingsModal`, and registry install/remove commits persist to `config.toml` immediately.
+  - **Persisted on `4. Apply` (`apply_theme()`)**: `Monitor` cycling (`primary_monitor`) and `3. Apps` program enable/disable toggles (`enabled_programs`) are persisted when applying the theme.
+  - **Session-only in memory**: `3. Apps` reload hook toggle (`x`, `ProgramItem::hook_enabled`) affects the current session's apply batch without mutating `config.toml`.
+  - **Lossless live-preview rollback**: Opening `SourcePicker` or `VariantPicker` snapshots palette/source/session state into `PalettePreviewSnapshot`; pressing `Esc` restores every field verbatim without touching `config.toml`.
+  - **Session override isolation**: CLI preview flags (`--variant`, `--contrast`, `--preset`, `--no-backup`) live in session-only fields (`active_preset`, `active_preset_hash`, `session_scheme_variant`, `session_contrast_level`, `session_create_backups`) accessed via `effective_palette_options()` and `effective_create_backups()`. Explicitly confirming a new choice in TUI clears the corresponding session override and persists the new user choice to `config.toml`.
+  - **Graceful preset fallback & Wizard preservation**: On TUI startup (`init_tui_palette_state`), a broken or missing `config.preset` sets `status_is_error = true` and falls back to wallpaper/default palette loading (whereas CLI `--preset <NAME>` fails fast with `Err`). In `complete_wizard_save()`, non-wallpaper changes preserve `config.preset` and `palette`, while changing wallpaper backend or manual path clears the preset and reloads the wallpaper.
 
 ---
 
@@ -428,6 +435,8 @@ The `MaterialScheme` struct contains exactly **19 semantic color roles** derived
 - **ANSI 16 Contrast & Chroma Scaling**:
   - `Monochrome` forces zero chroma (`0.0`) across all ANSI 16 slots; `Neutral` clamps chroma to `4.0..=14.0`; all other variants clamp to `16.0..=36.0`.
   - Continuous `contrast_level` scales dark tones upward (`+contrast * 12 / 8 / 10 / 3`) and light tones downward (`-contrast * 14 / 12 / 8 / 10`) within clamped readability bounds.
+- **Top-5 Wallpaper Seed Candidates (`extract_seed_candidates` & `from_image_path_with_candidates`)**: Under `#[cfg(feature = "images")]`, `GeneratedPalette::extract_seed_candidates()` runs `QuantizerCelebi::quantize` + `Score::score(..., Some(5), ...)` and returns up to 5 deduplicated `MaterialRgb` candidates with index `0` guaranteed to match `extract_best_seed()` (prioritizing the first vibrant candidate with `HCT chroma >= 25.0`). `from_image_path_with_candidates()` decodes an image in a single pass and returns `(GeneratedPalette, Vec<RgbColor>)` for TUI v2 seed cycling and `state.toml` caching.
+- **Unconditional WCAG 2.1 Contrast Math (`src/core/color.rs`)**: Compiled unconditionally (even under `--no-default-features`), `RgbColor::relative_luminance()`, `RgbColor::contrast_ratio(other)`, and `RgbColor::wcag_level(other)` implement W3C WCAG 2.1 contrast scoring returning `WcagLevel::{Aaa (>= 7.0), Aa (>= 4.5), AaLarge (>= 3.0), Fail (< 3.0)}` with compact badges (`AAA`, `AA`, `AA-L`, `LOW`).
 
 #### Built-In & Local Dual-Mode Presets (`src/core/presets.rs`):
 - **4 Curated Dual-Mode Built-Ins**: `catppuccin` (Mocha/Latte; aliases `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `nord` (Polar Night/Snow Storm; aliases `nord-dark`, `nord-light`), `gruvbox` (Dark/Light Medium; aliases `gruvbox-dark`, `gruvbox-light`), and `tokyo-night` (Night/Day; aliases `tokyonight`, `tokyo_night`, `tokyo-night-day`). Each provides full `dark`, `light`, `terminal`, and `terminal_light` palettes.
@@ -737,6 +746,7 @@ last_is_dark = true
 last_config_fingerprint = "0123456789abcdef"
 last_scheme_variant = "content"
 last_contrast_level = 0.0
+last_seed_candidates = ["#385e72", "#6a8a9c", "#2d4c5c"]
 # In preset mode (CacheSource::Preset), wallpaper/engine fields are cleared and these are persisted:
 # last_preset = "catppuccin"
 # last_preset_fingerprint = "builtin:catppuccin:v1"
@@ -792,7 +802,7 @@ Every modification to the Termonet codebase must preserve these 8 core invariant
   - **Identifier & Path Sanitization**: All program IDs, rule IDs, and file references pass `validate_program_id()`, `sanitize_relative_repo_path()`, and `sanitize_single_filename()` (rejecting empty names, `.`, `..`, `/`, `\`, NUL, `%`, `?`, `#`, and control characters).
   - **Registry v2 (`schema_version` 1 | 2) & Pre-Flight Integrity**: `RegistryManifest` accepts `schema_version` `1` (requiring top-level `template` and `template_sha256`) and `2` (allowing optional primary template and `extra_templates: Vec<RegistryTemplateAsset>`). `prepare_install()` verifies `min_termonet_version`, downloads all assets into memory, verifies case-insensitive `sha256_hex()` digests, ensures every template referenced by `referenced_extra_template_names()` is declared by the package, validates MiniJinja syntax in `SemiStrict` mode (including inline `content` and `patch.set` leaves via `validate_toml_value_jinja()`), checks `PathSafetyContext` across all primary, `[[files]]`, and `[[patches]]` paths, and classifies `reload_cmd` via `classify_reload_cmd()` — hard-blocking `HookTrustLevel::Red` commands globally.
   - **Concurrency, Cross-Package Ownership & Multi-File Rollback**: Mutations to `installed.toml` and `state.toml` serialize on `.toml.lock` `flock` sidecars (`5s` timeout); corrupt `installed.toml` fails explicitly instead of resetting to default. `commit_install()` enforces exclusive ownership of every local filename under `templates/` across all installed packages (preventing cross-package collisions), prunes obsolete templates from older versions of the same package, and maintains a multi-file rollback journal restoring rules, templates, `extra_templates`, and `installed.toml` on any write/manifest failure (`remove_program()` uses the same multi-file rollback semantics).
-  - **Universal Install Guard & Visual Yellow Warnings**: CLI (`--install` with `PreviewFileTarget`/`PreviewPatchTarget`, `--update-rules` reporting `skipped_hook_changed`), TUI `Step::Programs` (`(+N)` badges and v2 modals), `Step::Apply` (`extra_targets`), and `WizardStep::Finish` display explicit `output_path`, `target_config`, extra files/patches, `reload_cmd`, and conflict warnings; non-standard `HookTrustLevel::Yellow` hooks and modified/`skipped_hook_changed` updates default TUI modal focus to **Cancel**.
+  - **Universal Install Guard & Visual Yellow Warnings**: CLI (`--install` with `PreviewFileTarget`/`PreviewPatchTarget`, `--update-rules` reporting `skipped_hook_changed`), TUI `Step::Apps` (`(+N)` badges, Details card, and v2 modals), `Step::Apply` (`extra_targets`), and `WizardStep::Finish` display explicit `output_path`, `target_config`, extra files/patches, `reload_cmd`, and conflict warnings; non-standard `HookTrustLevel::Yellow` hooks and modified/`skipped_hook_changed` updates default TUI modal focus to **Cancel**.
 
 ### 8. Configuration Schema & Feature-Matrix Stability
 - **Rule**: Toggling any subset of Cargo `[features]` must never break `config.toml` / `state.toml` compatibility or cause silent misbehavior.

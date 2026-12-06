@@ -25,7 +25,7 @@
 
 **Termonet** extracts dominant colors from your active desktop wallpaper (or a direct HEX seed), derives harmonized **Material You (Material 3)** light/dark schemes alongside 16-color ANSI terminal palettes, and injects them safely into your application dotfiles without altering custom settings. It runs with zero root privileges and zero Python/Node runtime dependencies, exposing both an interactive `ratatui` dashboard and a sub-5ms headless CLI.
 
-> **Status (`v1.7.3`)**: Interactive 4-step TUI + onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), Material 3 scheme variants & contrast tuning (`--variant`, `--contrast`), built-in & custom dual-mode presets (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Status (`v1.7.3`)**: Interactive 4-workspace **TUI v2** (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview source/variant pickers, top-5 seed candidates, WCAG 2.1 contrast audit, compact system settings modal & first-run onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), Material 3 scheme variants & contrast tuning (`--variant`, `--contrast`), built-in & custom dual-mode presets (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -117,7 +117,7 @@ cargo test --locked --no-default-features --features wayland
 | **Dual-Mode Presets** | Built-in `catppuccin`, `nord`, `gruvbox`, and `tokyo-night` presets (dark/light via `--toggle-theme`) plus custom partial-override TOML presets in `~/.config/termonet/presets/*.toml`. |
 | **Fast Image Pipeline** | In-memory 128×128 downscaling (`image`), frame-0 GIF/WebP extraction, Celebi quantization, and stack-allocated HEX/RGB serialization. |
 | **External Apps Registry** | Zero built-in templates in the binary; official [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `repos/*.toml` with `ureq`/`rustls`, SHA-256 verification, in-memory pre-validation, and weekly auto-updates. |
-| **Responsive TUI & Wizard** | `ratatui` 4-step workflow with custom 5px Unicode half-block logo, `EN`/`RU` localization, unified installed/remote catalog, confirmation warnings, and live monitor cycling (`Tab`/`m`). |
+| **Responsive TUI v2 & Wizard** | `ratatui` 4-workspace dashboard (`Theme`, `Preview`, `Apps`, `Apply`) with `BorderType::Rounded` Material cards, live-preview `Source`/`Variant` pickers (`Esc` lossless rollback), top-5 wallpaper seed candidate cycling, terminal/code/UI mockup + WCAG 2.1 contrast audit (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), unified Apps + Details card (`x` hook toggle), compact `s`/`F2` System Settings modal vs First-Run Wizard, `?` Help overlay, and `EN`/`RU` localization. |
 | **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing across Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`). |
 | **Non-Destructive Templates** | Embedded MiniJinja engine with `[[files]]` multi-file rules, isolated marker blocks (`>>> termonet colors >>>`), structured `ini`/`json` (comment-preserving JSONC via `serde_json`)/`marker_block` `[[patches]]`, legacy Pywal replacement, and `.original` master backups. |
 | **Symlink-Safe & Idempotent** | `safe_write()` resolves symlinks, preserves POSIX permissions, skips no-op writes, and `state.toml` fingerprints prevent idle reloads (`< 5 ms` on `--toggle-theme`). |
@@ -139,7 +139,7 @@ Wallpaper Daemon / -w PATH / -c #HEX / --preset NAME
 │  · state.toml fingerprint idempotency guard │
 └─────────────────────────────────────────────┘
         │
-        ├──► Interactive TUI (src/tui: Palette -> Programs -> Hooks -> Apply)
+        ├──► Interactive TUI v2 (src/tui: Theme -> Preview -> Apps -> Apply)
         └──► Headless CLI (src/cli: --apply / --toggle-theme / --theme / --save)
                 │
                 ▼
@@ -242,35 +242,54 @@ General Options:
       --debug-wallpaper    Print active wallpaper managers diagnostic report
   -V, --version            Print version information
   -h, --help               Print help information
+
+TUI Controls:
+  Left / Right (h / l)     Switch between tabs (1. Theme .. 4. Apply)
+  1, 2, 3, 4               Jump directly to Theme / Preview / Apps / Apply
+  Up / Down (k / j)        Navigate controls, apps, pickers, or summary
+  Enter / Space            Activate option, toggle app, or install [↓] app
+  Tab                      Toggle WCAG 2.1 Contrast / 16 ANSI table (in Preview)
+  x                        Toggle reload hook for selected app (in Apps)
+  u                        Sync repositories and update installed rules (in Apps)
+  d / Delete               Remove downloaded registry program files (in Apps)
+  r                        Auto-detect wallpaper from active daemon (in Theme)
+  s / F2                   Open compact System Settings modal
+  ?                        Show keyboard shortcuts help overlay
+  q / Esc                  Close modal or quit
 ```
 
 </details>
 
 <details>
-<summary>TUI workflow & keyboard shortcuts</summary>
+<summary>TUI v2 workflow & keyboard shortcuts</summary>
 
-| Step | Screen | Purpose |
+| Tab | Workspace | Purpose |
 | :---: | :--- | :--- |
-| **1** | **Palette** | Preview seed color, 19 MD3 roles, and ANSI 16 swatches; switch monitors or enter path/HEX |
-| **2** | **Programs** | Toggle installed/local targets or install `[↓]` repository programs with security previews |
-| **3** | **Hooks** | Enable or disable reload commands (`hyprctl reload`, `killall -SIGUSR2 waybar`) |
-| **4** | **Apply** | Review pending writes and detached hooks before committing to disk |
+| **1** | **Theme** | Focusable Material controls (`Mode`, `Source`, and dynamic `Monitor` / `Seed` top-5 candidates / `Variant` / `Contrast`) paired with the live Active Palette card & 16 ANSI swatch strip |
+| **2** | **Preview** | Live terminal, Rust code syntax, and UI mockup paired with a real-time **WCAG 2.1** contrast audit (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]` badges); press `Tab` to toggle the full 16-color ANSI HEX/RGB table |
+| **3** | **Apps** | Clean installed/local/registry application list paired with a dynamic Details card showing primary + `[[files]]`/`[[patches]]` targets and reload hook status (`x` toggles hook) |
+| **4** | **Apply** | Active theme summary (source, mode, variant/contrast, pending file writes & detached hooks) with `Enter` confirmation |
+
+**Modals & Live Preview**:
+- **`SourcePicker` & `VariantPicker`**: Opened from `Source` / `Variant` in `1. Theme`. Navigating with `↑`/`↓` previews changes live across the UI; `Enter` persists to `config.toml`; `Esc` rolls back losslessly without touching disk.
+- **Compact System Settings (`s` / `F2`) vs First-Run Wizard**: `s` / `F2` opens a 6-row modal for non-duplicated system settings (Language, Header Font, Display Server, Wallpaper Backend, Backups, Auto-update rules) plus `Run Initial Setup Wizard…` for full onboarding.
+- **Help Overlay (`?`)**: Displays all contextual shortcuts at any time.
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Left` / `Right` (`h` / `l`) | Switch between steps (1..4) |
-| `1`, `2`, `3`, `4` | Jump directly to step 1..4 |
-| `Up` / `Down` (`k` / `j`) | Navigate lists and wizard options |
-| `Space` | Toggle program/hook or install available `[↓]` program |
-| `u` | Sync repositories and update installed rules (Step 2; confirms modified/changed hooks) |
-| `d` / `Delete` | Remove tracked registry program files (Step 2) |
-| `Enter` | Apply theme (Step 4) / Confirm or save (Wizard / Modal; Yellow hooks focus Cancel first) |
-| `Tab` / `m` | Cycle active monitor wallpapers (Step 1, multi-monitor) |
-| `w` / `o` | Open modal to enter wallpaper path or HEX color (`#385e72`, `0x...`; works even with no initial wallpaper) |
-| `r` | Re-run wallpaper auto-detection from active daemon (Step 1) |
-| `s` / `F2` | Open setup / settings wizard |
-| `Esc` | Close modal / roll back settings wizard / quit on main screen |
-| `q` / `Ctrl+C` | Quit Termonet |
+| `Left` / `Right` (`h` / `l`) | Switch between tabs (`1. Theme` .. `4. Apply`) on the main screen, or step values inside `Settings` |
+| `[` / `]` (and `-` / `+` for `Contrast`) | Step inline controls (`Mode`, `Monitor`, `Seed`, `Contrast`) in `1. Theme` |
+| `1`, `2`, `3`, `4` | Jump directly to `Theme` / `Preview` / `Apps` / `Apply` |
+| `Up` / `Down` (`k` / `j`) | Navigate controls, apps, live pickers, settings, or summary |
+| `Enter` / `Space` | Activate control / open live picker, toggle app, or install `[↓]` app (`Enter` applies theme in `4. Apply`; Yellow hooks focus Cancel first) |
+| `Tab` | Toggle WCAG 2.1 Contrast Audit / 16 ANSI HEX+RGB table (in `2. Preview`) |
+| `x` | Toggle reload hook for the selected app (in `3. Apps`) |
+| `u` | Sync repositories and update installed rules (in `3. Apps`; confirms modified/changed hooks) |
+| `d` / `Delete` | Remove downloaded registry program files (in `3. Apps`) |
+| `r` | Auto-detect wallpaper from active daemon (in `1. Theme`) |
+| `s` / `F2` | Open compact System Settings modal |
+| `?` | Show keyboard shortcuts help overlay |
+| `q` / `Esc` / `Ctrl+C` | Close active modal (rolling back live pickers) or quit Termonet |
 
 </details>
 
@@ -519,11 +538,11 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 
 Released versions (`v0.1.0` – `v1.7.3`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
-- [ ] **v2.0 — Advanced Color Science, Presets & Visual UX**
+- [x] **v2.0 — Advanced Color Science, Presets & Visual UX** *(implemented on branch; `Cargo.toml` stays `1.7.3` until release packaging)*
   - [x] Extended multi-file rules (`[[files]]`), `is_dark`/`mode` template context, structured `ini` / `json` (JSONC) / `marker_block` `[[patches]]`, and Registry v2 `extra_templates`
   - [x] Material 3 scheme variant customization (all 9 variants: `content`..`fruit-salad`) & continuous contrast (`-1.0..=1.0`) via Schema v4 config, `--variant`, `--contrast`, and `--save`
   - [x] Built-in dual-mode presets (`catppuccin`, `nord`, `gruvbox`, `tokyo-night`) and custom `~/.config/termonet/presets/*.toml` partial overrides via `--preset <name|none>` and `--list-presets`
-  - [ ] Interactive TUI engine/preset selector, seed color candidate picker, and code syntax/contrast mockup preview
+  - [x] Interactive TUI v2 (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview engine/preset pickers, top-5 wallpaper seed candidate cycling, terminal/code/UI mockup with WCAG 2.1 contrast audit, compact `s`/`F2` System Settings modal, and `?` Help overlay
 - [ ] **v3.0+ — Desktop Ecosystem & Bold Ideas**
   - [ ] XDG Desktop Portal synchronization (`org.freedesktop.appearance.color-scheme`) via D-Bus
   - [ ] Independent per-monitor theme profiles for distinct wallpapers
