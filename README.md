@@ -46,7 +46,7 @@ install -Dm755 termonet-pkg/termonet ~/.local/bin/termonet
 
 ### Build from Source & Feature Flags
 
-Requires Linux (Wayland or X11) and Rust (`edition = "2024"`, `1.85+`). A standard release build includes all features:
+Requires Linux (Wayland or X11) and Rust (`edition = "2024"`, `1.97+`). A standard release build includes all features:
 
 ```bash
 git clone https://github.com/Denxrc/termonet.git && cd termonet
