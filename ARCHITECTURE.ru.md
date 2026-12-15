@@ -98,7 +98,6 @@ src/
 │   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, 7-дневное автообновление
 │   ├── repos.rs              # Управление репозиториями и индексация каталогов (index.toml)
 │   ├── catalog.rs            # Слияние каталогов и фильтрация установленных/доступных шаблонов
-│   ├── adopt.rs              # Безопасный перехват (adoption) существующих пользовательских конфигов
 │   ├── install.rs            # Пайплайн установки v2 (extra_templates, владение файлами, транзакционный откат)
 │   ├── update.rs             # Проверка обновлений, недельное автообновление и многофайловое удаление с откатом
 │   ├── storage.rs            # [feature = "registry"] Работа с `installed.toml` под `flock` и миграция v1.5
@@ -153,7 +152,7 @@ src/
 | `src/lib.rs` | Корень крейта, реэкспорт модулей и типов ошибок | `Result<T>`, `TermonetError` |
 | `src/error.rs` | Типизированные ошибки ввода-вывода, изображений, TOML, шаблонов, реестра и IPC | `enum TermonetError` (`Io`, `Image`, `TomlDe`, `TomlSer`, `Template`, `WallpaperNotFound`, `Config`, `Registry`) |
 | `src/process.rs` | Ограниченный запуск команд (`5с` таймаут, `SIGKILL` группы процессов) и пул хуков | `run_command_with_timeout()`, фоновый запуск хуков |
-| `src/cli/mod.rs` | Автономная оркестрация (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--preset`, `--save`, `--list-presets`) | `struct CliArgs`, `enum PresetArg`, `run_cli_mode()`, `run_cli_mode_with_all_context()`, `handle_list_presets()` |
+| `src/cli/mod.rs` | Автономная оркестрация (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--preset`, `--save`, `--list-presets`) | `struct CliArgs`, `struct CliRunContext`, `enum PresetArg`, `run_cli_mode()`, `run_cli_mode_with_options()`, `handle_list_presets()` |
 | `src/cli/parser.rs` | Строгая проверка CLI-флагов, 4-категорийная матрица конфликтов и feature-проверки | `parse_cli_args()`, `enum CliAction` (`ListPresets`, `Run`, ...) |
 | `src/cli/help.rs` | Форматирование справочных текстов `--help` и `--version` (EN/RU) | `format_version_string()`, `format_help_string()`, `print_help()` |
 | `src/cli/registry_cmd.rs` | CLI-команды реестра (`--install`, `--update-rules`, `--list-rules`, `--sync-repos`) | `execute_install_with_io()`, `execute_remove_rule_with_io()` |
@@ -166,9 +165,9 @@ src/
 | `src/core/image.rs` | Загрузка изображений, извлечение первого кадра GIF/WebP, сжатие | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
 | `src/core/color.rs` | Zero-alloc сериализация RGB, безусловная математика WCAG 2.1, 19-ролевая схема MD3, парсер HEX, палитра ANSI | `struct RgbColor` (`relative_luminance`, `contrast_ratio`, `wcag_level`), `enum WcagLevel`, `from_hex()`, `struct MaterialScheme`, `struct TerminalPalette` |
 | `src/core/palette.rs` | Извлечение цветов CAM16, квантование Celebi, топ-5 seed-кандидатов, 9 вариантов и контрастность MD3 + масштабирование ANSI 16 | `enum SchemeVariant`, `struct PaletteOptions`, `struct GeneratedPalette`, `from_seed_color_with_options()`, `extract_seed_candidates()`, `from_image_path_with_candidates()` |
-| `src/core/presets.rs` | 4 встроенных двухрежимных пресета, загрузчик `~/.config/termonet/presets/*.toml` (`deny_unknown_fields`), FNV-1a отпечатки | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
+| `src/core/presets.rs` | 10 встроенных двухрежимных пресетов, загрузчик `~/.config/termonet/presets/*.toml` (`deny_unknown_fields`), FNV-1a отпечатки | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
 | `src/registry/mod.rs` | Координатор реестра, 7-дневное автообновление и реэкспорты операций | `struct RegistryService`, `trait RegistryOps` |
-| `src/registry/{repos,catalog,adopt,install,update}.rs` | Репозитории, каталог, перехват, установка v2 (`extra_templates`, кросс-пакетное владение, откат), удаление | `prepare_install()`, `commit_install()`, `remove_program()` |
+| `src/registry/{repos,catalog,install,update}.rs` | Репозитории, каталог, установка v2 (`extra_templates`, кросс-пакетное владение, откат), удаление | `prepare_install()`, `commit_install()`, `remove_program()` |
 | `src/registry/storage.rs` | Работа с `installed.toml` под блокировкой `flock` и миграция v1.5.2 | Блокируемое чтение/запись манифестов |
 | `src/registry/client.rs` | Ограниченный HTTPS-клиент (`ureq` + `rustls`), таймауты, лимиты размера | `trait RegistryTransport`, `struct HttpTransport`, `MAX_MANIFEST_BYTES`, `MAX_ASSET_BYTES` |
 | `src/registry/types.rs` | Схемы реестра (v1/v2), `extra_templates`, санитайзеры ID/путей, semver, SHA-256 | `RepoConfig`, `RegistryManifest`, `RegistryTemplateAsset`, `InstalledTemplateAsset`, `PreviewFileTarget`, `PreviewPatchTarget` |
@@ -283,7 +282,7 @@ flowchart TD
 - **Категория D (Настройка движка vs именованный пресет)**: `--variant` и `--contrast` нельзя комбинировать с именованным `--preset` (для сброса пресета и возврата к динамической генерации используется `--preset none` / `off`).
 
 #### Этапы конвейера:
-1. **Предварительная проверка, config-only `--save` и изоляция `persisted_config`**: флаги разбираются строго, `~/.config/termonet/config.toml` читается один раз и валидируется через `AppConfig::validate()`. Если передан `--save` без `--apply`/`--toggle-theme`/`--theme`, `handle_config_only_save()` валидирует и сохраняет только указанные постоянные настройки (`scheme_variant`, `contrast_level`, `preset`, `create_backups`) и завершается без записи целевых конфигов. В режиме применения `run_cli_mode_with_all_context()` клонирует `persisted_config` отдельно от runtime-переопределений, поэтому разовые флаги CLI (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) никогда не утекают в `config.toml` без явного `--save`.
+1. **Предварительная проверка, config-only `--save` и изоляция `persisted_config`**: флаги разбираются строго, `~/.config/termonet/config.toml` читается один раз и валидируется через `AppConfig::validate()`. Если передан `--save` без `--apply`/`--toggle-theme`/`--theme`, `handle_config_only_save()` валидирует и сохраняет только указанные постоянные настройки (`scheme_variant`, `contrast_level`, `preset`, `create_backups`) и завершается без записи целевых конфигов. В режиме применения `run_cli_mode_with_options()` клонирует `persisted_config` отдельно от runtime-переопределений, поэтому разовые флаги CLI (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) никогда не утекают в `config.toml` без явного `--save`.
 2. **Определение режима темы и источника**:
    - `--theme <dark|light>` или `--toggle-theme` вычисляют целевой `is_dark` в памяти, не изменяя `config.toml` до окончания применения.
    - Активный `--preset <NAME>` (или сохранённый `config.preset`, если не перекрыт `-w`, `-c` или `--preset none`/`off`) разрешает двухрежимный `ResolvedPreset` через `resolve_preset_from()` вместе с детерминированным `fingerprint`.
@@ -457,9 +456,9 @@ flowchart LR
 - **Безусловная математика контраста WCAG 2.1 (`src/core/color.rs`)**: компилируется всегда (включая `--no-default-features`). Методы `RgbColor::relative_luminance()`, `RgbColor::contrast_ratio(other)` и `RgbColor::wcag_level(other)` реализуют стандарт W3C WCAG 2.1, возвращая `WcagLevel::{Aaa (>= 7.0), Aa (>= 4.5), AaLarge (>= 3.0), Fail (< 3.0)}` и компактные бейджи (`AAA`, `AA`, `AA-L`, `LOW`).
 
 #### Встроенные и локальные двухрежимные пресеты (`src/core/presets.rs`):
-- **4 встроенных двухрежимных пресета**: `catppuccin` (Mocha/Latte; алиасы `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `nord` (Polar Night/Snow Storm; алиасы `nord-dark`, `nord-light`), `gruvbox` (Dark/Light Medium; алиасы `gruvbox-dark`, `gruvbox-light`) и `tokyo-night` (Night/Day; алиасы `tokyonight`, `tokyo_night`, `tokyo-night-day`). Каждый задаёт полные `dark`, `light`, `terminal` и `terminal_light`.
+- **10 встроенных двухрежимных пресетов**: `catppuccin` (Mocha/Latte; алиасы `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (Dracula/Alucard; `dracula-dark`, `alucard`), `everforest` (Dark/Light Medium; `everforest-dark`, `everforest-light`), `gruvbox` (Dark/Light Medium; `gruvbox-dark`, `gruvbox-light`), `kanagawa` (Wave/Lotus; `kanagawa-wave`, `kanagawa-lotus`), `nord` (Polar Night/Snow Storm; `nord-dark`, `nord-light`), `one-dark` (One Dark/One Light; `onedark`, `one_dark`, `one-light`), `rose-pine` (Main/Dawn; `rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (Dark/Light; `solarized-dark`, `solarized-light`) и `tokyo-night` (Night/Day; `tokyonight`, `tokyo_night`, `tokyo-night-day`). Каждый задаёт полные `dark`, `light`, `terminal` и `terminal_light` с корректной тонировкой контейнеров Material 3 и контрастом ANSI.
 - **Локальный TOML-загрузчик с частичным переопределением**: сканирует `~/.config/termonet/presets/*.toml` (`AppPaths::presets_dir()`) со схемой `version = 1` и `#[serde(deny_unknown_fields)]`. Строит базовую `GeneratedPalette` от `seed` (с опциональными `variant`/`contrast`), затем накатывает опциональные секции `[dark]`, `[light]`, `[terminal]` и `[terminal_light]` (синхронизируя `background`/`foreground`/`cursor` терминала при переопределении ролей схемы). Локальный файл перекрывает встроенный пресет с тем же каноническим ID.
-- **Валидация и content-фингерпринтинг**: `validate_preset_name()` нормализует ASCII lowercase, ограничивает длину 64 символами, резервирует `"none"`/`"off"` для сброса и отклоняет path traversal (`/`, `\`, `..`) и символы вне `[a-z0-9_-]`. Отпечатки кэша формируются как `"builtin:<id>:v1"` для встроенных и через 64-битный FNV-1a от сырых байтов файла (`"local:<id>:<fnv1a:016x>"`) для локальных, так что любая правка файла мгновенно инвалидирует `state.toml`.
+- **Валидация и content-фингерпринтинг**: `validate_preset_name()` нормализует ASCII lowercase, ограничивает длину 64 символами, резервирует `"none"`/`"off"` для сброса и отклоняет path traversal (`/`, `\`, `..`) и символы вне `[a-z0-9_-]`. Отпечатки кэша формируются как `"builtin:<id>:v2"` для встроенных и через 64-битный FNV-1a от сырых байтов файла (`"local:<id>:<fnv1a:016x>"`) для локальных, так что любая правка файла мгновенно инвалидирует `state.toml`.
 
 ---
 
@@ -614,7 +613,7 @@ flowchart TD
 * `AppConfig::validate()` при загрузке проверяет `contrast_level` в `[-1.0, 1.0]` (нормализуя `-0.0` в `0.0`) и валидирует/нормализует `preset` (пустая строка или `"none"`/`"off"` -> `None`; некорректные/traversal ID отклоняются через `TermonetError::Config`).
 * Устаревшие автогенерированные конфиги (`Schema Version: N` при `N < 4`, включая миграцию v1/v2/v3 -> v4) автоматически обновляются до Schema v4 с сохранением существующих настроек и `enabled_programs`.
 * Все строковые значения в `to_commented_toml()` экранируются через `toml::Value::String(...).to_string()`, исключая поломку TOML при кавычках или обратных слешах в путях.
-* Минимальные пользовательские конфиги без автогенерированного заголовка `Termonet Configuration` не перезаписываются принудительно (`needs_migration()` возвращает `false`), а при первом переходе с `v1.5.x` немодифицированные дефолтные правила автоматически «усыновляются» в `installed.toml`.
+* Минимальные пользовательские конфиги без автогенерированного заголовка `Termonet Configuration` не перезаписываются принудительно (`needs_migration()` возвращает `false`).
 * **Инвариант стабильности схемы при разных feature-флагах**: `AppConfig` и все перечисления (`Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend`, `SchemeVariant`) компилируются **безусловно** независимо от флагов Cargo. Любой `config.toml` (например, с `wallpaper_backend = "swww"`, `"kde"` или `"feh"`) обязан корректно парситься и сохраняться даже при `--no-default-features`. Фильтрация на этапе компиляции происходит только в `DisplayServer::supported_backends(&self)` через `cfg!(feature = ...)` (для UI/мастера) и в `is_system_dark()` (опрос `gsettings`/`dbus-send` только под `#[cfg(all(feature = "de", target_os = "linux"))]`, иначе возвращается `true`).
 
 ---
@@ -628,7 +627,7 @@ flowchart TD
 * `last_config_fingerprint` (детерминированный хэш от отсортированного списка `enabled_programs`, версий/содержимого правил и шаблонов),
 * `last_scheme_variant` и `last_contrast_level` (для динамических источников `CacheSource::Wallpaper` и `CacheSource::Color`),
 * `last_seed_candidates` (до 5 HEX-кандидатов, возвращаемых через `cached_seed_candidates()` для мгновенного старта TUI v2 без повторного декодирования обоев),
-* `last_preset` и `last_preset_fingerprint` (для `CacheSource::Preset { name, fingerprint }`: `"builtin:<id>:v1"` или `"local:<id>:<fnv1a>"`).
+* `last_preset` и `last_preset_fingerprint` (для `CacheSource::Preset { name, fingerprint }`: `"builtin:<id>:v2"` или `"local:<id>:<fnv1a>"`).
 
 Если изменились источник (обои / HEX-цвет / пресет или содержимое локального TOML-пресета), `scheme_variant`, `contrast_level` (сравнение в милли-единицах), режим темы или набор программ/шаблонов — `is_up_to_date_with_options()` возвращает `false`. Флаг `-f` / `--force` принудительно обходит проверку кэша.
 

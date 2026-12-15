@@ -27,8 +27,4 @@ fn test_expand_tilde_rejects_double_slash_and_traversal() {
     // Leading/trailing spaces on raw path strings are preserved by expand_tilde
     let spaced = AppPaths::expand_tilde(" /tmp/wall .png ");
     assert_eq!(spaced, PathBuf::from(" /tmp/wall .png "));
-
-    // Manual/CLI input helper trims outer whitespace
-    let trimmed = AppPaths::expand_tilde_trimmed("  ~/wall.png  ");
-    assert_eq!(trimmed, PathBuf::from(&home).join("wall.png"));
 }

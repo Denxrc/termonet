@@ -90,7 +90,6 @@ src/
 │   ├── catalog.rs            # [feature = "registry"] Unified installed/local/available catalog builder
 │   ├── install.rs            # [feature = "registry"] Package preparation, v2 extra_templates, ownership & rollback
 │   ├── update.rs             # [feature = "registry"] Updates, weekly auto-update guard, and multi-file removal
-│   ├── adopt.rs              # [feature = "registry"] v1.5 -> v1.6+ unmodified asset adoption
 │   ├── storage.rs            # [feature = "registry"] Flock-locked file I/O helpers
 │   ├── client.rs             # [feature = "registry"] RegistryTransport trait + bounded HTTPS client (ureq + rustls)
 │   └── types.rs              # CatalogEntry/CatalogStatus (registry|tui); v1/v2 manifests, extra_templates & sha2 (registry)
@@ -133,7 +132,7 @@ src/
 | `src/lib.rs` | Root crate definitions and re-exports of modules and global error types | `Result<T>`, `TermonetError` |
 | `src/error.rs` | Strongly-typed operational errors across I/O, parsing, imaging, templates, registry, and IPC | `enum TermonetError` (`Io`, `Image`, `TomlDe`, `TomlSer`, `Template`, `WallpaperNotFound`, `Config`, `Registry`) |
 | `src/process.rs` | Bounded subprocess execution (`5s` timeout, process-group `SIGKILL`) and detached hook pool | `run_command_with_timeout()`, detached background runner |
-| `src/cli/mod.rs` | Headless batch orchestration (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--preset`, `--save`, `--list-presets`) | `struct CliArgs`, `enum PresetArg`, `run_cli_mode()`, `run_cli_mode_with_all_context()`, `handle_list_presets()` |
+| `src/cli/mod.rs` | Headless batch orchestration (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--preset`, `--save`, `--list-presets`) | `struct CliArgs`, `struct CliRunContext`, `enum PresetArg`, `run_cli_mode()`, `run_cli_mode_with_options()`, `handle_list_presets()` |
 | `src/cli/parser.rs` | Strict CLI flag validation, 4-category conflict matrix, and dispatch action construction | `parse_cli_args()`, `enum CliAction` (`ListPresets`, `Run`, ...) |
 | `src/cli/help.rs` | Feature-aware `--help` and `--version` formatting | `format_version_string()`, `format_help_string()`, `print_help()` |
 | `src/cli/registry_cmd.rs` | CLI registry command execution (`--install`, `--update-rules`, `--list-rules`, `--sync-repos`) | `execute_install_with_io()`, `execute_remove_rule_with_io()` |
@@ -145,8 +144,8 @@ src/
 | `src/core/image.rs` | High-performance image loading, animated first-frame extraction (GIF/WebP), downscaling | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
 | `src/core/color.rs` | Zero-allocation RGB serialization, unconditional WCAG 2.1 luminance/contrast math, 19-role MD3 scheme, ANSI palette | `struct RgbColor` (`relative_luminance`, `contrast_ratio`, `wcag_level`), `enum WcagLevel`, `struct MaterialScheme`, `struct TerminalPalette` |
 | `src/core/palette.rs` | Material You CAM16 extraction, Celebi quantization, top-5 seed candidates, 9-variant/contrast MD3 & ANSI 16 scaling | `enum SchemeVariant`, `struct PaletteOptions`, `struct GeneratedPalette`, `from_seed_color_with_options()`, `extract_seed_candidates()`, `from_image_path_with_candidates()` |
-| `src/core/presets.rs` | 4 built-in dual-mode presets, local `~/.config/termonet/presets/*.toml` loader (`deny_unknown_fields`), FNV-1a fingerprinting | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
-| `src/registry/mod.rs` | Transactional install/update/remove coordinator (`repos.rs`, `catalog.rs`, `adopt.rs`) | `struct RegistryService`, `trait RegistryOps`, `RegistryPaths` |
+| `src/core/presets.rs` | 10 built-in dual-mode presets, local `~/.config/termonet/presets/*.toml` loader (`deny_unknown_fields`), FNV-1a fingerprinting | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
+| `src/registry/mod.rs` | Transactional install/update/remove coordinator (`repos.rs`, `catalog.rs`) | `struct RegistryService`, `trait RegistryOps`, `RegistryPaths` |
 | `src/registry/install.rs` | Package preparation, SHA-256/safety validation, cross-package template ownership, atomic commit & rollback | `prepare_install()`, `commit_install()`, `install_programs()` |
 | `src/registry/update.rs` | Installed package updates, weekly auto-update guard, and multi-file removal with rollback | `update_installed()`, `update_specific_ids()`, `remove_program()`, `maybe_auto_update()` |
 | `src/registry/storage.rs` | Flock-serialized atomic file helpers and modification checks | Locked manifest load/save & rollback helpers |
@@ -263,7 +262,7 @@ flowchart TD
 - **Category D (Engine Tuning vs Named Preset)**: `--variant` and `--contrast` cannot be combined with a named `--preset` (use `--preset none` / `off` to clear the preset and re-enable dynamic engine tuning).
 
 #### Pipeline Steps:
-1. **Pre-flight, Config-Only `--save` & `persisted_config` Isolation**: Parses flags strictly, loads `~/.config/termonet/config.toml` once, and validates `AppConfig::validate()`. If `--save` is passed without `--apply`/`--toggle-theme`/`--theme`, `handle_config_only_save()` validates and persists only the requested persistent fields (`scheme_variant`, `contrast_level`, `preset`, `create_backups`) and exits without touching target app dotfiles. In apply mode, `run_cli_mode_with_all_context()` clones `persisted_config` separately from runtime overrides so one-shot CLI flags (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) never leak into `config.toml` unless `--save` is explicitly passed.
+1. **Pre-flight, Config-Only `--save` & `persisted_config` Isolation**: Parses flags strictly, loads `~/.config/termonet/config.toml` once, and validates `AppConfig::validate()`. If `--save` is passed without `--apply`/`--toggle-theme`/`--theme`, `handle_config_only_save()` validates and persists only the requested persistent fields (`scheme_variant`, `contrast_level`, `preset`, `create_backups`) and exits without touching target app dotfiles. In apply mode, `run_cli_mode_with_options()` clones `persisted_config` separately from runtime overrides so one-shot CLI flags (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) never leak into `config.toml` unless `--save` is explicitly passed.
 2. **Theme Mode & Palette Source**:
    - `--theme <dark|light>` or `--toggle-theme` determines target `is_dark` in memory without mutating `config.toml` yet.
    - Active `--preset <NAME>` (or persisted `config.preset`, unless overridden by `-w`, `-c`, or `--preset none`/`off`) resolves a dual-mode `ResolvedPreset` via `resolve_preset_from()` with its deterministic `fingerprint`.
@@ -439,9 +438,9 @@ The `MaterialScheme` struct contains exactly **19 semantic color roles** derived
 - **Unconditional WCAG 2.1 Contrast Math (`src/core/color.rs`)**: Compiled unconditionally (even under `--no-default-features`), `RgbColor::relative_luminance()`, `RgbColor::contrast_ratio(other)`, and `RgbColor::wcag_level(other)` implement W3C WCAG 2.1 contrast scoring returning `WcagLevel::{Aaa (>= 7.0), Aa (>= 4.5), AaLarge (>= 3.0), Fail (< 3.0)}` with compact badges (`AAA`, `AA`, `AA-L`, `LOW`).
 
 #### Built-In & Local Dual-Mode Presets (`src/core/presets.rs`):
-- **4 Curated Dual-Mode Built-Ins**: `catppuccin` (Mocha/Latte; aliases `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `nord` (Polar Night/Snow Storm; aliases `nord-dark`, `nord-light`), `gruvbox` (Dark/Light Medium; aliases `gruvbox-dark`, `gruvbox-light`), and `tokyo-night` (Night/Day; aliases `tokyonight`, `tokyo_night`, `tokyo-night-day`). Each provides full `dark`, `light`, `terminal`, and `terminal_light` palettes.
+- **10 Curated Dual-Mode Built-Ins**: `catppuccin` (Mocha/Latte; aliases `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (Dracula/Alucard; `dracula-dark`, `alucard`), `everforest` (Dark/Light Medium; `everforest-dark`, `everforest-light`), `gruvbox` (Dark/Light Medium; `gruvbox-dark`, `gruvbox-light`), `kanagawa` (Wave/Lotus; `kanagawa-wave`, `kanagawa-lotus`), `nord` (Polar Night/Snow Storm; `nord-dark`, `nord-light`), `one-dark` (One Dark/One Light; `onedark`, `one_dark`, `one-light`), `rose-pine` (Main/Dawn; `rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (Dark/Light; `solarized-dark`, `solarized-light`), and `tokyo-night` (Night/Day; `tokyonight`, `tokyo_night`, `tokyo-night-day`). Each provides full `dark`, `light`, `terminal`, and `terminal_light` palettes with authentic tinted Material 3 containers and WCAG-verified ANSI contrast.
 - **Local TOML Partial-Override Loader**: Scans `~/.config/termonet/presets/*.toml` (`AppPaths::presets_dir()`) with `version = 1` and `#[serde(deny_unknown_fields)]`. Derives a base `GeneratedPalette` from `seed` (plus optional `variant`/`contrast`), then applies optional partial overrides in `[dark]`, `[light]`, `[terminal]`, and `[terminal_light]` (syncing terminal `background`/`foreground`/`cursor` when scheme roles are overridden). Local files take precedence over built-in presets of the same canonical ID.
-- **Validation & Content Fingerprinting**: `validate_preset_name()` normalizes ASCII lowercase, caps length at 64, reserves `"none"`/`"off"` for clearing, and rejects path traversal (`/`, `\`, `..`) and characters outside `[a-z0-9_-]`. Cache fingerprints use `"builtin:<id>:v1"` for built-ins and FNV-1a 64-bit raw-byte hashing (`"local:<id>:<fnv1a:016x>"`) for local files so any edit immediately invalidates `state.toml`.
+- **Validation & Content Fingerprinting**: `validate_preset_name()` normalizes ASCII lowercase, caps length at 64, reserves `"none"`/`"off"` for clearing, and rejects path traversal (`/`, `\`, `..`) and characters outside `[a-z0-9_-]`. Cache fingerprints use `"builtin:<id>:v2"` for built-ins and FNV-1a 64-bit raw-byte hashing (`"local:<id>:<fnv1a:016x>"`) for local files so any edit immediately invalidates `state.toml`.
 
 ---
 
@@ -720,11 +719,10 @@ pub struct AppConfig {
 }
 ```
 
-#### Validation, Automatic Migration & Legacy Adoption:
+#### Validation & Automatic Migration:
 - `AppConfig::validate()` runs on `load_from_path()` to enforce `contrast_level` in `-1.0..=1.0` (normalizing `-0.0` to `0.0`) and validate/normalize `preset` (empty strings or `"none"`/`"off"` normalize to `None`; invalid/traversal IDs return `TermonetError::Config`).
 - When an outdated Termonet header schema (`Schema Version: N` with `N < 4`, covering v1/v2/v3 -> v4) or missing configuration file is encountered, Termonet automatically upgrades to Schema v4 while preserving existing `enabled_programs` and settings.
 - Minimal custom user configs without the `# Termonet Configuration` header are left untouched (`needs_migration()` returns `false`).
-- On first upgrade from `v1.5.x` (when `installed.toml` does not yet exist), `adopt_legacy_v1_5_assets()` inspects existing `kitty`/`waybar`/`rofi`/`hyprland` files against known `v1.5.2` SHA-256 digests and adopts unmodified defaults pinned to `official`.
 
 #### Schema Stability Invariant Across Feature Flags:
 - `AppConfig` and every configuration enum (`Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend`) are **unconditionally compiled** regardless of active Cargo features.
@@ -756,7 +754,7 @@ last_seed_candidates = ["#385e72", "#6a8a9c", "#2d4c5c"]
 1. **Strict Fingerprint, Source & Engine Check**:
    - `CacheSource::Wallpaper(path)`: requires matching `last_wallpaper_path` (direct or via `fs::canonicalize()`), a valid `last_wallpaper_hash` matching `(len:mtime_nanos:ino)`, and matching `last_scheme_variant` + `last_contrast_level` (via milli-unit comparison).
    - `CacheSource::Color(rgb)`: requires matching `last_seed_color` plus `last_scheme_variant` and `last_contrast_level` (and no active `last_preset`).
-   - `CacheSource::Preset { name, fingerprint }`: requires matching `last_preset` and `last_preset_fingerprint` (`builtin:<id>:v1` or `local:<id>:<fnv1a>`), so editing a local preset TOML file automatically invalidates the cache.
+   - `CacheSource::Preset { name, fingerprint }`: requires matching `last_preset` and `last_preset_fingerprint` (`builtin:<id>:v2` or `local:<id>:<fnv1a>`), so editing a local preset TOML file automatically invalidates the cache.
 2. **Theme & Config Fingerprint Match**: Verifies both `last_is_dark == is_dark` and `last_config_fingerprint == config_fingerprint` (derived from `enabled_programs`, rules, and templates so modifying rules or target selection invalidates cached state).
 3. **Bypass Flag**: The `-f` / `--force` CLI flag bypasses all cache checks.
 

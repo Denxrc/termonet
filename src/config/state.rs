@@ -3,11 +3,12 @@
 use crate::config::AppPaths;
 use crate::core::color::RgbColor;
 use crate::core::{PaletteOptions, SchemeVariant};
-use crate::error::Result;
+use crate::error::{Result, TermonetError};
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, TryLockError};
 use std::io::ErrorKind;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// Source of color palette generation for state caching.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +125,37 @@ impl AppStateCache {
     pub fn compute_hash<P: AsRef<Path>>(wallpaper_path: P) -> Option<String> {
         let (len, mtime, ino) = Self::metadata_parts(wallpaper_path)?;
         Some(format!("{len}:{mtime}:{ino}"))
+    }
+
+    /// Acquires an exclusive advisory lock (`*.toml.lock`) for `state_path` with a 5s bounded wait.
+    pub fn lock_for_path<P: AsRef<Path>>(state_path: P) -> Result<fs::File> {
+        let lock_path = state_path.as_ref().with_extension("toml.lock");
+        if let Some(parent) = lock_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)?;
+        let start = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(5) => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(err) => {
+                    return Err(TermonetError::Config(format!(
+                        "Failed locking state cache '{}': {err}",
+                        lock_path.display()
+                    )));
+                }
+            }
+        }
     }
 
     /// Stores up to 5 seed candidates as lowercase `#rrggbb` strings (`None` if empty).

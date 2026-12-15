@@ -42,7 +42,15 @@ fn test_cli_color_apply_succeeds_without_wallpaper_daemon() {
         ..Default::default()
     };
 
-    let res = run_cli_mode_with_context(&args, config, Some(Vec::new()), Some(&state_file), None);
+    let res = run_cli_mode_with_options(
+        &args,
+        config,
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            ..Default::default()
+        },
+    );
     assert!(res.is_ok());
     assert!(res.unwrap());
 
@@ -74,12 +82,15 @@ fn test_cli_theme_explicit_and_toggle() {
         ..Default::default()
     };
 
-    run_cli_mode_with_context(
+    run_cli_mode_with_options(
         &args_light,
         config.clone(),
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&config_file),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&config_file),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -93,12 +104,15 @@ fn test_cli_theme_explicit_and_toggle() {
         toggle_theme: true,
         ..Default::default()
     };
-    run_cli_mode_with_context(
+    run_cli_mode_with_options(
         &args_toggle,
         cfg,
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&config_file),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&config_file),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -150,12 +164,15 @@ fn test_cli_theme_does_not_mutate_config_on_apply_failure() {
         ..Default::default()
     };
 
-    let res = run_cli_mode_with_context(
+    let res = run_cli_mode_with_options(
         &args,
         initial_config,
-        Some(vec![failing_rule]),
-        Some(&state_file),
-        Some(&config_file),
+        CliRunContext {
+            custom_rules: Some(vec![failing_rule]),
+            state_file: Some(&state_file),
+            config_file: Some(&config_file),
+            ..Default::default()
+        },
     );
     assert!(res.is_err());
 
@@ -188,7 +205,15 @@ fn test_cli_color_mode_works_without_images_or_wallpaper() {
         ..Default::default()
     };
 
-    let res = run_cli_mode_with_context(&args, config, Some(Vec::new()), Some(&state_file), None);
+    let res = run_cli_mode_with_options(
+        &args,
+        config,
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            ..Default::default()
+        },
+    );
     assert!(res.unwrap());
 
     let cache = AppStateCache::load_from_path(&state_file).unwrap();
@@ -225,7 +250,15 @@ fn test_cli_manual_backend_works_without_wallpaper_feature() {
         ..Default::default()
     };
 
-    let res = run_cli_mode_with_context(&args, config, Some(Vec::new()), Some(&state_file), None);
+    let res = run_cli_mode_with_options(
+        &args,
+        config,
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            ..Default::default()
+        },
+    );
     assert!(
         res.is_ok(),
         "Manual backend should succeed without wallpaper feature: {:?}",
@@ -238,12 +271,14 @@ fn test_cli_manual_backend_works_without_wallpaper_feature() {
         wallpaper_backend: crate::config::WallpaperBackend::Auto,
         ..Default::default()
     };
-    let auto_err = run_cli_mode_with_context(
+    let auto_err = run_cli_mode_with_options(
         &args,
         auto_config,
-        Some(Vec::new()),
-        Some(&state_file),
-        None,
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            ..Default::default()
+        },
     )
     .unwrap_err();
     assert!(
@@ -257,12 +292,14 @@ fn test_cli_manual_backend_works_without_wallpaper_feature() {
         manual_wallpaper_path: Some(temp_dir.join("missing.png").to_string_lossy().into_owned()),
         ..Default::default()
     };
-    let missing_err = run_cli_mode_with_context(
+    let missing_err = run_cli_mode_with_options(
         &args,
         missing_manual_config,
-        Some(Vec::new()),
-        Some(&state_file),
-        None,
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            ..Default::default()
+        },
     )
     .unwrap_err();
     assert!(matches!(
@@ -285,7 +322,15 @@ fn test_cli_wallpaper_flag_errors_without_images_feature() {
         enabled_programs: Vec::new(),
         ..Default::default()
     };
-    let err = run_cli_mode_with_context(&args, config, Some(Vec::new()), None, None).unwrap_err();
+    let err = run_cli_mode_with_options(
+        &args,
+        config,
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
     assert!(
         err.to_string().contains("images"),
         "Expected error mentioning images, got: {err}"
@@ -326,12 +371,15 @@ fn test_cli_theme_persists_even_on_cache_hit() {
         color: Some("#112233".to_string()),
         ..Default::default()
     };
-    let handled = run_cli_mode_with_context(
+    let handled = run_cli_mode_with_options(
         &args,
         config,
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&cfg_file),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert!(handled);
@@ -402,13 +450,16 @@ fn test_cli_partial_rule_failure_attempts_all_and_preserves_config_and_state() {
         color: Some("#336699".to_string()),
         ..Default::default()
     };
-    let res = run_cli_mode_with_full_context(
+    let res = run_cli_mode_with_options(
         &args,
         initial_config,
-        Some(vec![bad_rule, good_rule]),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&temp_dir),
+        CliRunContext {
+            custom_rules: Some(vec![bad_rule, good_rule]),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            ..Default::default()
+        },
     );
     assert!(res.is_err(), "Partial rule failure must return Err");
     assert!(
@@ -496,13 +547,15 @@ fn test_cli_hooks_execute_concurrently_and_block_red_commands() {
         ..Default::default()
     };
 
-    let applied = run_cli_mode_with_full_context(
+    let applied = run_cli_mode_with_options(
         &args,
         config,
-        Some(rules),
-        Some(&state_file),
-        None,
-        Some(&temp_dir),
+        CliRunContext {
+            custom_rules: Some(rules),
+            state_file: Some(&state_file),
+            templates_dir: Some(&temp_dir),
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -767,14 +820,15 @@ fn test_cli_config_only_save_persists_variant_contrast_preset_and_clear() {
         save: true,
         ..Default::default()
     };
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_engine,
         initial,
-        Some(Vec::new()),
-        None,
-        Some(&cfg_file),
-        None,
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            config_file: Some(&cfg_file),
+            presets_dir: Some(&presets_dir),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert!(handled);
@@ -790,14 +844,15 @@ fn test_cli_config_only_save_persists_variant_contrast_preset_and_clear() {
         save: true,
         ..Default::default()
     };
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_preset,
         cfg1,
-        Some(Vec::new()),
-        None,
-        Some(&cfg_file),
-        None,
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            config_file: Some(&cfg_file),
+            presets_dir: Some(&presets_dir),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert!(handled);
@@ -812,14 +867,15 @@ fn test_cli_config_only_save_persists_variant_contrast_preset_and_clear() {
         save: true,
         ..Default::default()
     };
-    let err = run_cli_mode_with_all_context(
+    let err = run_cli_mode_with_options(
         &args_missing,
         cfg2.clone(),
-        Some(Vec::new()),
-        None,
-        Some(&cfg_file),
-        None,
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            config_file: Some(&cfg_file),
+            presets_dir: Some(&presets_dir),
+            ..Default::default()
+        },
     )
     .unwrap_err();
     assert!(
@@ -835,14 +891,15 @@ fn test_cli_config_only_save_persists_variant_contrast_preset_and_clear() {
         save: true,
         ..Default::default()
     };
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_clear,
         cfg2,
-        Some(Vec::new()),
-        None,
-        Some(&cfg_file),
-        None,
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            config_file: Some(&cfg_file),
+            presets_dir: Some(&presets_dir),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert!(handled);
@@ -902,14 +959,16 @@ fn test_cli_apply_with_save_is_transactional_and_isolated() {
         save: true,
         ..Default::default()
     };
-    let res = run_cli_mode_with_all_context(
+    let res = run_cli_mode_with_options(
         &args_fail_save,
         initial.clone(),
-        Some(vec![failing_rule]),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&temp_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(vec![failing_rule]),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
     );
     assert!(res.is_err());
 
@@ -938,14 +997,16 @@ fn test_cli_apply_with_save_is_transactional_and_isolated() {
         save: false,
         ..Default::default()
     };
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_theme_oneshot,
         ok_config,
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&temp_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert!(handled);
@@ -977,14 +1038,16 @@ fn test_cli_apply_with_save_is_transactional_and_isolated() {
         save: true,
         ..Default::default()
     };
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_apply_save,
         after_oneshot,
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&temp_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert!(handled);
@@ -1045,14 +1108,16 @@ fn test_cli_apply_preset_works_without_images_and_invalidates_on_local_edit() {
         preset: Some(PresetArg::Named("nord".to_string())),
         ..Default::default()
     };
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_nord,
         config.clone(),
-        Some(vec![rule.clone()]),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&templates_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(vec![rule.clone()]),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&templates_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert!(handled);
@@ -1063,19 +1128,21 @@ fn test_cli_apply_preset_works_without_images_and_invalidates_on_local_edit() {
     assert_eq!(cache_nord.last_preset.as_deref(), Some("nord"));
     assert_eq!(
         cache_nord.last_preset_fingerprint.as_deref(),
-        Some("builtin:nord:v1")
+        Some("builtin:nord:v2")
     );
 
     // 2. Second run hits cache (overwrite output with sentinel to prove cache hit skips re-render)
     std::fs::write(&out_path, "sentinel\n").unwrap();
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_nord,
         config.clone(),
-        Some(vec![rule.clone()]),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&templates_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(vec![rule.clone()]),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&templates_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert!(handled);
@@ -1110,14 +1177,16 @@ fn test_cli_apply_preset_works_without_images_and_invalidates_on_local_edit() {
         preset: Some(PresetArg::Named("custom-glow".to_string())),
         ..Default::default()
     };
-    run_cli_mode_with_all_context(
+    run_cli_mode_with_options(
         &args_local,
         config.clone(),
-        Some(vec![rule.clone()]),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&templates_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(vec![rule.clone()]),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&templates_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert_eq!(
@@ -1131,14 +1200,16 @@ fn test_cli_apply_preset_works_without_images_and_invalidates_on_local_edit() {
 
     // 4. Cache hit on unchanged local preset
     std::fs::write(&out_path, "sentinel-local\n").unwrap();
-    run_cli_mode_with_all_context(
+    run_cli_mode_with_options(
         &args_local,
         config.clone(),
-        Some(vec![rule.clone()]),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&templates_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(vec![rule.clone()]),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&templates_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert_eq!(
@@ -1158,14 +1229,16 @@ fn test_cli_apply_preset_works_without_images_and_invalidates_on_local_edit() {
         ),
     )
     .unwrap();
-    run_cli_mode_with_all_context(
+    run_cli_mode_with_options(
         &args_local,
         config,
-        Some(vec![rule]),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&templates_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(vec![rule]),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&templates_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert_eq!(
@@ -1208,14 +1281,16 @@ fn test_cli_active_config_preset_conflicts_with_variant_unless_overridden() {
         variant: Some(crate::core::SchemeVariant::Vibrant),
         ..Default::default()
     };
-    let err = run_cli_mode_with_all_context(
+    let err = run_cli_mode_with_options(
         &args_conflict,
         config.clone(),
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&temp_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap_err();
     assert!(
@@ -1235,14 +1310,16 @@ fn test_cli_active_config_preset_conflicts_with_variant_unless_overridden() {
         variant: Some(crate::core::SchemeVariant::Vibrant),
         ..Default::default()
     };
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_clear_override,
         config.clone(),
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&temp_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert!(handled);
@@ -1264,14 +1341,16 @@ fn test_cli_active_config_preset_conflicts_with_variant_unless_overridden() {
         variant: Some(crate::core::SchemeVariant::Expressive),
         ..Default::default()
     };
-    let handled = run_cli_mode_with_all_context(
+    let handled = run_cli_mode_with_options(
         &args_color_override,
         config,
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&temp_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap();
     assert!(handled);
@@ -1292,14 +1371,16 @@ fn test_cli_active_config_preset_conflicts_with_variant_unless_overridden() {
         variant: Some(crate::core::SchemeVariant::Vibrant),
         ..Default::default()
     };
-    let err_cli = run_cli_mode_with_all_context(
+    let err_cli = run_cli_mode_with_options(
         &cli_preset_conflict,
         crate::config::AppConfig::default(),
-        Some(Vec::new()),
-        Some(&state_file),
-        Some(&cfg_file),
-        Some(&temp_dir),
-        Some(&presets_dir),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
     )
     .unwrap_err();
     let msg_cli = err_cli.to_string();

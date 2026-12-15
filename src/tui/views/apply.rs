@@ -28,13 +28,7 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
     let text_color = state.text_color();
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
-    let cmd_color = if state.is_dark_mode() {
-        Color::Rgb(255, 204, 102)
-    } else if let Some(scheme) = state.active_scheme() {
-        Color::from(scheme.tertiary)
-    } else {
-        Color::Rgb(180, 100, 20)
-    };
+    let cmd_color = super::common::accent_cmd_color(state);
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)

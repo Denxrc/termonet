@@ -108,12 +108,6 @@ impl AppPaths {
         }
         PathBuf::from(path)
     }
-
-    /// Trims outer whitespace and expands `~` prefix for interactive/CLI user paths.
-    #[must_use]
-    pub fn expand_tilde_trimmed(path: &str) -> PathBuf {
-        Self::expand_tilde(path.trim())
-    }
 }
 
 #[cfg(test)]

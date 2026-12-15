@@ -1,6 +1,7 @@
 //! Individual TUI views and widgets.
 
 pub mod apply;
+mod common;
 pub mod header;
 pub mod modals;
 pub mod preview;

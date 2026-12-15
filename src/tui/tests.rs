@@ -2437,7 +2437,6 @@ fn test_render_confirm_modal_displays_v2_extra_files_and_patches_en_and_ru() {
         template_bytes: None,
         extra_templates: Vec::new(),
         parsed_rule,
-        upstream_rule_sha256: String::new(),
     }];
 
     for lang in [crate::config::Language::En, crate::config::Language::Ru] {
@@ -3670,8 +3669,8 @@ fn test_tui_v2_source_picker_swatches_truncation_and_theme_surface_preview() {
         other => panic!("expected SourcePicker modal, got {other:?}"),
     };
     assert!(
-        preset_count >= 5,
-        "Expected 4 built-in + 1 local preset with populated swatches, got {preset_count}"
+        preset_count >= 11,
+        "Expected 10 built-in + 1 local preset with populated swatches, got {preset_count}"
     );
 
     // Render SourcePicker at 80x24 and verify ellipsis truncation without border corruption

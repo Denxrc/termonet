@@ -4,8 +4,8 @@ use std::env;
 #[cfg(feature = "tui")]
 use std::path::PathBuf;
 use termonet::cli::{
-    CliAction, format_version_string, handle_list_presets, parse_cli_args, print_help,
-    run_cli_mode_with_context,
+    CliAction, CliRunContext, format_version_string, handle_list_presets, parse_cli_args,
+    print_help, run_cli_mode_with_options,
 };
 #[cfg(feature = "tui")]
 use termonet::cli::{CliArgs, PresetArg};
@@ -281,7 +281,7 @@ fn tui_disabled_error() -> TermonetError {
 }
 
 fn dispatch_action(action: CliAction) -> Result<()> {
-    let (cli_args, wallpaper_path, force_wizard) = match action {
+    let (cli_args, force_wizard) = match action {
         CliAction::Help => {
             print_help();
             return Ok(());
@@ -314,7 +314,6 @@ fn dispatch_action(action: CliAction) -> Result<()> {
         } => {
             let service = RegistryService::from_system_paths()?;
             service.ensure_default_repo_config()?;
-            let _ = service.adopt_legacy_v1_5_assets();
             let mut cfg = AppConfig::load()?.unwrap_or_default();
             apply_backup_flags(&mut cfg, no_backup, backup);
             let cfg_file = termonet::config::AppPaths::config_file()?;
@@ -391,13 +390,12 @@ fn dispatch_action(action: CliAction) -> Result<()> {
         }
         CliAction::Run {
             cli_args,
-            wallpaper_path,
             force_wizard,
-        } => (cli_args, wallpaper_path, force_wizard),
+        } => (cli_args, force_wizard),
     };
 
     #[cfg(not(feature = "images"))]
-    if wallpaper_path.is_some() || cli_args.wallpaper.is_some() {
+    if cli_args.wallpaper.is_some() {
         return Err(TermonetError::Config(
             "Wallpaper image support (-w/--wallpaper) requires the 'images' feature to be enabled"
                 .to_string(),
@@ -409,7 +407,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
 
     #[cfg(not(feature = "tui"))]
     if !is_headless {
-        let _ = (wallpaper_path, force_wizard);
+        let _ = force_wizard;
         return Err(tui_disabled_error());
     }
 
@@ -425,7 +423,6 @@ fn dispatch_action(action: CliAction) -> Result<()> {
             && let Ok(service) = RegistryService::from_system_paths()
         {
             let _ = service.ensure_default_repo_config();
-            let _ = service.adopt_legacy_v1_5_assets();
             match service.maybe_auto_update(&config, current_epoch_secs()) {
                 AutoUpdateOutcome::Completed(report) if !report.updated.is_empty() => {
                     println!(
@@ -439,7 +436,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
                 _ => {}
             }
         }
-        run_cli_mode_with_context(&cli_args, config, None, None, None)?;
+        run_cli_mode_with_options(&cli_args, config, CliRunContext::default())?;
         return Ok(());
     }
 
@@ -452,7 +449,6 @@ fn dispatch_action(action: CliAction) -> Result<()> {
             let mut s = AppState::new_deferred(config, start_wizard);
             if let Ok(service) = RegistryService::from_system_paths() {
                 let _ = service.ensure_default_repo_config();
-                let _ = service.adopt_legacy_v1_5_assets();
                 s.set_registry(std::sync::Arc::new(service));
                 s.schedule_startup_auto_update(current_epoch_secs());
             }
@@ -470,7 +466,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
         init_tui_palette_state(
             &mut state,
             &cli_args,
-            wallpaper_path.as_deref(),
+            cli_args.wallpaper.as_deref(),
             presets_dir.as_deref(),
         )?;
 
@@ -481,7 +477,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
 
     #[cfg(not(feature = "tui"))]
     {
-        let _ = (wallpaper_path, force_wizard);
+        let _ = force_wizard;
         Err(tui_disabled_error())
     }
 }

@@ -451,7 +451,6 @@ impl<T: RegistryTransport> RegistryService<T> {
                 template_bytes,
                 extra_templates,
                 parsed_rule,
-                upstream_rule_sha256: actual_rule_sha,
             });
         }
 
@@ -676,7 +675,6 @@ impl<T: RegistryTransport> RegistryService<T> {
                     .as_deref()
                     .map(sha256_hex)
                     .unwrap_or_default(),
-                upstream_rule_sha256: Some(item.upstream_rule_sha256.clone()),
                 extra_templates: installed_extras,
             };
 

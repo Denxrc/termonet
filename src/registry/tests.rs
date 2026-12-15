@@ -74,100 +74,6 @@ fn build_manifest(entries: &[(&str, &str, u32, u32, &str, &str, &str)]) -> Strin
 }
 
 #[test]
-fn test_adopt_legacy_v1_5_unmodified_vs_modified_files() {
-    let paths = temp_registry_paths("adopt");
-    fs::create_dir_all(&paths.rules_dir).unwrap();
-    fs::create_dir_all(&paths.templates_dir).unwrap();
-
-    let kitty_rule = concat!(
-        "version = 2\n",
-        "name = \"Kitty\"\n",
-        "template = \"kitty.tmpl\"\n",
-        "output_path = \"~/.config/kitty/colors-termonet.conf\"\n",
-        "target_config = \"~/.config/kitty/kitty.conf\"\n",
-        "import_line = \"include colors-termonet.conf\"\n",
-        "import_position = \"bottom\"\n",
-        "reload_cmd = \"killall -SIGUSR1 kitty\"\n"
-    );
-    let kitty_tmpl = concat!(
-        "# ==============================================================================\n",
-        "# Termonet Kitty Color Scheme\n",
-        "# Generated automatically by Termonet\n",
-        "# termonet-version: 4\n",
-        "# ==============================================================================\n\n",
-        "background {{ terminal.background.hex }}\n",
-        "foreground {{ terminal.foreground.hex }}\n",
-        "selection_background {{ active.secondary_container.hex }}\n",
-        "selection_foreground {{ active.on_secondary_container.hex }}\n",
-        "cursor {{ terminal.cursor.hex }}\n",
-        "cursor_text_color {{ terminal.background.hex }}\n\n",
-        "# Tab Bar (Material You)\n",
-        "active_tab_foreground {{ active.on_primary_container.hex }}\n",
-        "active_tab_background {{ active.primary_container.hex }}\n",
-        "inactive_tab_foreground {{ active.on_surface_variant.hex }}\n",
-        "inactive_tab_background {{ active.surface_variant.hex }}\n",
-        "tab_bar_background {{ active.surface.hex }}\n\n",
-        "# Window Borders & Alerts\n",
-        "active_border_color {{ active.primary.hex }}\n",
-        "inactive_border_color {{ active.surface_variant.hex }}\n",
-        "bell_border_color {{ active.error.hex }}\n\n",
-        "# URL & Highlights\n",
-        "url_color {{ active.primary.hex }}\n\n",
-        "# ANSI 16 Colors\n",
-        "# Black\n",
-        "color0 {{ terminal.color0.hex }}\n",
-        "color8 {{ terminal.color8.hex }}\n\n",
-        "# Red\n",
-        "color1 {{ terminal.color1.hex }}\n",
-        "color9 {{ terminal.color9.hex }}\n\n",
-        "# Green\n",
-        "color2 {{ terminal.color2.hex }}\n",
-        "color10 {{ terminal.color10.hex }}\n\n",
-        "# Yellow\n",
-        "color3 {{ terminal.color3.hex }}\n",
-        "color11 {{ terminal.color11.hex }}\n\n",
-        "# Blue\n",
-        "color4 {{ terminal.color4.hex }}\n",
-        "color12 {{ terminal.color12.hex }}\n\n",
-        "# Magenta\n",
-        "color5 {{ terminal.color5.hex }}\n",
-        "color13 {{ terminal.color13.hex }}\n\n",
-        "# Cyan\n",
-        "color6 {{ terminal.color6.hex }}\n",
-        "color14 {{ terminal.color14.hex }}\n\n",
-        "# White\n",
-        "color7 {{ terminal.color7.hex }}\n",
-        "color15 {{ terminal.color15.hex }}\n"
-    );
-    fs::write(paths.rules_dir.join("kitty.toml"), kitty_rule).unwrap();
-    fs::write(paths.templates_dir.join("kitty.tmpl"), kitty_tmpl).unwrap();
-
-    // Modified waybar rule must NOT be adopted
-    fs::write(
-        paths.rules_dir.join("waybar.toml"),
-        "version = 2\nname = \"Waybar\"\ntemplate = \"waybar.tmpl\"\noutput_path = \"~/custom/waybar.css\"\n",
-    )
-    .unwrap();
-    fs::write(paths.templates_dir.join("waybar.tmpl"), "/* waybar */\n").unwrap();
-
-    let svc = RegistryService::with_paths_and_transport(
-        paths.clone(),
-        MockTransport::new(HashMap::new()),
-        "1.6.0".into(),
-    );
-    let adopted = svc.adopt_legacy_v1_5_assets().unwrap();
-    assert_eq!(adopted, vec!["kitty".to_string()]);
-
-    let installed: InstalledManifest =
-        toml::from_str(&fs::read_to_string(&paths.installed_file).unwrap()).unwrap();
-    assert_eq!(installed.installed.len(), 1);
-    assert_eq!(installed.installed[0].id, "kitty");
-    assert_eq!(installed.installed[0].repo, OFFICIAL_REPO_NAME);
-
-    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
-}
-
-#[test]
 fn test_install_programs_validates_in_memory_and_normalizes_template_name() {
     let paths = temp_registry_paths("install_norm");
     let rule_txt = sample_rule("Foot", 1, "shared_weird_name.tmpl");
@@ -1073,7 +979,6 @@ fn test_corrupt_installed_toml_fails_instead_of_wiping_manifest() {
             files: vec![],
             patches: vec![],
         },
-        upstream_rule_sha256: String::new(),
     };
     assert!(svc.commit_install(&[dummy], false, false).is_err());
 
@@ -1179,7 +1084,6 @@ fn test_commit_install_rolls_back_entire_batch_on_second_package_error() {
             files: vec![],
             patches: vec![],
         },
-        upstream_rule_sha256: String::new(),
     }
     };
 

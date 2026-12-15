@@ -15,8 +15,6 @@ use crate::wallpaper::path::sanitize_wallpaper_path;
 
 const DE_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
 
-pub use crate::wallpaper::path::percent_decode;
-
 /// Parses and cleans a GNOME or generic desktop wallpaper URI string.
 /// Handles stripping quotes, `file://` scheme, and percent decoding.
 #[must_use]

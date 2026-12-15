@@ -36,7 +36,6 @@ pub enum CliAction {
     DebugWallpaper,
     Run {
         cli_args: CliArgs,
-        wallpaper_path: Option<String>,
         force_wizard: bool,
     },
 }
@@ -486,11 +485,10 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
         ));
     }
 
-    cli_args.wallpaper = wallpaper_path.clone();
+    cli_args.wallpaper = wallpaper_path;
 
     Ok(CliAction::Run {
         cli_args,
-        wallpaper_path,
         force_wizard,
     })
 }

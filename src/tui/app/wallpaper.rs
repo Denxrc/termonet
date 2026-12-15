@@ -544,35 +544,7 @@ impl AppState {
             Some(ref p) => p.clone(),
             None => AppPaths::state_file()?,
         };
-        let lock_path = state_path.with_extension("toml.lock");
-        if let Some(parent) = lock_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
-        }
-        let lock_file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&lock_path)?;
-        let start = std::time::Instant::now();
-        loop {
-            match lock_file.try_lock() {
-                Ok(()) => break,
-                Err(std::fs::TryLockError::WouldBlock)
-                    if start.elapsed() < std::time::Duration::from_secs(5) =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(err) => {
-                    return Err(crate::error::TermonetError::Config(format!(
-                        "Failed locking state cache '{}': {err}",
-                        lock_path.display()
-                    )));
-                }
-            }
-        }
+        let _state_lock = crate::config::AppStateCache::lock_for_path(&state_path)?;
 
         let rules_dir = self
             .custom_rules_dir

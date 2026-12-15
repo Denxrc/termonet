@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph},
 };
 
-use crate::config::{DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend};
+use crate::config::{DisplayServer, FontMode, Language, TuiTheme};
 use crate::core::SchemeVariant;
 use crate::i18n::Translations;
 use crate::tui::app::{AppState, WizardState};
@@ -64,19 +64,8 @@ pub(super) fn render_step_finish(
         DisplayServer::X11 => "X11",
     };
 
-    let backend_str = match wizard.config.wallpaper_backend {
-        WallpaperBackend::Auto => t.wizard_backend_auto,
-        WallpaperBackend::Swww => "swww",
-        WallpaperBackend::Hyprpaper => "hyprpaper",
-        WallpaperBackend::Awww => "awww",
-        WallpaperBackend::Wpaperd => "wpaperd",
-        WallpaperBackend::Swaybg => "swaybg",
-        WallpaperBackend::Gnome => "GNOME",
-        WallpaperBackend::Kde => "KDE Plasma",
-        WallpaperBackend::Feh => "feh",
-        WallpaperBackend::Nitrogen => "nitrogen",
-        WallpaperBackend::Manual => t.wizard_backend_manual,
-    };
+    let backend_str =
+        crate::tui::views::common::backend_short_label(wizard.config.wallpaper_backend, t);
 
     let programs_str = if wizard.config.enabled_programs.is_empty() {
         t.wizard_summary_programs_empty.to_string()

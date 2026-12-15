@@ -1,8 +1,6 @@
 //! External application template registry management.
 
 #[cfg(feature = "registry")]
-mod adopt;
-#[cfg(feature = "registry")]
 mod catalog;
 #[cfg(feature = "registry")]
 pub mod client;
@@ -39,7 +37,7 @@ use crate::template::ProgramRule;
 #[cfg(feature = "registry")]
 use std::collections::HashMap;
 #[cfg(feature = "registry")]
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Default official repository identifier.
 #[cfg(feature = "registry")]
@@ -87,7 +85,6 @@ pub struct PreparedInstall {
     pub template_bytes: Option<Vec<u8>>,
     pub extra_templates: Vec<PreparedTemplateFile>,
     pub parsed_rule: ProgramRule,
-    pub upstream_rule_sha256: String,
 }
 
 /// Outcome of the weekly automatic registry update check.
@@ -128,7 +125,6 @@ pub trait RegistryOps: Send + Sync {
     ) -> Result<UpdateReport>;
     fn remove_program(&self, id: &str) -> Result<()>;
     fn maybe_auto_update(&self, config: &AppConfig, now_epoch_secs: u64) -> AutoUpdateOutcome;
-    fn rules_dir(&self) -> &Path;
 }
 
 #[cfg(feature = "registry")]
@@ -181,10 +177,6 @@ impl<T: RegistryTransport> RegistryOps for RegistryService<T> {
 
     fn maybe_auto_update(&self, config: &AppConfig, now_epoch_secs: u64) -> AutoUpdateOutcome {
         Self::maybe_auto_update(self, config, now_epoch_secs)
-    }
-
-    fn rules_dir(&self) -> &Path {
-        &self.paths.rules_dir
     }
 }
 

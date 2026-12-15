@@ -15,7 +15,6 @@ mod safety;
 mod tests;
 
 pub use inject::{inject_import, inject_import_cow};
-pub use loader::extract_template_version;
 use safety::sanitize_rule_id;
 pub use safety::{
     HookTrustLevel, PathSafetyContext, check_target_path_safety, classify_reload_cmd,

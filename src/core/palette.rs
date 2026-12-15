@@ -368,14 +368,20 @@ impl GeneratedPalette {
             195.0, // Cyan
         ];
 
-        // Harmonize each semantic hue towards the wallpaper seed color via Google MCU
-        let mut harm_hues = [0.0f64; 6];
-        for (i, &base_hue) in base_hues.iter().enumerate() {
-            let base_rgb: MaterialRgb = Hct::from(base_hue, 40.0, 50.0).into();
-            let harmonized_rgb = harmonize(base_rgb, seed);
-            let harmonized_hct = Hct::new(harmonized_rgb);
-            harm_hues[i] = harmonized_hct.get_hue();
-        }
+        // Harmonize each semantic hue towards the wallpaper seed color via Google MCU.
+        // Skip expensive HCT + harmonize conversions in Monochrome where chroma is 0.0.
+        let harm_hues = if options.variant == SchemeVariant::Monochrome {
+            base_hues
+        } else {
+            let mut hues = [0.0f64; 6];
+            for (i, &base_hue) in base_hues.iter().enumerate() {
+                let base_rgb: MaterialRgb = Hct::from(base_hue, 40.0, 50.0).into();
+                let harmonized_rgb = harmonize(base_rgb, seed);
+                let harmonized_hct = Hct::new(harmonized_rgb);
+                hues[i] = harmonized_hct.get_hue();
+            }
+            hues
+        };
 
         let normal_tone = (72.0 + contrast * 12.0).clamp(56.0, 88.0);
         let bright_tone = (86.0 + contrast * 8.0).clamp(74.0, 96.0);

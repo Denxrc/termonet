@@ -103,11 +103,21 @@ pub fn handle_list_presets() -> crate::error::Result<()> {
     Ok(())
 }
 
+/// Optional path and rule overrides for headless CLI execution (embedding and tests).
+#[derive(Debug, Default)]
+pub struct CliRunContext<'a> {
+    pub custom_rules: Option<Vec<crate::template::ProgramRule>>,
+    pub state_file: Option<&'a std::path::Path>,
+    pub config_file: Option<&'a std::path::Path>,
+    pub templates_dir: Option<&'a std::path::Path>,
+    pub presets_dir: Option<&'a std::path::Path>,
+}
+
 /// Executes headless apply without TUI if `--apply`, `--toggle-theme`, `--theme`, or `--save` is passed.
 /// Returns `Ok(true)` if headless mode was executed, `Ok(false)` if interactive TUI should proceed.
 pub fn run_cli_mode(args: &CliArgs) -> crate::error::Result<bool> {
     let config = crate::config::AppConfig::load()?.unwrap_or_default();
-    run_cli_mode_with_context(args, config, None, None, None)
+    run_cli_mode_with_options(args, config, CliRunContext::default())
 }
 
 fn format_preset_precedence_note(active_preset: &str) -> String {
@@ -139,76 +149,6 @@ fn persist_cli_config(
         config.save()?;
     }
     Ok(())
-}
-
-fn lock_state_file(state_path: &std::path::Path) -> crate::error::Result<std::fs::File> {
-    let lock_path = state_path.with_extension("toml.lock");
-    if let Some(parent) = lock_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)?;
-    let start = std::time::Instant::now();
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(std::fs::TryLockError::WouldBlock)
-                if start.elapsed() < std::time::Duration::from_secs(5) =>
-            {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            Err(err) => {
-                return Err(crate::error::TermonetError::Config(format!(
-                    "Failed locking state cache '{}': {err}",
-                    lock_path.display()
-                )));
-            }
-        }
-    }
-}
-
-/// Headless execution with configurable context (useful for testing and embedding).
-pub fn run_cli_mode_with_context(
-    args: &CliArgs,
-    config: crate::config::AppConfig,
-    custom_rules: Option<Vec<crate::template::ProgramRule>>,
-    custom_state_file: Option<&std::path::Path>,
-    custom_config_file: Option<&std::path::Path>,
-) -> crate::error::Result<bool> {
-    run_cli_mode_with_full_context(
-        args,
-        config,
-        custom_rules,
-        custom_state_file,
-        custom_config_file,
-        None,
-    )
-}
-
-/// Headless execution with configurable rules, state, config, and templates directory overrides.
-pub fn run_cli_mode_with_full_context(
-    args: &CliArgs,
-    config: crate::config::AppConfig,
-    custom_rules: Option<Vec<crate::template::ProgramRule>>,
-    custom_state_file: Option<&std::path::Path>,
-    custom_config_file: Option<&std::path::Path>,
-    custom_templates_dir: Option<&std::path::Path>,
-) -> crate::error::Result<bool> {
-    run_cli_mode_with_all_context(
-        args,
-        config,
-        custom_rules,
-        custom_state_file,
-        custom_config_file,
-        custom_templates_dir,
-        None,
-    )
 }
 
 fn handle_config_only_save(
@@ -304,16 +244,19 @@ fn handle_config_only_save(
     Ok(true)
 }
 
-/// Headless execution with configurable rules, state, config, templates, and presets directory overrides.
-pub fn run_cli_mode_with_all_context(
+/// Headless execution with configurable rules, state, config, templates, and presets overrides.
+pub fn run_cli_mode_with_options(
     args: &CliArgs,
     config: crate::config::AppConfig,
-    custom_rules: Option<Vec<crate::template::ProgramRule>>,
-    custom_state_file: Option<&std::path::Path>,
-    custom_config_file: Option<&std::path::Path>,
-    custom_templates_dir: Option<&std::path::Path>,
-    custom_presets_dir: Option<&std::path::Path>,
+    ctx: CliRunContext<'_>,
 ) -> crate::error::Result<bool> {
+    let CliRunContext {
+        custom_rules,
+        state_file: custom_state_file,
+        config_file: custom_config_file,
+        templates_dir: custom_templates_dir,
+        presets_dir: custom_presets_dir,
+    } = ctx;
     let default_presets_dir = if custom_presets_dir.is_none() {
         crate::config::AppPaths::presets_dir().ok()
     } else {
@@ -708,7 +651,7 @@ pub fn run_cli_mode_with_all_context(
     persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
     maybe_print_preset_precedence_note(args, &persisted_config);
 
-    let _state_lock = lock_state_file(&state_path_owned)?;
+    let _state_lock = crate::config::AppStateCache::lock_for_path(&state_path_owned)?;
     let mut new_cache = AppStateCache::load_from_path(&state_path_owned).unwrap_or_default();
     new_cache.update_source_with_options(
         &source,

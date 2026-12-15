@@ -1,9 +1,11 @@
 //! Step 3 (`3. Apps`): interactive application list and dynamic details panel.
 
+#[cfg(feature = "registry")]
+use ratatui::style::Color;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
@@ -204,13 +206,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     let text_color = state.text_color();
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
-    let cmd_color = if state.is_dark_mode() {
-        Color::Rgb(255, 204, 102)
-    } else if let Some(scheme) = state.active_scheme() {
-        Color::from(scheme.tertiary)
-    } else {
-        Color::Rgb(180, 100, 20)
-    };
+    let cmd_color = super::common::accent_cmd_color(state);
 
     let Some(prog) = state.programs.get(state.selected_program_idx) else {
         let block = Block::default()

@@ -92,8 +92,14 @@ fn modal_block<'a>(
 fn preset_concise_subtitle<'a>(id: &str, description: &'a str) -> &'a str {
     match id {
         "catppuccin" => "Mocha / Latte",
-        "nord" => "Polar / Snow",
+        "dracula" => "Dracula / Alucard",
+        "everforest" => "Dark / Light",
         "gruvbox" => "Dark / Light",
+        "kanagawa" => "Wave / Lotus",
+        "nord" => "Polar / Snow",
+        "one-dark" => "One Dark / Light",
+        "rose-pine" => "Main / Dawn",
+        "solarized" => "Dark / Light",
         "tokyo-night" => "Night / Day",
         _ => description,
     }
@@ -494,7 +500,7 @@ fn render_settings_modal(
         DisplayServer::Wayland => "Wayland",
         DisplayServer::X11 => "X11",
     };
-    let backend_val = backend_short_label(state.config.wallpaper_backend, t);
+    let backend_val = super::common::backend_short_label(state.config.wallpaper_backend, t);
     let backups_val = if state.effective_create_backups() {
         t.settings_val_on
     } else {
@@ -1270,21 +1276,5 @@ fn variant_description(variant: SchemeVariant, t: &'static Translations) -> &'st
         SchemeVariant::Neutral => t.variant_desc_neutral,
         SchemeVariant::Rainbow => t.variant_desc_rainbow,
         SchemeVariant::FruitSalad => t.variant_desc_fruit_salad,
-    }
-}
-
-fn backend_short_label(backend: WallpaperBackend, t: &'static Translations) -> &'static str {
-    match backend {
-        WallpaperBackend::Auto => t.wizard_backend_auto,
-        WallpaperBackend::Swww => "swww",
-        WallpaperBackend::Hyprpaper => "hyprpaper",
-        WallpaperBackend::Awww => "awww",
-        WallpaperBackend::Wpaperd => "wpaperd",
-        WallpaperBackend::Swaybg => "swaybg",
-        WallpaperBackend::Gnome => "GNOME",
-        WallpaperBackend::Kde => "KDE Plasma",
-        WallpaperBackend::Feh => "feh",
-        WallpaperBackend::Nitrogen => "nitrogen",
-        WallpaperBackend::Manual => t.wizard_backend_manual,
     }
 }

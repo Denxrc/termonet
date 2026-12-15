@@ -347,7 +347,7 @@ fn test_stress_cli_invalid_flags_and_empty_install() {
         );
     }
 
-    // Invalid --theme / --color values parsed cleanly must fail in run_cli_mode_with_context
+    // Invalid --theme / --color values parsed cleanly must fail in run_cli_mode_with_options
     for runtime_bad in [
         vec!["termonet", "--theme", "neon"],
         vec!["termonet", "--color", "nothex", "--apply"],
@@ -357,12 +357,13 @@ fn test_stress_cli_invalid_flags_and_empty_install() {
             panic!("Expected CliAction::Run for {runtime_bad:?}");
         };
         assert!(
-            crate::cli::run_cli_mode_with_context(
+            crate::cli::run_cli_mode_with_options(
                 &cli_args,
                 AppConfig::default(),
-                Some(Vec::new()),
-                None,
-                None,
+                crate::cli::CliRunContext {
+                    custom_rules: Some(Vec::new()),
+                    ..Default::default()
+                },
             )
             .is_err(),
             "Expected runtime error for {runtime_bad:?}"
@@ -504,8 +505,8 @@ fn test_parse_cli_args_rejects_conflicting_backup_flags_and_accepts_dash_wallpap
         .map(str::to_string)
         .collect();
     match parse_cli_args(&dash_after_w).unwrap() {
-        CliAction::Run { wallpaper_path, .. } => {
-            assert_eq!(wallpaper_path.as_deref(), Some("-wall.png"));
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.wallpaper.as_deref(), Some("-wall.png"));
         }
         other => panic!("Expected CliAction::Run, got: {other:?}"),
     }
@@ -515,8 +516,8 @@ fn test_parse_cli_args_rejects_conflicting_backup_flags_and_accepts_dash_wallpap
         .map(str::to_string)
         .collect();
     match parse_cli_args(&after_double_dash).unwrap() {
-        CliAction::Run { wallpaper_path, .. } => {
-            assert_eq!(wallpaper_path.as_deref(), Some("-wall.png"));
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.wallpaper.as_deref(), Some("-wall.png"));
         }
         other => panic!("Expected CliAction::Run, got: {other:?}"),
     }

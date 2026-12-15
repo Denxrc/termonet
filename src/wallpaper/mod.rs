@@ -79,7 +79,7 @@ pub fn get_wallpaper_monitors(
                     "Manual wallpaper path not specified in configuration".into(),
                 )
             })?;
-            let p = crate::config::paths::AppPaths::expand_tilde(path);
+            let p = AppPaths::expand_tilde(path);
             if p.exists() {
                 Ok(MonitorWallpapers::single(p))
             } else {

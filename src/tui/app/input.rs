@@ -27,26 +27,6 @@ impl AppState {
         self.is_running = false;
     }
 
-    /// Returns list of indices of programs that are enabled and have an associated reload command.
-    #[must_use]
-    pub fn active_hook_indices(&self) -> Vec<usize> {
-        self.programs
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.enabled && p.reload_cmd.is_some())
-            .map(|(idx, _)| idx)
-            .collect()
-    }
-
-    /// Returns the number of programs that are enabled and have an associated reload command.
-    #[must_use]
-    pub fn active_hook_count(&self) -> usize {
-        self.programs
-            .iter()
-            .filter(|p| p.enabled && p.reload_cmd.is_some())
-            .count()
-    }
-
     /// Toggles the reload hook for the currently selected program in `Step::Apps`.
     pub fn toggle_selected_program_hook(&mut self) {
         if let Some(item) = self.programs.get_mut(self.selected_program_idx)

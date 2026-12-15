@@ -30,9 +30,42 @@ fn test_builtin_presets_resolve_with_aliases_and_valid_contrast() {
             "#eff1f5",
             "#8839ef",
         ),
-        ("nord", "Nord", "#2e3440", "#88c0d0", "#eceff4", "#5e81ac"),
+        (
+            "dracula", "Dracula", "#282a36", "#bd93f9", "#fffbeb", "#644ac9",
+        ),
+        (
+            "everforest",
+            "Everforest",
+            "#2d353b",
+            "#a7c080",
+            "#fdf6e3",
+            "#5b7300",
+        ),
         (
             "gruvbox", "Gruvbox", "#282828", "#fabd2f", "#fbf1c7", "#b57614",
+        ),
+        (
+            "kanagawa", "Kanagawa", "#1f1f28", "#7e9cd8", "#f2ecbc", "#4d699b",
+        ),
+        ("nord", "Nord", "#2e3440", "#88c0d0", "#eceff4", "#5e81ac"),
+        (
+            "one-dark", "One Dark", "#282c34", "#61afef", "#fafafa", "#4078f2",
+        ),
+        (
+            "rose-pine",
+            "Rosé Pine",
+            "#191724",
+            "#c4a7e7",
+            "#faf4ed",
+            "#785d99",
+        ),
+        (
+            "solarized",
+            "Solarized",
+            "#002b36",
+            "#268bd2",
+            "#fdf6e3",
+            "#2076b3",
         ),
         (
             "tokyo-night",
@@ -49,7 +82,7 @@ fn test_builtin_presets_resolve_with_aliases_and_valid_contrast() {
         assert_eq!(resolved.info.id, id);
         assert_eq!(resolved.info.name, name);
         assert_eq!(resolved.info.origin, PresetOrigin::Builtin);
-        assert_eq!(resolved.fingerprint, format!("builtin:{id}:v1"));
+        assert_eq!(resolved.fingerprint, format!("builtin:{id}:v2"));
 
         assert_eq!(resolved.palette.dark.background.to_hex(), dark_bg);
         assert_eq!(resolved.palette.dark.primary.to_hex(), dark_primary);
@@ -78,10 +111,24 @@ fn test_builtin_presets_resolve_with_aliases_and_valid_contrast() {
         ("mocha", "catppuccin"),
         ("latte", "catppuccin"),
         ("  Catppuccin-Mocha  ", "catppuccin"),
-        ("nord-dark", "nord"),
-        ("nord-light", "nord"),
+        ("dracula-dark", "dracula"),
+        ("alucard", "dracula"),
+        ("everforest-dark", "everforest"),
+        ("everforest-light", "everforest"),
         ("gruvbox-dark", "gruvbox"),
         ("gruvbox-light", "gruvbox"),
+        ("kanagawa-wave", "kanagawa"),
+        ("kanagawa-lotus", "kanagawa"),
+        ("nord-dark", "nord"),
+        ("nord-light", "nord"),
+        ("onedark", "one-dark"),
+        ("one_dark", "one-dark"),
+        ("one-light", "one-dark"),
+        ("rosepine", "rose-pine"),
+        ("rose_pine", "rose-pine"),
+        ("rose-pine-dawn", "rose-pine"),
+        ("solarized-dark", "solarized"),
+        ("solarized-light", "solarized"),
         ("tokyonight", "tokyo-night"),
         ("tokyo_night", "tokyo-night"),
         ("tokyo-night-day", "tokyo-night"),
@@ -98,6 +145,133 @@ fn test_builtin_presets_resolve_with_aliases_and_valid_contrast() {
     assert!(
         err.to_string().contains("--list-presets"),
         "Error must suggest --list-presets, got: {err}"
+    );
+}
+
+#[test]
+fn test_all_builtin_presets_meet_contrast_and_hierarchy_invariants() {
+    let (presets, warnings) = list_presets_from(None);
+    assert!(warnings.is_empty(), "Unexpected warnings: {warnings:?}");
+    assert_eq!(presets.len(), 10, "Expected exactly 10 built-in presets");
+
+    let mut violations = Vec::new();
+    for info in &presets {
+        let resolved = resolve_preset_from(&info.id, None).expect("builtin preset must resolve");
+        for (mode, scheme, term) in [
+            ("dark", &resolved.palette.dark, &resolved.palette.terminal),
+            (
+                "light",
+                &resolved.palette.light,
+                &resolved.palette.terminal_light,
+            ),
+        ] {
+            let id = &info.id;
+            assert_eq!(
+                scheme.surface, scheme.background,
+                "[{id}/{mode}] surface must equal background"
+            );
+            assert_ne!(
+                scheme.surface_variant, scheme.surface,
+                "[{id}/{mode}] surface_variant must differ from surface"
+            );
+            assert_ne!(
+                scheme.primary_container, scheme.surface,
+                "[{id}/{mode}] primary_container must differ from surface"
+            );
+            assert_ne!(
+                scheme.primary_container, scheme.surface_variant,
+                "[{id}/{mode}] primary_container must differ from surface_variant"
+            );
+            assert_ne!(
+                scheme.secondary_container, scheme.surface,
+                "[{id}/{mode}] secondary_container must differ from surface"
+            );
+            assert_ne!(
+                scheme.secondary_container, scheme.surface_variant,
+                "[{id}/{mode}] secondary_container must differ from surface_variant"
+            );
+
+            for (label, fg, bg, min_ratio) in [
+                ("on_surface/surface", scheme.on_surface, scheme.surface, 4.5),
+                (
+                    "on_background/background",
+                    scheme.on_background,
+                    scheme.background,
+                    4.5,
+                ),
+                (
+                    "on_primary_container/primary_container",
+                    scheme.on_primary_container,
+                    scheme.primary_container,
+                    4.5,
+                ),
+                (
+                    "on_secondary_container/secondary_container",
+                    scheme.on_secondary_container,
+                    scheme.secondary_container,
+                    4.5,
+                ),
+                ("on_primary/primary", scheme.on_primary, scheme.primary, 3.8),
+                (
+                    "on_secondary/secondary",
+                    scheme.on_secondary,
+                    scheme.secondary,
+                    3.8,
+                ),
+                (
+                    "on_tertiary/tertiary",
+                    scheme.on_tertiary,
+                    scheme.tertiary,
+                    3.8,
+                ),
+                ("on_error/error", scheme.on_error, scheme.error, 3.8),
+                ("term fg/bg", term.foreground, term.background, 4.5),
+                ("term color8/bg", term.color8, term.background, 2.5),
+                ("term color1/bg", term.color1, term.background, 3.0),
+                ("term color2/bg", term.color2, term.background, 3.0),
+                ("term color3/bg", term.color3, term.background, 3.0),
+                ("term color4/bg", term.color4, term.background, 3.0),
+            ] {
+                let ratio = fg.contrast_ratio(&bg);
+                if ratio < min_ratio {
+                    violations.push(format!(
+                        "[{id}/{mode}] {label} contrast {ratio:.2}:1 < {min_ratio}:1 ({} on {})",
+                        fg.to_hex(),
+                        bg.to_hex()
+                    ));
+                }
+            }
+
+            assert_ne!(
+                term.color0, term.background,
+                "[{id}/{mode}] color0 must not equal background"
+            );
+            assert_ne!(
+                term.color15, term.background,
+                "[{id}/{mode}] color15 must not equal background"
+            );
+
+            for (slot, normal, bright) in [
+                (1, term.color1, term.color9),
+                (2, term.color2, term.color10),
+                (3, term.color3, term.color11),
+                (4, term.color4, term.color12),
+                (5, term.color5, term.color13),
+                (6, term.color6, term.color14),
+            ] {
+                assert_ne!(
+                    normal,
+                    bright,
+                    "[{id}/{mode}] ANSI color{slot} and color{} must be distinct",
+                    slot + 8
+                );
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "WCAG violations:\n{}",
+        violations.join("\n")
     );
 }
 
@@ -407,7 +581,18 @@ seed = "#112233"
     let ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
-        vec!["catppuccin", "gruvbox", "nord", "rose-pine", "tokyo-night"]
+        vec![
+            "catppuccin",
+            "dracula",
+            "everforest",
+            "gruvbox",
+            "kanagawa",
+            "nord",
+            "one-dark",
+            "rose-pine",
+            "solarized",
+            "tokyo-night"
+        ]
     );
 
     let nord = presets.iter().find(|p| p.id == "nord").unwrap();

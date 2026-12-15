@@ -192,7 +192,6 @@ pub struct WizardState {
     pub selected_idx: usize,
     pub config: AppConfig,
     pub original_config: Option<AppConfig>,
-    pub available_rules: Vec<ProgramRule>,
     pub catalog: Vec<CatalogEntry>,
     pub opened_from_main: bool,
     pub env_substep: EnvSubStep,
@@ -258,7 +257,6 @@ impl WizardState {
             selected_idx: 0,
             original_config,
             config,
-            available_rules: Vec::new(),
             catalog: Vec::new(),
             opened_from_main,
             env_substep: EnvSubStep::ServerAndBackend,
@@ -271,38 +269,15 @@ impl WizardState {
     /// Creates a new wizard state initialized with the given base config.
     #[must_use]
     pub fn new(config: AppConfig) -> Self {
-        let available_rules = ProgramRule::load_all().unwrap_or_default();
-        let catalog = rules_to_local_catalog(&available_rules);
+        let local_rules = ProgramRule::load_all().unwrap_or_default();
+        let catalog = rules_to_local_catalog(&local_rules);
         let mut s = Self {
             step: WizardStep::Language,
             selected_idx: 0,
             config,
             original_config: None,
-            available_rules,
             catalog,
             opened_from_main: false,
-            env_substep: EnvSubStep::ServerAndBackend,
-            discovered_monitors: None,
-            config_file_display: Self::compute_config_file_display(),
-            pending_downloads: Vec::new(),
-        };
-        s.refresh_pending_downloads();
-        s
-    }
-
-    /// Creates a wizard state invoked from within the main running TUI session.
-    #[must_use]
-    pub fn new_from_main(config: AppConfig) -> Self {
-        let available_rules = ProgramRule::load_all().unwrap_or_default();
-        let catalog = rules_to_local_catalog(&available_rules);
-        let mut s = Self {
-            step: WizardStep::Language,
-            selected_idx: 0,
-            original_config: Some(config.clone()),
-            config,
-            available_rules,
-            catalog,
-            opened_from_main: true,
             env_substep: EnvSubStep::ServerAndBackend,
             discovered_monitors: None,
             config_file_display: Self::compute_config_file_display(),

@@ -134,8 +134,6 @@ pub struct InstalledEntry {
     #[serde(default)]
     pub template_sha256: String,
     #[serde(default)]
-    pub upstream_rule_sha256: Option<String>,
-    #[serde(default)]
     pub extra_templates: Vec<InstalledTemplateAsset>,
 }
 
@@ -496,7 +494,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         buf[i * 2] = HEX_DIGITS[(byte >> 4) as usize];
         buf[i * 2 + 1] = HEX_DIGITS[(byte & 0x0f) as usize];
     }
-    String::from_utf8(buf.to_vec()).unwrap_or_default()
+    std::str::from_utf8(&buf).unwrap_or_default().to_string()
 }
 
 #[cfg(all(test, feature = "registry"))]

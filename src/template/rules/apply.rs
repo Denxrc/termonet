@@ -396,46 +396,6 @@ impl ProgramRule {
         }
     }
 
-    /// Renders the template, writes output files, updates target dotfiles,
-    /// and optionally triggers the configured reload hook synchronously.
-    /// Returns `Ok(true)` if the hook was executed successfully, or `Ok(false)` otherwise.
-    pub fn apply_with_hook(
-        &self,
-        engine: &TemplateEngine,
-        palette: &GeneratedPalette,
-        is_dark: bool,
-        create_backups: bool,
-        run_hook: bool,
-    ) -> Result<bool> {
-        self.apply(engine, palette, is_dark, create_backups)?;
-        if run_hook {
-            Ok(self.execute_reload_hook())
-        } else {
-            Ok(false)
-        }
-    }
-
-    /// Renders the template, writes output files, updates target dotfiles,
-    /// and optionally triggers the reload hook asynchronously without blocking the TUI.
-    pub fn apply_with_hook_detached(
-        &self,
-        engine: &TemplateEngine,
-        palette: &GeneratedPalette,
-        is_dark: bool,
-        create_backups: bool,
-        run_hook: bool,
-    ) -> Result<bool> {
-        let templates_dir = AppPaths::templates_dir().ok();
-        self.apply_with_hook_detached_from(
-            engine,
-            palette,
-            is_dark,
-            create_backups,
-            run_hook,
-            templates_dir.as_deref(),
-        )
-    }
-
     /// Renders and applies the template from an explicit templates directory,
     /// optionally spawning the reload hook asynchronously.
     pub fn apply_with_hook_detached_from(

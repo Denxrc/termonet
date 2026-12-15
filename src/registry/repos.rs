@@ -174,10 +174,6 @@ impl<T: RegistryTransport> RegistryService<T> {
         self.paths.installed_file.with_extension("toml.lock")
     }
 
-    fn state_lock_path(&self) -> PathBuf {
-        self.paths.state_file.with_extension("toml.lock")
-    }
-
     pub(super) fn save_installed_manifest(&self, manifest: &InstalledManifest) -> Result<()> {
         let mut sorted = manifest.clone();
         sorted.schema_version = 1;
@@ -303,7 +299,7 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         warnings.extend(errors);
 
-        let _state_lock = acquire_lock_file(&self.state_lock_path())?;
+        let _state_lock = AppStateCache::lock_for_path(&self.paths.state_file)?;
         let (mut state, warn) = AppStateCache::load_with_warning_from_path(&self.paths.state_file)?;
         if let Some(w) = warn {
             warnings.push(w);

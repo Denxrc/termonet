@@ -231,18 +231,3 @@ impl ProgramRule {
         )
     }
 }
-
-/// Extracts template version integer from comment headers (e.g. `termonet-version: 2`).
-/// Defaults to 1 if not found.
-#[must_use]
-pub fn extract_template_version(content: &str) -> u32 {
-    for line in content.lines().take(10) {
-        if let Some(idx) = line.find("termonet-version:") {
-            let rest = line[idx + "termonet-version:".len()..].trim();
-            if let Ok(ver) = rest.split_whitespace().next().unwrap_or("").parse::<u32>() {
-                return ver;
-            }
-        }
-    }
-    1
-}

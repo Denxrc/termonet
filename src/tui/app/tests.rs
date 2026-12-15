@@ -464,9 +464,6 @@ fn test_startup_auto_update_refreshes_catalog_even_when_no_packages_updated() {
                 ..Default::default()
             })
         }
-        fn rules_dir(&self) -> &std::path::Path {
-            self.inner.rules_dir()
-        }
     }
 
     let dir = std::env::temp_dir().join(format!(

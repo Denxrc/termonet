@@ -11,7 +11,6 @@ use std::path::Path;
 pub fn handle_list_rules() -> Result<()> {
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
-    let _ = service.adopt_legacy_v1_5_assets();
 
     if let Err(err) = service.sync_indexes_if_empty() {
         eprintln!(
@@ -251,7 +250,6 @@ pub fn handle_update_rules(force: bool, no_backup: bool, backup: bool) -> Result
 
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
-    let _ = service.adopt_legacy_v1_5_assets();
 
     let report = service.update_installed(force, cfg.create_backups)?;
     println!("Registry rules and templates synchronized:");
