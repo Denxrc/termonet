@@ -92,8 +92,9 @@ pub struct AppState {
     pub custom_state_path: Option<PathBuf>,
     // Optional isolated presets directory override (used in tests)
     pub custom_presets_dir: Option<PathBuf>,
-    // Scroll offset for Step 4 summary
+    // Scroll offset for Step 4 summary and Help overlay
     pub apply_scroll: u16,
+    pub help_scroll: u16,
     // Enables non-blocking background threads for registry actions (enabled in `run_tui`)
     pub async_registry: bool,
     // Pending background registry worker receiver (explicit user actions)
@@ -234,6 +235,7 @@ impl AppState {
             custom_state_path: None,
             custom_presets_dir: None,
             apply_scroll: 0,
+            help_scroll: 0,
             async_registry: false,
             #[cfg(feature = "registry")]
             pending_registry_task: None,

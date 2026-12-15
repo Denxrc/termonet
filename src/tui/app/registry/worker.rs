@@ -56,6 +56,7 @@ impl AppState {
                         action: ConfirmAction::InstallProgram { id, prepared },
                         scroll: 0,
                         default_cancel: has_yellow,
+                        show_yellow_hook_warning: has_yellow,
                         focus_cancel: has_yellow,
                     }));
                     if self.status_message.as_deref() == Some(t.registry_loading) {
@@ -93,6 +94,7 @@ impl AppState {
                         },
                         scroll: 0,
                         default_cancel: has_yellow,
+                        show_yellow_hook_warning: has_yellow,
                         focus_cancel: has_yellow,
                     }));
                     if self.status_message.as_deref() == Some(t.registry_loading) {
@@ -141,6 +143,7 @@ impl AppState {
                             action: ConfirmAction::ForceUpdatePrograms { ids },
                             scroll: 0,
                             default_cancel: true,
+                            show_yellow_hook_warning: false,
                             focus_cancel: true,
                         }));
                         if self.status_message.as_deref() == Some(t.registry_loading) {
@@ -283,10 +286,17 @@ impl AppState {
         let mut warning_lines = Vec::new();
         for p in prepared {
             let pv = &p.preview;
-            warning_lines.push(format!(
-                "{} ({}) [{}] v{}/t{}",
-                pv.id, pv.name, pv.repo, pv.rule_version, pv.template_version
-            ));
+            if pv.template_version == 0 {
+                warning_lines.push(format!(
+                    "{} ({}) [{}] v{}",
+                    pv.id, pv.name, pv.repo, pv.rule_version
+                ));
+            } else {
+                warning_lines.push(format!(
+                    "{} ({}) [{}] v{}/t{}",
+                    pv.id, pv.name, pv.repo, pv.rule_version, pv.template_version
+                ));
+            }
             if let Some(ref out) = pv.output_path {
                 warning_lines.push(format!("output_path: {out}"));
             }
@@ -299,8 +309,8 @@ impl AppState {
                     warning_lines.push(format!("target_config: {target}"));
                 }
             }
-            for patch in &pv.patches {
-                warning_lines.push(format!("patch: {}", patch.display_summary()));
+            for patch_summary in crate::registry::grouped_patch_summaries(&pv.patches) {
+                warning_lines.push(format!("patch: {patch_summary}"));
             }
             if let Some(ref cmd) = pv.reload_cmd {
                 let prefix = if pv.reload_trust == HookTrustLevel::Yellow {

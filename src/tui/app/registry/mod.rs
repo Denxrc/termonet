@@ -3,12 +3,12 @@
 mod actions;
 mod worker;
 
+use std::collections::HashMap;
 #[cfg(feature = "registry")]
 use std::sync::Arc;
 #[cfg(feature = "registry")]
 use std::sync::mpsc::{self, TryRecvError};
 
-#[cfg(feature = "registry")]
 use super::ProgramItem;
 #[cfg(feature = "registry")]
 use super::RegistryTaskResult;
@@ -67,7 +67,50 @@ impl AppState {
         }
     }
 
+    fn capture_program_toggles(
+        programs: &[ProgramItem],
+        selected_idx: usize,
+    ) -> (HashMap<String, (bool, bool)>, Option<String>) {
+        let mut toggles = HashMap::new();
+        for p in programs {
+            if !matches!(p.catalog_status, Some(CatalogStatus::Available { .. })) {
+                toggles.insert(p.id.to_ascii_lowercase(), (p.enabled, p.hook_enabled));
+            }
+        }
+        let selected_id = programs.get(selected_idx).map(|p| p.id.clone());
+        (toggles, selected_id)
+    }
+
+    fn apply_preserved_program_toggles(
+        &mut self,
+        mut items: Vec<ProgramItem>,
+        toggles: &HashMap<String, (bool, bool)>,
+        selected_id: Option<&str>,
+    ) {
+        for item in &mut items {
+            if !matches!(item.catalog_status, Some(CatalogStatus::Available { .. }))
+                && let Some(&(prev_enabled, prev_hook)) = toggles.get(&item.id.to_ascii_lowercase())
+            {
+                item.enabled = prev_enabled;
+                item.hook_enabled = prev_hook && item.reload_cmd.is_some();
+            }
+        }
+        self.programs = items;
+        if let Some(prev_id) = selected_id
+            && let Some(new_idx) = self
+                .programs
+                .iter()
+                .position(|p| p.id.eq_ignore_ascii_case(prev_id))
+        {
+            self.selected_program_idx = new_idx;
+        } else if self.selected_program_idx >= self.programs.len() {
+            self.selected_program_idx = self.programs.len().saturating_sub(1);
+        }
+    }
+
     fn refresh_local_catalog(&mut self) {
+        let (toggles, selected_id) =
+            Self::capture_program_toggles(&self.programs, self.selected_program_idx);
         let rules = if let Some(ref rules_dir) = self.custom_rules_dir {
             ProgramRule::load_all_with_warnings_from(Some(rules_dir))
                 .map(|(rules, _)| rules)
@@ -77,7 +120,7 @@ impl AppState {
         };
 
         let catalog = rules_to_local_catalog(&rules);
-        self.programs = rules
+        let items: Vec<ProgramItem> = rules
             .into_iter()
             .map(|rule| {
                 Self::build_program_item_from_rule(
@@ -88,10 +131,7 @@ impl AppState {
                 )
             })
             .collect();
-
-        if self.selected_program_idx >= self.programs.len() {
-            self.selected_program_idx = self.programs.len().saturating_sub(1);
-        }
+        self.apply_preserved_program_toggles(items, &toggles, selected_id.as_deref());
         if let Some(ref mut wizard) = self.wizard_state {
             wizard.catalog = catalog;
             wizard.refresh_pending_downloads();
@@ -109,6 +149,8 @@ impl AppState {
                 self.refresh_local_catalog();
                 return;
             };
+            let (toggles, selected_id) =
+                Self::capture_program_toggles(&self.programs, self.selected_program_idx);
 
             match reg.catalog_with_rules() {
                 Ok((catalog, mut rules_by_id, _warnings)) => {
@@ -174,10 +216,7 @@ impl AppState {
                             }
                         }
                     }
-                    self.programs = items;
-                    if self.selected_program_idx >= self.programs.len() {
-                        self.selected_program_idx = self.programs.len().saturating_sub(1);
-                    }
+                    self.apply_preserved_program_toggles(items, &toggles, selected_id.as_deref());
                     if let Some(ref mut wizard) = self.wizard_state {
                         wizard.catalog = catalog;
                         wizard.refresh_pending_downloads();

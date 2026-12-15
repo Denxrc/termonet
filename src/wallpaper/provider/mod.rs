@@ -153,11 +153,11 @@ pub fn run_all_diagnostics() -> String {
     for provider in providers {
         let diag = provider.query_diagnostic();
         let status = if diag.resolved_monitors.is_some() {
-            "✔ ACTIVE & DETECTED"
+            "[OK] ACTIVE & DETECTED"
         } else if diag.available {
-            "⚡ AVAILABLE (Daemon/binary present, no active wallpaper)"
+            "[WAIT] AVAILABLE (Daemon/binary present, no active wallpaper)"
         } else {
-            "✘ NOT FOUND / INACTIVE"
+            "[OFF] NOT FOUND / INACTIVE"
         };
 
         out.push_str(&format!("[{}]  {}\n", diag.display_name, status));

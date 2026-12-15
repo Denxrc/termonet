@@ -555,3 +555,68 @@ fn test_empty_programs_views_render_empty_message_at_minimal_inner_height() {
         "wizard render_step_programs must still show programs_empty when inner_height == 1"
     );
 }
+
+#[test]
+fn test_transactional_apply_theme_fallback_cache_and_manual_hex_preset_clear() {
+    use crate::template::ProgramRule;
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_tui_tx_fixes_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+    let state_path = temp_dir.join("state.toml");
+    let tpl_dir = temp_dir.join("templates");
+    std::fs::create_dir_all(&tpl_dir).unwrap();
+
+    // 1. Failing rule during apply_theme must NOT overwrite config.toml
+    let initial_cfg = AppConfig {
+        enabled_programs: vec!["existing".to_string()],
+        preset: Some("nord".to_string()),
+        ..Default::default()
+    };
+    initial_cfg.save_to_path(&cfg_path).unwrap();
+
+    let broken_rule = ProgramRule::from_toml(
+        "version = 1\nname = \"BrokenApp\"\ntemplate = \"missing.tmpl\"\noutput_path = \"~/.config/broken/c.conf\"\n",
+    )
+    .unwrap();
+    let mut state = AppState::new_deferred(initial_cfg.clone(), false);
+    state.custom_config_path = Some(cfg_path.clone());
+    state.custom_state_path = Some(state_path.clone());
+    state.custom_templates_dir = Some(tpl_dir);
+    state.palette = Some(GeneratedPalette::from_seed_color(
+        material_colors::color::Rgb::new(0x38, 0x5e, 0x72),
+    ));
+    state.programs = vec![crate::tui::app::ProgramItem {
+        id: "broken-app".to_string(),
+        name: "BrokenApp".to_string(),
+        output_path: "~/.config/broken/c.conf".to_string(),
+        extra_targets: Vec::new(),
+        enabled: true,
+        reload_cmd: None,
+        reload_desc: None,
+        hook_enabled: false,
+        rule: Some(broken_rule),
+        catalog_status: None,
+    }];
+    assert!(state.apply_theme().is_err());
+    assert!(
+        !state_path.exists(),
+        "state.toml must NOT be updated when apply_theme fails"
+    );
+
+    // 2. Fallback palette apply_theme (no preset, no wallpaper, no custom_seed) updates state.toml
+    state.programs.clear();
+    state.apply_theme().unwrap();
+    let loaded_state = crate::config::AppStateCache::load_from_path(&state_path).unwrap();
+    assert_eq!(loaded_state.last_seed_color.as_deref(), Some("#385e72"));
+
+    // 3. Entering manual HEX outside wizard clears config.preset in config.toml
+    assert!(state.apply_manual_wallpaper("#225588"));
+    assert!(state.config.preset.is_none());
+    let saved_cfg = AppConfig::load_from_path(&cfg_path).unwrap();
+    assert!(saved_cfg.preset.is_none());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

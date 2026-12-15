@@ -50,6 +50,7 @@ impl AppState {
 
         self.is_wizard = false;
         self.wizard_state = None;
+        self.programs.clear();
         self.refresh_catalog();
 
         #[cfg(feature = "images")]
@@ -101,7 +102,11 @@ impl AppState {
                     return Ok(());
                 } else {
                     let Some(ref reg) = self.registry else {
-                        unreachable!();
+                        let err = crate::error::TermonetError::Registry(
+                            t.registry_unavailable_err.to_string(),
+                        );
+                        self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                        return Err(err);
                     };
                     let prepared = match reg.prepare_install(&pending_ids, false) {
                         Ok(p) => p,

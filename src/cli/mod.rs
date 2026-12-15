@@ -641,13 +641,13 @@ pub fn run_cli_mode_with_all_context(
             ) {
                 Ok(()) => {
                     applied_count += 1;
-                    println!("  ✔ Applied theme for: {}", rule.name);
+                    println!("  [ok] Applied theme for: {}", rule.name);
                     if let Some(cmd) = rule.effective_reload_cmd() {
                         pending_hooks.push(cmd);
                     }
                 }
                 Err(err) => {
-                    eprintln!("  ✖ Failed applying theme for {}: {err}", rule.name);
+                    eprintln!("  [err] Failed applying theme for {}: {err}", rule.name);
                     rule_errors.push(format!("{}: {err}", rule.name));
                 }
             }

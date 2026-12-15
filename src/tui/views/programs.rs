@@ -114,9 +114,9 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
             #[cfg(feature = "registry")]
             Some(CatalogStatus::Available {
                 compatible: false, ..
-            }) => Span::styled("[✕] ", Style::default().fg(Color::LightRed)),
+            }) => Span::styled("[!] ", Style::default().fg(Color::LightRed)),
             _ if program.enabled => Span::styled(
-                "[✔] ",
+                "[x] ",
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
@@ -148,8 +148,13 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
                 ..
             }) => {
                 if let Some((rv, tv)) = update_available {
+                    let badge_text = if *tv == 0 {
+                        format!(" [↑ v{rv}]")
+                    } else {
+                        format!(" [↑ v{rv}/t{tv}]")
+                    };
                     row_spans.push(Span::styled(
-                        format!(" [↑ v{rv}/t{tv}]"),
+                        badge_text,
                         Style::default()
                             .fg(Color::LightGreen)
                             .add_modifier(Modifier::BOLD),
@@ -261,8 +266,13 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
                 Style::default().fg(secondary_color),
             ));
             if let Some((rv, tv)) = update_available {
+                let badge_text = if *tv == 0 {
+                    format!(" [↑ v{rv}]")
+                } else {
+                    format!(" [↑ v{rv}/t{tv}]")
+                };
                 status_spans.push(Span::styled(
-                    format!(" [↑ v{rv}/t{tv}]"),
+                    badge_text,
                     Style::default()
                         .fg(Color::LightGreen)
                         .add_modifier(Modifier::BOLD),
@@ -320,13 +330,15 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     }
     lines.push(Line::from(status_spans));
 
-    // Output path
-    lines.push(Line::from(vec![
-        Span::raw(" "),
-        Span::styled(t.apps_details_output, label_style),
-        Span::raw(" "),
-        Span::styled(prog.output_path.as_str(), Style::default().fg(text_color)),
-    ]));
+    // Output path (hidden for not-yet-installed repository items, which carry only a repo badge)
+    if !matches!(prog.catalog_status, Some(CatalogStatus::Available { .. })) {
+        lines.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(t.apps_details_output, label_style),
+            Span::raw(" "),
+            Span::styled(prog.output_path.as_str(), Style::default().fg(text_color)),
+        ]));
+    }
 
     // Target config path (if defined on rule)
     if let Some(target_config) = prog
@@ -366,7 +378,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
         let hook_active = prog.enabled && prog.hook_enabled;
         let hook_box = if hook_active {
             Span::styled(
-                "[✔] ",
+                "[x] ",
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),

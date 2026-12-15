@@ -25,8 +25,9 @@ pub use types::{CatalogEntry, CatalogStatus};
 pub use types::{
     InstallPreview, InstalledEntry, InstalledManifest, InstalledTemplateAsset,
     PreparedTemplateFile, PreviewFileTarget, PreviewPatchTarget, RegistryManifest, RegistryProgram,
-    RegistryTemplateAsset, RepoConfig, UpdateReport, is_valid_sha256_hex, is_version_compatible,
-    sanitize_relative_repo_path, sanitize_single_filename, sha256_hex, validate_program_id,
+    RegistryTemplateAsset, RepoConfig, UpdateReport, grouped_patch_summaries, is_valid_sha256_hex,
+    is_version_compatible, sanitize_relative_repo_path, sanitize_single_filename, sha256_hex,
+    validate_program_id,
 };
 
 #[cfg(feature = "registry")]

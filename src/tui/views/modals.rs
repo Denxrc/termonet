@@ -237,7 +237,8 @@ fn render_source_picker_modal(
             SourcePickerItem::AutoDetectWallpaper => {
                 let is_active = picker.snapshot.active_preset.is_none()
                     && picker.snapshot.custom_seed_color.is_none()
-                    && picker.snapshot.wallpaper_path.is_some();
+                    && picker.snapshot.wallpaper_path.is_some()
+                    && state.config.wallpaper_backend != WallpaperBackend::Manual;
                 let mut spans = vec![
                     cursor_span,
                     Span::styled(t.modal_source_auto_wallpaper, label_style),
@@ -256,7 +257,9 @@ fn render_source_picker_modal(
             }
             SourcePickerItem::ManualWallpaperOrHex => {
                 let is_active = picker.snapshot.active_preset.is_none()
-                    && picker.snapshot.custom_seed_color.is_some();
+                    && (picker.snapshot.custom_seed_color.is_some()
+                        || (picker.snapshot.wallpaper_path.is_some()
+                            && state.config.wallpaper_backend == WallpaperBackend::Manual));
                 let mut spans = vec![
                     cursor_span,
                     Span::styled(t.modal_source_manual_or_hex, label_style),
@@ -273,7 +276,7 @@ fn render_source_picker_modal(
                 }
                 body_lines.push(line);
             }
-            SourcePickerItem::Preset { info, swatches } => {
+            SourcePickerItem::Preset { info, swatches, .. } => {
                 let is_active = picker
                     .snapshot
                     .active_preset
@@ -561,8 +564,11 @@ fn render_settings_modal(
         ]));
     }
 
+    let desired_w = area.width.saturating_sub(6).clamp(48, 74).min(area.width);
+    let inner_sep_w = usize::from(desired_w.saturating_sub(7)).clamp(8, 44);
+    let sep_line = format!("   {}", "─".repeat(inner_sep_w));
     body_lines.push(Line::from(Span::styled(
-        "   ────────────────────────────────────────────",
+        sep_line,
         Style::default().fg(text_dim),
     )));
 
@@ -593,7 +599,6 @@ fn render_settings_modal(
         ),
     ]));
 
-    let desired_w = area.width.saturating_sub(6).clamp(48, 74).min(area.width);
     let desired_h = (body_lines.len() as u16)
         .saturating_add(6)
         .min(area.height.saturating_sub(2).max(1));
@@ -643,7 +648,7 @@ fn render_wallpaper_input_modal(
     let text_dim = state.text_dim();
 
     let desired_w = ((u32::from(area.width) * 75) / 100) as u16;
-    let Some(popup_area) = centered_popup(area, desired_w.max(36.min(area.width)), 9) else {
+    let Some(popup_area) = centered_popup(area, desired_w.max(36.min(area.width)), 10) else {
         return;
     };
     frame.render_widget(Clear, popup_area);
@@ -687,39 +692,52 @@ fn render_wallpaper_input_modal(
         .map(|(idx, _)| &raw_after[..idx])
         .unwrap_or(raw_after);
 
-    let mut lines = vec![
-        Line::from(vec![Span::styled(
-            format!("  {} ", t.wallpaper_input_prompt),
-            Style::default().fg(text_muted),
-        )]),
-        Line::raw(""),
-        Line::from(vec![
-            Span::styled(
-                "  > ",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(visible_before, Style::default().fg(text_color)),
-            Span::styled(
-                "█",
-                Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::SLOW_BLINK),
-            ),
-            Span::styled(visible_after, Style::default().fg(text_color)),
-        ]),
-    ];
+    let inner_chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(2),
+            Constraint::Length(1),
+            Constraint::Min(2),
+        ])
+        .split(inner_area);
 
+    let prompt_line = Line::from(vec![
+        Span::raw("  "),
+        Span::styled(t.wallpaper_input_prompt, Style::default().fg(text_muted)),
+    ]);
+    frame.render_widget(
+        Paragraph::new(prompt_line).wrap(Wrap { trim: false }),
+        inner_chunks[0],
+    );
+
+    let input_line = Line::from(vec![
+        Span::styled(
+            "  > ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(visible_before, Style::default().fg(text_color)),
+        Span::styled(
+            "█",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::SLOW_BLINK),
+        ),
+        Span::styled(visible_after, Style::default().fg(text_color)),
+    ]);
+    frame.render_widget(Paragraph::new(input_line), inner_chunks[1]);
+
+    let mut bottom_lines = Vec::with_capacity(2);
     if let Some(ref err) = input_state.error_msg {
         let err_color = if state.is_dark_mode() {
             Color::LightRed
         } else {
             Color::Rgb(180, 20, 20)
         };
-        lines.push(Line::from(vec![
+        bottom_lines.push(Line::from(vec![
             Span::styled(
-                "  ✗ ",
+                "  [!] ",
                 Style::default().fg(err_color).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
@@ -727,16 +745,15 @@ fn render_wallpaper_input_modal(
                 Style::default().fg(err_color).add_modifier(Modifier::BOLD),
             ),
         ]));
-    } else {
-        lines.push(Line::raw(""));
     }
-
-    lines.push(Line::from(vec![
+    bottom_lines.push(Line::from(vec![
         Span::raw("  "),
         Span::styled(t.wallpaper_input_hint, Style::default().fg(text_dim)),
     ]));
-
-    frame.render_widget(Paragraph::new(lines), inner_area);
+    frame.render_widget(
+        Paragraph::new(bottom_lines).wrap(Wrap { trim: false }),
+        inner_chunks[2],
+    );
 }
 
 #[cfg(feature = "registry")]
@@ -769,6 +786,17 @@ fn render_confirm_modal(
 
             for item in prepared {
                 let pv = &item.preview;
+                let ver_label = if pv.template_version == 0 {
+                    format!("  ({} v{})", t.registry_modal_rule_label, pv.rule_version)
+                } else {
+                    format!(
+                        "  ({} v{} · {} v{})",
+                        t.registry_modal_rule_label,
+                        pv.rule_version,
+                        t.registry_modal_template_label,
+                        pv.template_version
+                    )
+                };
                 body_lines.push(Line::from(vec![
                     Span::styled(
                         "  ▸ ",
@@ -785,16 +813,7 @@ fn render_confirm_modal(
                         format!("[{}]", pv.repo),
                         Style::default().fg(secondary_color),
                     ),
-                    Span::styled(
-                        format!(
-                            "  ({} v{} · {} v{})",
-                            t.registry_modal_rule_label,
-                            pv.rule_version,
-                            t.registry_modal_template_label,
-                            pv.template_version
-                        ),
-                        Style::default().fg(text_dim),
-                    ),
+                    Span::styled(ver_label, Style::default().fg(text_dim)),
                 ]));
                 if let Some(ref out) = pv.output_path {
                     body_lines.push(Line::from(vec![
@@ -840,7 +859,7 @@ fn render_confirm_modal(
                         ]));
                     }
                 }
-                for patch in &pv.patches {
+                for patch_summary in crate::registry::grouped_patch_summaries(&pv.patches) {
                     body_lines.push(Line::from(vec![
                         Span::styled("    • ", Style::default().fg(text_dim)),
                         Span::styled(
@@ -848,7 +867,7 @@ fn render_confirm_modal(
                             Style::default().fg(secondary_color),
                         ),
                         Span::raw(" "),
-                        Span::styled(patch.display_summary(), Style::default().fg(text_color)),
+                        Span::styled(patch_summary, Style::default().fg(text_color)),
                     ]));
                 }
                 if let Some(ref cmd) = pv.reload_cmd {
@@ -920,7 +939,7 @@ fn render_confirm_modal(
         }
     }
 
-    if modal.default_cancel {
+    if modal.show_yellow_hook_warning {
         body_lines.push(Line::from(vec![
             Span::raw("  "),
             Span::styled(
@@ -945,7 +964,7 @@ fn render_confirm_modal(
 
     frame.render_widget(Clear, popup_area);
 
-    let border_color = if modal.default_cancel {
+    let border_color = if modal.default_cancel || modal.show_yellow_hook_warning {
         Color::Yellow
     } else {
         primary_color
@@ -964,7 +983,13 @@ fn render_confirm_modal(
         .constraints([Constraint::Min(1), Constraint::Length(footer_h)])
         .split(inner_area);
 
-    let max_scroll = (body_lines.len() as u16).saturating_sub(modal_chunks[0].height);
+    let wrap_w = usize::from(modal_chunks[0].width.max(1));
+    let total_rows: usize = body_lines
+        .iter()
+        .map(|l| l.width().max(1).div_ceil(wrap_w))
+        .sum();
+    let max_scroll =
+        (total_rows.min(usize::from(u16::MAX)) as u16).saturating_sub(modal_chunks[0].height);
     let effective_scroll = modal.scroll.min(max_scroll);
 
     frame.render_widget(
@@ -1078,6 +1103,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
                 key_style,
                 text_color,
             ));
+            #[cfg(feature = "wallpaper")]
             lines.push(help_row(
                 "r",
                 t.help_theme_quick_auto,
@@ -1099,6 +1125,12 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
             lines.push(help_row(
                 "c",
                 t.help_theme_quick_seed,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row(
+                "Tab / m",
+                t.help_theme_quick_monitor,
                 key_style,
                 text_color,
             ));
@@ -1156,7 +1188,20 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     let (body_area, footer_area) = split_modal_footer(inner_area);
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body_area);
+    let help_wrap_w = usize::from(body_area.width.max(1));
+    let help_total_rows: usize = lines
+        .iter()
+        .map(|l| l.width().max(1).div_ceil(help_wrap_w))
+        .sum();
+    let help_max_scroll =
+        (help_total_rows.min(usize::from(u16::MAX)) as u16).saturating_sub(body_area.height);
+    let help_effective_scroll = state.help_scroll.min(help_max_scroll);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .scroll((help_effective_scroll, 0)),
+        body_area,
+    );
 
     if let Some(footer) = footer_area {
         frame.render_widget(

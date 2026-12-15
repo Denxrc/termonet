@@ -50,7 +50,7 @@ impl AppState {
     /// Triggers manual repository index sync and updates installed programs.
     #[cfg(feature = "registry")]
     pub fn trigger_registry_update(&mut self) {
-        let create_backups = self.config.create_backups;
+        let create_backups = self.effective_create_backups();
         self.run_or_spawn_registry(move |reg| {
             let res = reg.update_installed(false, create_backups);
             RegistryTaskResult::CheckUpdates(res)
@@ -95,6 +95,7 @@ impl AppState {
             action: ConfirmAction::RemoveProgram { id: item.id },
             scroll: 0,
             default_cancel: false,
+            show_yellow_hook_warning: false,
             focus_cancel: false,
         }));
     }
@@ -151,7 +152,7 @@ impl AppState {
                     self.set_status(t.registry_unavailable_err.to_string(), true);
                     return;
                 }
-                let create_backups = self.config.create_backups;
+                let create_backups = self.effective_create_backups();
                 match modal.action {
                     ConfirmAction::InstallProgram { id, prepared } => {
                         self.run_or_spawn_registry(move |reg| {

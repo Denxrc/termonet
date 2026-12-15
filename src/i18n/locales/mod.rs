@@ -115,6 +115,7 @@ pub struct Translations {
     pub help_theme_quick_pickers: &'static str,
     pub help_theme_quick_mode: &'static str,
     pub help_theme_quick_seed: &'static str,
+    pub help_theme_quick_monitor: &'static str,
     pub help_preview_toggle: &'static str,
     pub help_apps_nav: &'static str,
     pub help_apps_toggle: &'static str,

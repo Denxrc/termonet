@@ -12,7 +12,7 @@ use crate::config::{FontMode, Language, TuiTheme};
 use crate::i18n::Translations;
 use crate::tui::app::{AppState, WizardState};
 
-use super::{radio_option_line, scroll_for_cursor};
+use super::{radio_option_line, scroll_for_cursor, section_header_line};
 
 pub(super) fn render_step_language(
     frame: &mut Frame,
@@ -101,21 +101,7 @@ pub(super) fn render_step_appearance(
 
     let mut lines = vec![
         Line::raw(""),
-        Line::from(vec![
-            Span::raw("   ── "),
-            Span::styled(
-                t.wizard_theme_sec,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                " ──────────────────────────────────",
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        section_header_line(t.wizard_theme_sec, area.width, secondary_color),
         Line::raw(""),
     ];
 
@@ -139,21 +125,11 @@ pub(super) fn render_step_appearance(
     }
 
     lines.push(Line::raw(""));
-    lines.push(Line::from(vec![
-        Span::raw("   ── "),
-        Span::styled(
-            t.wizard_font_sec,
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            " ────────────────────────────────────────",
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]));
+    lines.push(section_header_line(
+        t.wizard_font_sec,
+        area.width,
+        secondary_color,
+    ));
     lines.push(Line::raw(""));
 
     let font_options = [

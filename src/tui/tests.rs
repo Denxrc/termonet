@@ -1345,7 +1345,7 @@ fn test_step_programs_renders_installed_available_update_and_local_badges() {
     let text: String = (0..20)
         .flat_map(|y| (0..110).map(move |x| buf[(x, y)].symbol()))
         .collect();
-    assert!(text.contains("[✔]"));
+    assert!(text.contains("[x]"));
     assert!(text.contains("[↓]"));
     assert!(text.contains("v3"));
     assert!(text.contains("[local]"));
@@ -1471,7 +1471,7 @@ fn test_wizard_finish_opens_install_warning_modal_and_commits_on_confirm() {
     }
     state.toggle_wizard_option();
 
-    // Wizard Step::Programs renders clean [✔] checkbox and [↓ install · official] badge (never [↓✔])
+    // Wizard Step::Programs renders clean [x] checkbox and [↓ install · official] badge (never [↓x])
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
     terminal
         .draw(|f| views::render_wizard(f, f.area(), &state))
@@ -1480,9 +1480,9 @@ fn test_wizard_finish_opens_install_warning_modal_and_commits_on_confirm() {
     let wiz_text: String = (0..30)
         .flat_map(|y| (0..100).map(move |x| wiz_buf[(x, y)].symbol()))
         .collect();
-    assert!(wiz_text.contains("[✔]"));
+    assert!(wiz_text.contains("[x]"));
     assert!(wiz_text.contains("[↓ install · official]"));
-    assert!(!wiz_text.contains("[↓✔]"));
+    assert!(!wiz_text.contains("[↓x]"));
 
     // Finish opens modal first, writing nothing until confirmed
     state.finish_wizard().unwrap();
@@ -1557,6 +1557,7 @@ fn test_stress_tui_narrow_terminal_and_modals_no_panic() {
             action: crate::tui::app::ConfirmAction::RemoveProgram { id: "foot".into() },
             scroll: 0,
             default_cancel: false,
+            show_yellow_hook_warning: false,
             focus_cancel: false,
         }));
 
@@ -2454,6 +2455,7 @@ fn test_render_confirm_modal_displays_v2_extra_files_and_patches_en_and_ru() {
             },
             scroll: 0,
             default_cancel: false,
+            show_yellow_hook_warning: false,
             focus_cancel: false,
         }));
 
@@ -3397,6 +3399,7 @@ fn test_tui_v2_help_modal_and_narrow_terminal_stress_no_panic() {
                         action: crate::tui::app::ConfirmAction::RemoveProgram { id: "foot".into() },
                         scroll: 0,
                         default_cancel: true,
+                        show_yellow_hook_warning: false,
                         focus_cancel: true,
                     }));
                 terminal
@@ -3694,4 +3697,239 @@ fn test_tui_v2_source_picker_swatches_truncation_and_theme_surface_preview() {
         .unwrap();
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_apps_details_and_apply_summary_deduplicate_repeated_patch_targets() {
+    use crate::template::ProgramRule;
+
+    let mut rule_toml = String::from(
+        "version = 2\nname = \"KDE Colors\"\ntemplate = \"kde.tmpl\"\noutput_path = \"~/.local/share/color-schemes/Termonet.colors\"\n",
+    );
+    for idx in 1..=9 {
+        rule_toml.push_str(&format!(
+            "\n[[patches]]\nformat = \"ini\"\npath = \"~/.config/kdeglobals\"\nsection = \"Color{idx}\"\n[patches.set]\nBackgroundNormal = \"1,2,3\"\n"
+        ));
+    }
+    let rule = ProgramRule::from_toml(&rule_toml).unwrap();
+
+    let mut state = AppState::new_deferred(
+        AppConfig {
+            language: crate::config::Language::En,
+            enabled_programs: vec!["kde-colors".to_string()],
+            ..Default::default()
+        },
+        false,
+    );
+    state.programs = vec![ProgramItem {
+        id: "kde-colors".to_string(),
+        name: "KDE Colors".to_string(),
+        output_path: rule.primary_display_path(),
+        extra_targets: rule.extra_display_targets(),
+        enabled: true,
+        reload_cmd: None,
+        reload_desc: None,
+        hook_enabled: false,
+        rule: Some(rule),
+        catalog_status: Some(crate::registry::CatalogStatus::LocalCustom),
+    }];
+
+    // 1. 3. Apps Details card shows [patch:ini x9] once
+    let mut term = Terminal::new(TestBackend::new(110, 22)).unwrap();
+    term.draw(|f| views::render_apps(f, f.area(), &state))
+        .unwrap();
+    let apps_buf = term.backend().buffer();
+    let apps_text: String = (0..22)
+        .flat_map(|y| (0..110).map(move |x| apps_buf[(x, y)].symbol()))
+        .collect();
+    assert_eq!(apps_text.matches("~/.config/kdeglobals").count(), 1);
+    assert!(apps_text.contains("[patch:ini x9]"));
+
+    // 2. 4. Apply execution plan shows [patch:ini x9] once
+    term.draw(|f| views::render_apply(f, f.area(), &state))
+        .unwrap();
+    let apply_buf = term.backend().buffer();
+    let apply_text: String = (0..22)
+        .flat_map(|y| (0..110).map(move |x| apply_buf[(x, y)].symbol()))
+        .collect();
+    assert_eq!(apply_text.matches("~/.config/kdeglobals").count(), 1);
+    assert!(apply_text.contains("[patch:ini x9]"));
+}
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_force_update_modal_does_not_show_yellow_hook_warning_and_refresh_preserves_toggles() {
+    use crate::template::ProgramRule;
+
+    // 1. ForceUpdatePrograms keeps focus_cancel = true without rendering yellow hook banner
+    let mut state = AppState::new_deferred(
+        AppConfig {
+            language: crate::config::Language::En,
+            ..Default::default()
+        },
+        false,
+    );
+    let t = get_translations(crate::config::Language::En);
+    state.active_modal = Some(ActiveModal::Confirm(crate::tui::app::ConfirmModalState {
+        title: t.registry_confirm_update_title.to_string(),
+        warning_lines: vec!["Modified rules: kitty".to_string()],
+        action: crate::tui::app::ConfirmAction::ForceUpdatePrograms {
+            ids: vec!["kitty".to_string()],
+        },
+        scroll: 0,
+        default_cancel: true,
+        show_yellow_hook_warning: false,
+        focus_cancel: true,
+    }));
+
+    let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+    term.draw(|f| views::render_active_modal(f, f.area(), &state))
+        .unwrap();
+    let modal_buf = term.backend().buffer();
+    let modal_text: String = (0..24)
+        .flat_map(|y| (0..100).map(move |x| modal_buf[(x, y)].symbol()))
+        .collect();
+    assert!(!modal_text.contains(t.registry_hook_yellow_warning));
+
+    // 2. Unsaved enabled & hook_enabled toggles survive refresh_catalog()
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_tui_refresh_preserve_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let rule = ProgramRule::from_toml(
+        "version = 1\nname = \"Kitty\"\ntemplate = \"kitty.tmpl\"\noutput_path = \"~/.config/kitty/colors.conf\"\nreload_cmd = \"killall -SIGUSR1 kitty\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        temp_dir.join("kitty.toml"),
+        toml::to_string_pretty(&rule).unwrap(),
+    )
+    .unwrap();
+
+    let mut local_state = AppState::new_deferred(AppConfig::default(), false);
+    local_state.custom_rules_dir = Some(temp_dir.clone());
+    local_state.refresh_catalog();
+    assert!(!local_state.programs[0].enabled);
+    assert!(local_state.programs[0].hook_enabled);
+
+    local_state.programs[0].enabled = true;
+    local_state.programs[0].hook_enabled = false;
+    local_state.refresh_catalog();
+    assert!(
+        local_state.programs[0].enabled,
+        "Unsaved enabled toggle must survive refresh_catalog"
+    );
+    assert!(
+        !local_state.programs[0].hook_enabled,
+        "Unsaved hook_enabled toggle must survive refresh_catalog"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_phase3_tui_polish_input_guards_source_picker_available_details_and_help_scroll() {
+    use crate::tui::app::{SourcePickerItem, WallpaperInputState};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    // 1. Ctrl+a and Alt+x must not insert characters into WallpaperInput
+    let mut state = AppState::new_deferred(
+        AppConfig {
+            language: crate::config::Language::En,
+            wallpaper_backend: crate::config::WallpaperBackend::Manual,
+            ..Default::default()
+        },
+        false,
+    );
+    state.active_modal = Some(ActiveModal::WallpaperInput(WallpaperInputState::new(Some(
+        "wall.png",
+    ))));
+    state.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    state.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT));
+    assert_eq!(state.wallpaper_input().unwrap().input, "wall.png");
+    state.active_modal = None;
+
+    // 2. SourcePicker selects ManualWallpaperOrHex & marks it (active) under Manual backend + wallpaper
+    state.wallpaper_path = Some("/tmp/wall.png".to_string());
+    state.open_source_picker();
+    let picker = match state.active_modal.as_ref() {
+        Some(ActiveModal::SourcePicker(sp)) => sp,
+        other => panic!("Expected SourcePicker, got {other:?}"),
+    };
+    assert!(matches!(
+        picker.items.get(picker.selected_idx),
+        Some(SourcePickerItem::ManualWallpaperOrHex)
+    ));
+    assert!(picker.items.iter().any(|item| matches!(
+        item,
+        SourcePickerItem::Preset {
+            resolved: Some(_),
+            ..
+        }
+    )));
+
+    let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+    term.draw(|f| views::render_active_modal(f, f.area(), &state))
+        .unwrap();
+    let picker_text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    let t = get_translations(crate::config::Language::En);
+    assert!(picker_text.contains(t.modal_source_active_tag));
+    assert_eq!(picker_text.matches(t.modal_source_active_tag).count(), 1);
+    state.active_modal = None;
+
+    // 3. 3. Apps Details omits Output: [official] for Available apps
+    state.programs = vec![ProgramItem {
+        id: "waybar".to_string(),
+        name: "Waybar".to_string(),
+        output_path: "[official]".to_string(),
+        extra_targets: Vec::new(),
+        enabled: false,
+        reload_cmd: None,
+        reload_desc: None,
+        hook_enabled: false,
+        rule: None,
+        catalog_status: Some(crate::registry::CatalogStatus::Available {
+            repo: "official".to_string(),
+            compatible: true,
+        }),
+    }];
+    term.draw(|f| views::render_apps(f, f.area(), &state))
+        .unwrap();
+    let apps_text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(!apps_text.contains("Output: [official]"));
+
+    // 4. Help modal scrolls and shows Tab / m on Step::Theme
+    state.current_step = Step::Theme;
+    state.open_help_modal();
+    assert_eq!(state.help_scroll, 0);
+    state.handle_key(KeyEvent::from(KeyCode::Down));
+    assert_eq!(state.help_scroll, 1);
+    state.handle_key(KeyEvent::from(KeyCode::Up));
+    assert_eq!(state.help_scroll, 0);
+
+    term.draw(|f| views::render_active_modal(f, f.area(), &state))
+        .unwrap();
+    let help_text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(help_text.contains("Tab / m"));
+    assert!(help_text.contains(t.help_theme_quick_monitor));
 }

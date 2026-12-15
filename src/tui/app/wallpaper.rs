@@ -68,10 +68,30 @@ impl AppState {
             self.seed_candidates.clear();
             self.selected_seed_idx = 0;
             self.clamp_theme_row();
-            self.set_status(
-                format!("{} {}", t.status_seed_applied, color.to_hex()),
-                false,
-            );
+            if self.is_wizard {
+                if let Some(ref mut wizard) = self.wizard_state {
+                    wizard.config.preset = None;
+                }
+                self.set_status(
+                    format!("{} {}", t.status_seed_applied, color.to_hex()),
+                    false,
+                );
+            } else if self.config.preset.is_some() {
+                self.config.preset = None;
+                if let Err(e) = self.save_config_target(&self.config) {
+                    self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+                } else {
+                    self.set_status(
+                        format!("{} {}", t.status_seed_applied, color.to_hex()),
+                        false,
+                    );
+                }
+            } else {
+                self.set_status(
+                    format!("{} {}", t.status_seed_applied, color.to_hex()),
+                    false,
+                );
+            }
             self.active_modal = None;
             return true;
         }
@@ -335,15 +355,22 @@ impl AppState {
         }
     }
 
-    /// Switches to automatic wallpaper detection mode, persists the setting to config,
-    /// and generates a new palette from the actively detected wallpaper.
+    /// Switches to automatic wallpaper detection mode, generates a new palette from
+    /// the actively detected wallpaper, and persists the setting only if detection succeeds.
     pub fn switch_to_auto_and_reload(&mut self) -> Result<()> {
         #[cfg(feature = "wallpaper")]
         {
+            let prev_backend = self.config.wallpaper_backend;
+            let prev_preset = self.config.preset.clone();
             self.config.wallpaper_backend = WallpaperBackend::Auto;
             self.config.preset = None;
+            if let Err(e) = self.reload_wallpaper() {
+                self.config.wallpaper_backend = prev_backend;
+                self.config.preset = prev_preset;
+                return Err(e);
+            }
             self.save_config_target(&self.config)?;
-            self.reload_wallpaper()
+            Ok(())
         }
 
         #[cfg(not(feature = "wallpaper"))]
@@ -429,7 +456,11 @@ impl AppState {
                     input_state.cursor_pos = input_state.input.len();
                 }
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
                 if let Some(input_state) = self.wallpaper_input_mut() {
                     input_state.input.insert(input_state.cursor_pos, c);
                     input_state.cursor_pos += c.len_utf8();
@@ -487,7 +518,7 @@ impl AppState {
             }
         }
 
-        // 2. Synchronize enabled programs into configuration before saving
+        // 2. Synchronize enabled programs into configuration (even on partial rule failure)
         self.config.enabled_programs = self
             .programs
             .iter()
@@ -592,6 +623,15 @@ impl AppState {
                 options,
             );
             cache.set_seed_candidates(&self.seed_candidates);
+            cache.save_to_path(&state_path)?;
+        } else {
+            cache.update_source_with_options(
+                &crate::config::CacheSource::Color(palette.seed_color),
+                is_dark,
+                &palette.seed_color,
+                config_fp,
+                options,
+            );
             cache.save_to_path(&state_path)?;
         }
 

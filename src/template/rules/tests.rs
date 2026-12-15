@@ -1695,3 +1695,20 @@ import_line = "include colors.conf"
         Err(TermonetError::Config(_))
     ));
 }
+
+#[test]
+fn test_extra_display_targets_groups_duplicate_patch_targets() {
+    let mut rule_toml = String::from(
+        "version = 2\nname = \"KDE Colors\"\ntemplate = \"kde.tmpl\"\noutput_path = \"~/.local/share/color-schemes/Termonet.colors\"\n",
+    );
+    for idx in 1..=9 {
+        rule_toml.push_str(&format!(
+            "\n[[patches]]\nformat = \"ini\"\npath = \"~/.config/kdeglobals\"\nsection = \"S{idx}\"\n[patches.set]\nKey = \"Val\"\n"
+        ));
+    }
+    let rule = ProgramRule::from_toml(&rule_toml).unwrap();
+    assert_eq!(
+        rule.extra_display_targets(),
+        vec!["~/.config/kdeglobals [patch:ini x9]".to_string()]
+    );
+}

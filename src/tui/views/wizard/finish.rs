@@ -13,7 +13,7 @@ use crate::core::SchemeVariant;
 use crate::i18n::Translations;
 use crate::tui::app::{AppState, WizardState};
 
-use super::{radio_option_line, scroll_for_cursor, summary_item_line};
+use super::{radio_option_line, scroll_for_cursor, section_header_line, summary_item_line};
 
 pub(super) fn render_step_finish(
     frame: &mut Frame,
@@ -95,21 +95,7 @@ pub(super) fn render_step_finish(
 
     let val_bold = Style::default().fg(text_color).add_modifier(Modifier::BOLD);
     let mut lines = vec![
-        Line::from(vec![
-            Span::raw("   ── "),
-            Span::styled(
-                t.wizard_summary_sec,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                " ──────────────────────────",
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        section_header_line(t.wizard_summary_sec, area.width, secondary_color),
         summary_item_line(t.wizard_summary_lang, lang_str, val_bold, text_muted),
         summary_item_line(t.wizard_summary_theme, theme_str, val_bold, text_muted),
         summary_item_line(t.wizard_summary_font, font_str, val_bold, text_muted),
@@ -156,21 +142,11 @@ pub(super) fn render_step_finish(
         text_muted,
     ));
     lines.push(Line::raw(""));
-    lines.push(Line::from(vec![
-        Span::raw("   ── "),
-        Span::styled(
-            t.wizard_backup_sec,
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            " ──────────────────",
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]));
+    lines.push(section_header_line(
+        t.wizard_backup_sec,
+        area.width,
+        secondary_color,
+    ));
 
     let backup_first_row = lines.len() as u16;
 

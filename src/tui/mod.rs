@@ -145,7 +145,7 @@ pub(crate) fn render_status_bar(frame: &mut Frame, area: Rect, state: &AppState)
         if state.status_is_error {
             Line::from(vec![
                 Span::styled(
-                    " ✗  ",
+                    " [!] ",
                     Style::default()
                         .fg(error_color)
                         .add_modifier(Modifier::BOLD),
@@ -155,7 +155,7 @@ pub(crate) fn render_status_bar(frame: &mut Frame, area: Rect, state: &AppState)
         } else {
             Line::from(vec![
                 Span::styled(
-                    " ✔  ",
+                    " [ok] ",
                     Style::default()
                         .fg(primary_color)
                         .add_modifier(Modifier::BOLD),

@@ -33,6 +33,24 @@ pub(super) fn scroll_for_cursor(inner_height: u16, cursor_row: u16) -> u16 {
     }
 }
 
+pub(super) fn section_header_line<'a>(
+    title: &'static str,
+    area_width: u16,
+    secondary_color: Color,
+) -> Line<'a> {
+    let inner_w = usize::from(area_width.saturating_sub(2));
+    let prefix_and_title = 7usize + title.chars().count();
+    let fill_len = inner_w.saturating_sub(prefix_and_title).max(3);
+    let sec_style = Style::default()
+        .fg(secondary_color)
+        .add_modifier(Modifier::BOLD);
+    Line::from(vec![
+        Span::raw("   ── "),
+        Span::styled(title, sec_style),
+        Span::styled(format!(" {}", "─".repeat(fill_len)), sec_style),
+    ])
+}
+
 pub(super) fn summary_item_line<'a>(
     label: &'static str,
     val: &'a str,

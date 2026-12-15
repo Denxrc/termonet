@@ -126,10 +126,10 @@ pub(super) fn render_step_programs(
         let is_incompatible = false;
 
         let check_span = if is_incompatible {
-            Span::styled("[✕] ", Style::default().fg(Color::LightRed))
+            Span::styled("[!] ", Style::default().fg(Color::LightRed))
         } else if is_checked {
             Span::styled(
-                "[✔] ",
+                "[x] ",
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),

@@ -95,6 +95,8 @@ pub enum SourcePickerItem {
         info: PresetInfo,
         /// Pre-computed preview swatches: `[background, primary, secondary, tertiary]`.
         swatches: [RgbColor; 4],
+        /// Cached resolved preset loaded once when opening the picker.
+        resolved: Option<Box<crate::core::presets::ResolvedPreset>>,
     },
 }
 
@@ -383,6 +385,7 @@ pub struct ConfirmModalState {
     pub action: ConfirmAction,
     pub scroll: u16,
     pub default_cancel: bool,
+    pub show_yellow_hook_warning: bool,
     pub focus_cancel: bool,
 }
 

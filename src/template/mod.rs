@@ -9,5 +9,6 @@ pub use engine::TemplateEngine;
 pub use rules::{
     CommentStyle, HookTrustLevel, ImportPosition, PatchFormat, ProgramRule, RuleFileTarget,
     RulePatch, ThemeCondition, WriteMode, classify_reload_cmd, extract_template_version,
-    format_file_target_summary, format_patch_target_summary, inject_import,
+    format_file_target_summary, format_grouped_patch_summary, format_patch_target_summary,
+    inject_import,
 };

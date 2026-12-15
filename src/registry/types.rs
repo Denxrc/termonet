@@ -182,6 +182,46 @@ impl PreviewPatchTarget {
     }
 }
 
+/// Groups duplicate preview patch targets into concise summaries preserving first-seen order.
+#[cfg(feature = "registry")]
+#[must_use]
+pub fn grouped_patch_summaries(patches: &[PreviewPatchTarget]) -> Vec<String> {
+    #[derive(PartialEq, Eq)]
+    struct PatchGroupKey<'a> {
+        path: &'a str,
+        format: crate::template::PatchFormat,
+        create_if_missing: bool,
+        when: crate::template::ThemeCondition,
+    }
+
+    let mut grouped: Vec<(PatchGroupKey<'_>, usize)> = Vec::new();
+    for patch in patches {
+        let key = PatchGroupKey {
+            path: patch.path.as_str(),
+            format: patch.format,
+            create_if_missing: patch.create_if_missing,
+            when: patch.when,
+        };
+        if let Some((_, count)) = grouped.iter_mut().find(|(k, _)| *k == key) {
+            *count += 1;
+        } else {
+            grouped.push((key, 1));
+        }
+    }
+    grouped
+        .into_iter()
+        .map(|(key, count)| {
+            crate::template::format_grouped_patch_summary(
+                key.path,
+                key.format,
+                key.create_if_missing,
+                key.when,
+                count,
+            )
+        })
+        .collect()
+}
+
 /// Installation and update status of a program in the unified catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogStatus {

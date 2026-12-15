@@ -146,8 +146,8 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
                 writeln!(writer, "        target_config: {target}")?;
             }
         }
-        for patch in &p.patches {
-            writeln!(writer, "      patch:         {}", patch.display_summary())?;
+        for patch_summary in crate::registry::grouped_patch_summaries(&p.patches) {
+            writeln!(writer, "      patch:         {patch_summary}")?;
         }
         if let Some(ref cmd) = p.reload_cmd {
             if p.reload_trust == HookTrustLevel::Yellow {
@@ -205,7 +205,7 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     }
 
     for id in &installed_ids {
-        writeln!(writer, "  ✔ Installed and enabled: {id}")?;
+        writeln!(writer, "  [ok] Installed and enabled: {id}")?;
     }
     Ok(true)
 }
@@ -241,7 +241,7 @@ pub fn execute_remove_rule_with_io<T: RegistryTransport, R: BufRead, W: Write>(
         .enabled_programs
         .retain(|p| !p.eq_ignore_ascii_case(id));
     config.save_to_path(config_file)?;
-    writeln!(writer, "  ✔ Removed: {id}")?;
+    writeln!(writer, "  [ok] Removed: {id}")?;
     Ok(true)
 }
 
@@ -256,7 +256,7 @@ pub fn handle_update_rules(force: bool, no_backup: bool, backup: bool) -> Result
     let report = service.update_installed(force, cfg.create_backups)?;
     println!("Registry rules and templates synchronized:");
     for item in &report.updated {
-        println!("  ✔ Updated: {item}");
+        println!("  [ok] Updated: {item}");
     }
     for item in &report.skipped_modified {
         eprintln!(

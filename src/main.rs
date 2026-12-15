@@ -32,7 +32,9 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
         if p.exists() {
             return Some(p);
         }
-        state.status_message = Some(format!("Specified wallpaper not found: {}", cli_p));
+        let t = termonet::i18n::get_translations(state.config.language);
+        state.status_message = Some(format!("{}: {}", t.wallpaper_error_not_found, cli_p));
+        state.status_is_error = true;
         return None;
     }
 
@@ -182,10 +184,11 @@ fn init_tui_palette_state(
             }
             Err(err) if from_cli => return Err(err),
             Err(err) => {
+                let t = termonet::i18n::get_translations(state.config.language);
                 state.active_preset = None;
                 state.active_preset_hash = None;
                 state.status_message =
-                    Some(format!("Failed to load preset '{preset_name}': {err}"));
+                    Some(format!("{} '{preset_name}': {err}", t.status_error_prefix));
                 state.status_is_error = true;
                 let default_seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
                 state.palette = Some(GeneratedPalette::from_seed_color_with_options(
@@ -233,11 +236,14 @@ fn init_tui_palette_state(
                     state.selected_seed_idx = 0;
                 }
                 Err(e) => {
+                    let t = termonet::i18n::get_translations(state.config.language);
                     state.status_message = Some(format!(
-                        "Failed to load wallpaper {}: {}",
+                        "{} {}: {}",
+                        t.wallpaper_error_decode,
                         path.display(),
                         e
                     ));
+                    state.status_is_error = true;
                 }
             }
         }

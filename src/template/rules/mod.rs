@@ -148,6 +148,34 @@ pub fn format_patch_target_summary(
     out
 }
 
+/// Formats a patch target path, collapsing multiple identical patch entries into ` xN` inside the tag.
+#[must_use]
+pub fn format_grouped_patch_summary(
+    path: &str,
+    format: PatchFormat,
+    create_if_missing: bool,
+    when: ThemeCondition,
+    count: usize,
+) -> String {
+    if count <= 1 {
+        return format_patch_target_summary(path, format, create_if_missing, when);
+    }
+    let raw_tag = format.tag();
+    let grouped_tag = raw_tag.strip_suffix(']').map_or_else(
+        || format!("{raw_tag} x{count}"),
+        |prefix| format!("{prefix} x{count}]"),
+    );
+    let mut out = format!("{path} {grouped_tag}");
+    if !create_if_missing {
+        out.push_str(" [create_if_missing=false]");
+    }
+    if let Some(tag) = when.tag() {
+        out.push(' ');
+        out.push_str(tag);
+    }
+    out
+}
+
 /// Comment syntax variant used for enclosing Termonet marker blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -641,13 +669,28 @@ impl ProgramRule {
                 file.when,
             ));
         }
+        let mut grouped_patches: Vec<((String, PatchFormat, bool, ThemeCondition), usize)> =
+            Vec::new();
         for patch in self.patches.iter().skip(patch_skip) {
-            let path = patch.path.to_string_lossy();
-            targets.push(format_patch_target_summary(
-                &path,
+            let key = (
+                patch.path.to_string_lossy().into_owned(),
                 patch.format,
                 patch.create_if_missing,
                 patch.when,
+            );
+            if let Some((_, count)) = grouped_patches.iter_mut().find(|(k, _)| *k == key) {
+                *count += 1;
+            } else {
+                grouped_patches.push((key, 1));
+            }
+        }
+        for ((path, format, create_if_missing, when), count) in grouped_patches {
+            targets.push(format_grouped_patch_summary(
+                &path,
+                format,
+                create_if_missing,
+                when,
+                count,
             ));
         }
         targets

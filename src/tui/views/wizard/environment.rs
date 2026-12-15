@@ -12,7 +12,7 @@ use crate::config::{DisplayServer, WallpaperBackend};
 use crate::i18n::Translations;
 use crate::tui::app::{AppState, WizardState};
 
-use super::{radio_option_line, scroll_for_cursor};
+use super::{radio_option_line, scroll_for_cursor, section_header_line};
 
 pub(super) fn render_step_environment(
     frame: &mut Frame,
@@ -33,21 +33,11 @@ pub(super) fn render_step_environment(
         .border_style(Style::default().fg(primary_color))
         .title(t.wizard_env_title);
 
-    let mut lines = vec![Line::from(vec![
-        Span::raw("   ── "),
-        Span::styled(
-            t.wizard_server_sec,
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            " ─────────────────────────────────",
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ])];
+    let mut lines = vec![section_header_line(
+        t.wizard_server_sec,
+        area.width,
+        secondary_color,
+    )];
 
     let server_options = [
         (t.wizard_server_wayland, DisplayServer::Wayland),
@@ -67,21 +57,11 @@ pub(super) fn render_step_environment(
         ));
     }
 
-    lines.push(Line::from(vec![
-        Span::raw("   ── "),
-        Span::styled(
-            t.wizard_backend_sec,
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            " ────────────────────",
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]));
+    lines.push(section_header_line(
+        t.wizard_backend_sec,
+        area.width,
+        secondary_color,
+    ));
 
     let backend_label = |b: WallpaperBackend| -> &'static str {
         match b {
@@ -170,21 +150,7 @@ pub(super) fn render_step_monitors(
 
     let mut lines = vec![
         Line::raw(""),
-        Line::from(vec![
-            Span::raw("   ── "),
-            Span::styled(
-                t.wizard_monitors_sec,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                " ─────────────────────────────────",
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        section_header_line(t.wizard_monitors_sec, area.width, secondary_color),
         Line::raw(""),
         Line::from(vec![
             Span::raw("   "),

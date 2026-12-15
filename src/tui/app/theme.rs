@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::config::TuiTheme;
+use crate::config::{TuiTheme, WallpaperBackend};
 use crate::core::presets::{list_presets_from, resolve_preset_from};
 use crate::core::{GeneratedPalette, PaletteOptions, RgbColor, SchemeVariant};
 use crate::i18n::get_translations;
@@ -86,7 +86,9 @@ impl AppState {
         items.push(SourcePickerItem::ManualWallpaperOrHex);
         let is_dark = self.is_dark_mode();
         for preset in presets {
-            let swatches = resolve_preset_from(&preset.id, presets_dir.as_deref())
+            let resolved_opt = resolve_preset_from(&preset.id, presets_dir.as_deref()).ok();
+            let swatches = resolved_opt
+                .as_ref()
                 .map(|resolved| {
                     let scheme = resolved.palette.scheme_for(is_dark);
                     [
@@ -105,22 +107,32 @@ impl AppState {
             items.push(SourcePickerItem::Preset {
                 info: preset,
                 swatches,
+                resolved: resolved_opt.map(Box::new),
             });
         }
 
-        let selected_idx = self
-            .active_preset
-            .as_deref()
-            .and_then(|active_id| {
-                items.iter().position(|item| {
+        let selected_idx = if let Some(active_id) = self.active_preset.as_deref() {
+            items
+                .iter()
+                .position(|item| {
                     matches!(
                         item,
                         SourcePickerItem::Preset { info, .. }
                             if info.id.eq_ignore_ascii_case(active_id)
                     )
                 })
-            })
-            .unwrap_or(0);
+                .unwrap_or(0)
+        } else if self.custom_seed_color.is_some()
+            || (self.wallpaper_path.is_some()
+                && self.config.wallpaper_backend == WallpaperBackend::Manual)
+        {
+            items
+                .iter()
+                .position(|item| matches!(item, SourcePickerItem::ManualWallpaperOrHex))
+                .unwrap_or(0)
+        } else {
+            0
+        };
 
         self.active_modal = Some(ActiveModal::SourcePicker(SourcePickerState {
             items,
@@ -140,13 +152,19 @@ impl AppState {
         let snapshot_clone = state.snapshot.clone();
 
         match selected {
-            SourcePickerItem::Preset { info, .. } => {
-                let presets_dir = self.effective_presets_dir();
-                match resolve_preset_from(&info.id, presets_dir.as_deref()) {
-                    Ok(resolved) => {
-                        self.palette = Some(resolved.palette);
-                        self.active_preset = Some(resolved.info.id);
-                        self.active_preset_hash = Some(resolved.fingerprint);
+            SourcePickerItem::Preset { info, resolved, .. } => {
+                let res = match resolved {
+                    Some(cached) => Ok(*cached),
+                    None => {
+                        let presets_dir = self.effective_presets_dir();
+                        resolve_preset_from(&info.id, presets_dir.as_deref())
+                    }
+                };
+                match res {
+                    Ok(resolved_preset) => {
+                        self.palette = Some(resolved_preset.palette);
+                        self.active_preset = Some(resolved_preset.info.id);
+                        self.active_preset_hash = Some(resolved_preset.fingerprint);
                     }
                     Err(e) => {
                         let t = get_translations(self.config.language);
@@ -235,15 +253,21 @@ impl AppState {
                 };
                 let selected = sp.items.get(sp.selected_idx).cloned();
                 match selected {
-                    Some(SourcePickerItem::Preset { info, .. }) => {
-                        let presets_dir = self.effective_presets_dir();
+                    Some(SourcePickerItem::Preset { info, resolved, .. }) => {
                         let t = get_translations(self.config.language);
-                        match resolve_preset_from(&info.id, presets_dir.as_deref()) {
-                            Ok(resolved) => {
-                                let resolved_id = resolved.info.id.clone();
-                                self.palette = Some(resolved.palette);
+                        let res = match resolved {
+                            Some(cached) => Ok(*cached),
+                            None => {
+                                let presets_dir = self.effective_presets_dir();
+                                resolve_preset_from(&info.id, presets_dir.as_deref())
+                            }
+                        };
+                        match res {
+                            Ok(resolved_preset) => {
+                                let resolved_id = resolved_preset.info.id.clone();
+                                self.palette = Some(resolved_preset.palette);
                                 self.active_preset = Some(resolved_id.clone());
-                                self.active_preset_hash = Some(resolved.fingerprint);
+                                self.active_preset_hash = Some(resolved_preset.fingerprint);
                                 self.wallpaper_path = None;
                                 self.custom_seed_color = None;
                                 self.seed_candidates.clear();
@@ -500,7 +524,7 @@ impl AppState {
             let path = std::path::Path::new(wall_path);
             if path.is_file() {
                 let options = self.effective_palette_options();
-                if let Ok((_, extracted)) =
+                if let Ok((pal, extracted)) =
                     GeneratedPalette::from_image_path_with_candidates(path, options)
                 {
                     let mut merged = Vec::with_capacity(5);
@@ -520,8 +544,14 @@ impl AppState {
                             }
                         }
                     }
-                    self.seed_candidates = merged;
+                    self.seed_candidates = merged.clone();
                     self.selected_seed_idx = 0;
+                    if let Some((_, _, cached_cands)) = self.monitor_palettes.get_mut(path) {
+                        *cached_cands = merged;
+                    } else if let Some(hash) = crate::config::AppStateCache::compute_hash(path) {
+                        self.monitor_palettes
+                            .insert(path.to_path_buf(), (hash, pal, merged));
+                    }
                 }
             }
         }
@@ -550,12 +580,25 @@ impl AppState {
 
     /// Opens the keyboard shortcuts help modal overlay.
     pub fn open_help_modal(&mut self) {
+        self.help_scroll = 0;
         self.active_modal = Some(ActiveModal::Help);
     }
 
     /// Handles keyboard input while `ActiveModal::Help` is open.
     pub fn handle_help_modal_key(&mut self, key: KeyEvent) {
         match key.code {
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.help_scroll = self.help_scroll.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.help_scroll = self.help_scroll.saturating_add(1);
+            }
+            KeyCode::PageUp => {
+                self.help_scroll = self.help_scroll.saturating_sub(5);
+            }
+            KeyCode::PageDown => {
+                self.help_scroll = self.help_scroll.saturating_add(5);
+            }
             KeyCode::Esc
             | KeyCode::Char('?')
             | KeyCode::F(1)
