@@ -1,11 +1,14 @@
 //! Comment-delimited multi-line marker block patcher.
 
 use std::borrow::Cow;
+#[cfg(test)]
 use std::fs;
+#[cfg(test)]
 use std::io::ErrorKind;
 use std::path::Path;
 
 use crate::error::{Result, TermonetError};
+#[cfg(test)]
 use crate::template::backup::{ensure_master_backup, safe_write};
 use crate::template::engine::TemplateEngine;
 
@@ -104,10 +107,49 @@ pub(super) fn inject_marker_block_cow<'a>(
     Ok(Cow::Owned(out))
 }
 
+/// Renders and applies a `marker_block` `[[patches]]` entry to `original` in memory.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_and_patch_marker_block<'a>(
+    original: &'a str,
+    rule_id: &str,
+    patch: &RulePatch,
+    dest: &Path,
+    engine: &TemplateEngine,
+    ctx: &minijinja::Value,
+    templates_dir: Option<&Path>,
+    canon_tpl_dir: Option<&Path>,
+) -> Result<Cow<'a, str>> {
+    let rendered = match (&patch.template, &patch.content) {
+        (Some(tpl_name), None) => {
+            let tpl_src = load_named_template_content_with_canon(
+                rule_id,
+                tpl_name,
+                templates_dir,
+                canon_tpl_dir,
+            )?;
+            engine.render_string_with_context(&tpl_src, ctx)?
+        }
+        (None, Some(inline)) => engine.render_string_with_context(inline, ctx)?,
+        _ => {
+            return Err(TermonetError::Config(format!(
+                "Rule '{rule_id}' marker_block patch for {} must specify either 'template' or 'content'",
+                dest.display()
+            )));
+        }
+    };
+
+    let style = patch
+        .comment_style
+        .unwrap_or_else(|| CommentStyle::from_path(dest));
+    let marker_id = patch.marker_id.as_deref().unwrap_or("termonet colors");
+    inject_marker_block_cow(original, &rendered, patch.position, style, marker_id)
+}
+
 /// Renders and applies a `marker_block` `[[patches]]` entry to `dest`.
 ///
 /// Creates an immutable `.original` master backup prior to the first mutation when
 /// `create_backups` is `true`, and skips writing when the resulting file is byte-identical.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_marker_block_patch(
     rule_id: &str,
@@ -138,30 +180,16 @@ pub(super) fn apply_marker_block_patch(
         Err(e) => return Err(e.into()),
     };
 
-    let rendered = match (&patch.template, &patch.content) {
-        (Some(tpl_name), None) => {
-            let tpl_src = load_named_template_content_with_canon(
-                rule_id,
-                tpl_name,
-                templates_dir,
-                canon_tpl_dir,
-            )?;
-            engine.render_string_with_context(&tpl_src, ctx)?
-        }
-        (None, Some(inline)) => engine.render_string_with_context(inline, ctx)?,
-        _ => {
-            return Err(TermonetError::Config(format!(
-                "Rule '{rule_id}' marker_block patch for {} must specify either 'template' or 'content'",
-                dest.display()
-            )));
-        }
-    };
-
-    let style = patch
-        .comment_style
-        .unwrap_or_else(|| CommentStyle::from_path(dest));
-    let marker_id = patch.marker_id.as_deref().unwrap_or("termonet colors");
-    let updated = inject_marker_block_cow(&original, &rendered, patch.position, style, marker_id)?;
+    let updated = render_and_patch_marker_block(
+        &original,
+        rule_id,
+        patch,
+        dest,
+        engine,
+        ctx,
+        templates_dir,
+        canon_tpl_dir,
+    )?;
 
     if !(existed && matches!(updated, Cow::Borrowed(_))) {
         if existed {

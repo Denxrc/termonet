@@ -13,9 +13,9 @@ use crate::template::engine::TemplateEngine;
 
 use super::inject::inject_import_cow;
 use super::loader::load_named_template_content_with_canon;
-use super::patch_ini::apply_ini_patch;
-use super::patch_json::apply_json_patch;
-use super::patch_marker::apply_marker_block_patch;
+use super::patch_ini::render_and_patch_ini;
+use super::patch_json::render_and_patch_json;
+use super::patch_marker::render_and_patch_marker_block;
 use super::safety::{HookTrustLevel, PathSafetyContext, classify_reload_cmd};
 use super::{CommentStyle, ImportPosition, PatchFormat, ProgramRule, RuleFileTarget, WriteMode};
 
@@ -266,21 +266,59 @@ impl ProgramRule {
             }
         }
 
-        // 3. Structured and marker-block [[patches]] matching active dark/light mode
+        // 3. Structured and marker-block [[patches]] matching active dark/light mode.
+        // Group patches targeting the same destination path so multi-patch rules read,
+        // back up (.original/.bak), and write each destination file at most once.
+        let mut patch_groups: Vec<(PathBuf, Vec<&super::RulePatch>)> = Vec::new();
         for patch in &self.patches {
             if !patch.when.matches(is_dark) {
                 continue;
             }
             let dest = expand_tilde_path(&patch.path);
-            match patch.format {
-                PatchFormat::Ini => {
-                    apply_ini_patch(patch, &dest, engine, ctx, create_backups)?;
+            if let Some((_, group)) = patch_groups.iter_mut().find(|(p, _)| *p == dest) {
+                group.push(patch);
+            } else {
+                patch_groups.push((dest, vec![patch]));
+            }
+        }
+
+        for (dest, group) in patch_groups {
+            let (existed, original) = match fs::symlink_metadata(&dest) {
+                Ok(meta) => {
+                    if meta.is_dir() || fs::metadata(&dest).is_ok_and(|m| m.is_dir()) {
+                        return Err(TermonetError::Config(format!(
+                            "Cannot patch file: destination {} is a directory",
+                            dest.display()
+                        )));
+                    }
+                    (true, fs::read_to_string(&dest)?)
                 }
-                PatchFormat::Json => {
-                    apply_json_patch(patch, &dest, engine, ctx, create_backups)?;
+                Err(e) if e.kind() == ErrorKind::NotFound => (false, String::new()),
+                Err(e) => return Err(e.into()),
+            };
+
+            let mut file_available = existed;
+            let mut buffer = original;
+            let mut modified = false;
+
+            for patch in group {
+                if !file_available {
+                    if !patch.create_if_missing {
+                        continue;
+                    }
+                    buffer = match patch.format {
+                        PatchFormat::Json => "{}\n".to_string(),
+                        PatchFormat::Ini | PatchFormat::MarkerBlock => String::new(),
+                    };
+                    file_available = true;
+                    modified = true;
                 }
-                PatchFormat::MarkerBlock => {
-                    apply_marker_block_patch(
+
+                let updated = match patch.format {
+                    PatchFormat::Ini => render_and_patch_ini(&buffer, patch, engine, ctx)?,
+                    PatchFormat::Json => render_and_patch_json(&buffer, patch, engine, ctx)?,
+                    PatchFormat::MarkerBlock => render_and_patch_marker_block(
+                        &buffer,
                         &rule_id,
                         patch,
                         &dest,
@@ -288,9 +326,19 @@ impl ProgramRule {
                         ctx,
                         templates_dir,
                         canon_tpl_dir,
-                        create_backups,
-                    )?;
+                    )?,
+                };
+                if let Cow::Owned(next) = updated {
+                    buffer = next;
+                    modified = true;
                 }
+            }
+
+            if file_available && (!existed || modified) {
+                if existed {
+                    ensure_master_backup(&dest, create_backups)?;
+                }
+                safe_write(&dest, &buffer, create_backups)?;
             }
         }
 

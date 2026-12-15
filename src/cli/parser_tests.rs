@@ -41,11 +41,11 @@ fn test_parse_cli_args_defers_reset_rules_with_backup_flags() {
         "--reset-rules".to_string(),
         "--help".to_string(),
     ];
-    assert_eq!(parse_cli_args(&args_help).unwrap(), CliAction::Exit);
+    assert_eq!(parse_cli_args(&args_help).unwrap(), CliAction::Help);
 
     for flag in ["-V", "--version"] {
         let args_ver = vec!["termonet".to_string(), flag.to_string()];
-        assert_eq!(parse_cli_args(&args_ver).unwrap(), CliAction::Exit);
+        assert_eq!(parse_cli_args(&args_ver).unwrap(), CliAction::Version);
     }
 }
 
@@ -411,11 +411,11 @@ fn test_stress_cli_invalid_flags_and_empty_install() {
 
     assert_eq!(
         parse_cli_args(&["termonet".into(), "--help".into()]).unwrap(),
-        CliAction::Exit
+        CliAction::Help
     );
     assert_eq!(
         parse_cli_args(&["termonet".into(), "--version".into()]).unwrap(),
-        CliAction::Exit
+        CliAction::Version
     );
 }
 
@@ -743,4 +743,29 @@ fn test_help_output_documents_block_b_options() {
     assert!(help.contains("--preset"));
     assert!(help.contains("--list-presets"));
     assert!(help.contains("--save"));
+    #[cfg(not(feature = "images"))]
+    assert!(help.contains("requires -c/--color or --preset <NAME>"));
+}
+
+#[test]
+fn test_parse_rejects_unused_modifiers_on_incompatible_actions() {
+    for bad in [
+        &["termonet", "--list-presets", "-y"][..],
+        &["termonet", "--list-presets", "-f"],
+        &["termonet", "--list-rules", "--no-backup"],
+        &["termonet", "--sync-repos", "-f"],
+        &["termonet", "--sync-repos", "--backup"],
+        &["termonet", "--debug-wallpaper", "-y"],
+        &["termonet", "--remove-rule", "kitty", "--no-backup"],
+        &["termonet", "--remove-rule", "kitty", "-f"],
+        &["termonet", "--update-rules", "-y"],
+        &["termonet", "-a", "-y"],
+        &["termonet", "-f"],
+    ] {
+        let args = owned_args(bad);
+        assert!(
+            parse_cli_args(&args).is_err(),
+            "Expected unused modifier rejection for {bad:?}"
+        );
+    }
 }

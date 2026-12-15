@@ -35,12 +35,24 @@ pub fn handle_list_rules() -> Result<()> {
                 repo,
                 update_available: Some((rv, tv)),
                 locally_modified: true,
-            } => format!("[installed:{repo}] [update v{rv}/t{tv}] [locally modified]"),
+            } => {
+                if *tv == 0 {
+                    format!("[installed:{repo}] [update v{rv}] [locally modified]")
+                } else {
+                    format!("[installed:{repo}] [update v{rv}/t{tv}] [locally modified]")
+                }
+            }
             CatalogStatus::Installed {
                 repo,
                 update_available: Some((rv, tv)),
                 locally_modified: false,
-            } => format!("[installed:{repo}] [update v{rv}/t{tv}]"),
+            } => {
+                if *tv == 0 {
+                    format!("[installed:{repo}] [update v{rv}]")
+                } else {
+                    format!("[installed:{repo}] [update v{rv}/t{tv}]")
+                }
+            }
             CatalogStatus::Installed {
                 repo,
                 update_available: None,
@@ -109,11 +121,19 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     )?;
     for item in &prepared {
         let p = &item.preview;
-        writeln!(
-            writer,
-            "  • {} ({}) from [{}] (rule v{}, template v{})",
-            p.id, p.name, p.repo, p.rule_version, p.template_version
-        )?;
+        if p.template_version == 0 {
+            writeln!(
+                writer,
+                "  • {} ({}) from [{}] (rule v{})",
+                p.id, p.name, p.repo, p.rule_version
+            )?;
+        } else {
+            writeln!(
+                writer,
+                "  • {} ({}) from [{}] (rule v{}, template v{})",
+                p.id, p.name, p.repo, p.rule_version, p.template_version
+            )?;
+        }
         if let Some(ref out) = p.output_path {
             writeln!(writer, "      output_path:   {out}")?;
         }

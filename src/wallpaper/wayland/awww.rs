@@ -1,15 +1,36 @@
 //! Wallpaper query and parsing helpers for `awww` and `swww`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
 use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
+use crate::wallpaper::non_empty_env_path;
 use crate::wallpaper::path::{clean_wallpaper_path, sanitize_wallpaper_path};
 
 use super::{WAYLAND_CMD_TIMEOUT, retain_existing};
+
+pub(crate) const MAX_AWWW_CACHE_BYTES: u64 = 64 * 1024;
+
+pub(crate) fn read_bounded_cache_file(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_AWWW_CACHE_BYTES {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take(MAX_AWWW_CACHE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_AWWW_CACHE_BYTES {
+        return None;
+    }
+    Some(bytes)
+}
 
 pub(super) fn parse_awww_cache_bytes(bytes: &[u8]) -> Option<PathBuf> {
     let text = String::from_utf8_lossy(bytes);
@@ -55,7 +76,7 @@ pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
     }
 
     // 3. Fallback: inspect disk cache in $XDG_CACHE_HOME / ~/.cache only if runtime socket/dir exists
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let runtime_dir = non_empty_env_path("XDG_RUNTIME_DIR");
     let daemon_running = runtime_dir.as_ref().is_some_and(|rt| {
         rt.join("awww.sock").exists()
             || rt.join("swww.sock").exists()
@@ -75,11 +96,11 @@ pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
 /// Fallback: scans `$XDG_CACHE_HOME/{awww,swww}` and `~/.cache/{awww,swww}` for cached active outputs.
 pub fn query_awww_or_swww_cache() -> Result<MonitorWallpapers> {
     let mut cache_dirs = Vec::new();
-    if let Some(xdg_cache) = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from) {
+    if let Some(xdg_cache) = non_empty_env_path("XDG_CACHE_HOME") {
         cache_dirs.push(xdg_cache.join("awww"));
         cache_dirs.push(xdg_cache.join("swww"));
     }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = AppPaths::home_dir() {
         cache_dirs.push(home.join(".cache/awww"));
         cache_dirs.push(home.join(".cache/swww"));
     }
@@ -111,7 +132,7 @@ pub fn query_awww_or_swww_cache() -> Result<MonitorWallpapers> {
                         if file_name.starts_with('_') || file_name.starts_with('.') {
                             continue;
                         }
-                        if let Ok(bytes) = std::fs::read(sub.path())
+                        if let Some(bytes) = read_bounded_cache_file(&sub.path())
                             && let Some(path) = parse_awww_cache_bytes(&bytes)
                         {
                             outputs.insert(file_name, path);
@@ -126,7 +147,7 @@ pub fn query_awww_or_swww_cache() -> Result<MonitorWallpapers> {
                     .to_string();
                 if !file_name.starts_with('_')
                     && !file_name.starts_with('.')
-                    && let Ok(bytes) = std::fs::read(&p)
+                    && let Some(bytes) = read_bounded_cache_file(&p)
                     && let Some(path) = parse_awww_cache_bytes(&bytes)
                 {
                     outputs.insert(file_name, path);
@@ -176,8 +197,16 @@ pub fn parse_awww_or_swww_output(raw: &str) -> HashMap<String, PathBuf> {
             if let Some((pfx, path)) = trimmed.split_once("currently displaying:") {
                 let clean_path = path.trim().strip_prefix("image:").unwrap_or(path).trim();
                 (pfx.trim(), clean_path)
+            } else if let Some((_, rhs)) = trimmed.split_once(':') {
+                let rhs_trimmed = rhs.trim();
+                if sanitize_wallpaper_path(rhs_trimmed).is_some() {
+                    (trimmed, rhs_trimmed)
+                } else {
+                    let last = trimmed.rsplit(',').next().map(str::trim).unwrap_or(trimmed);
+                    (trimmed, last)
+                }
             } else {
-                // Short or comma-separated format
+                // Short or comma-separated format without monitor prefix colon
                 let last = trimmed.rsplit(',').next().map(str::trim).unwrap_or(trimmed);
                 (trimmed, last)
             };

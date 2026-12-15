@@ -110,6 +110,21 @@ pub fn run_cli_mode(args: &CliArgs) -> crate::error::Result<bool> {
     run_cli_mode_with_context(args, config, None, None, None)
 }
 
+fn format_preset_precedence_note(active_preset: &str) -> String {
+    format!(
+        "Note: preset '{active_preset}' is still active in config.toml and takes precedence over dynamic Material 3 options. Clear it with `termonet --preset none --save`."
+    )
+}
+
+fn maybe_print_preset_precedence_note(args: &CliArgs, config: &crate::config::AppConfig) {
+    if args.save
+        && (args.variant.is_some() || args.contrast.is_some())
+        && let Some(ref active_preset) = config.preset
+    {
+        println!("{}", format_preset_precedence_note(active_preset));
+    }
+}
+
 fn persist_cli_config(
     theme_modified: bool,
     config: &crate::config::AppConfig,
@@ -276,14 +291,15 @@ fn handle_config_only_save(
 
     persist_cli_config(true, &config, custom_config_file)?;
     println!("Saved configuration: {}", saved_items.join(", "));
-
-    if (args.variant.is_some() || args.contrast.is_some())
-        && let Some(ref active_preset) = config.preset
-    {
-        println!(
-            "Note: preset '{active_preset}' is still active in config.toml and takes precedence over dynamic Material 3 options. Clear it with `termonet --preset none --save`."
-        );
-    }
+    maybe_print_preset_precedence_note(
+        &CliArgs {
+            save: true,
+            variant: args.variant,
+            contrast: args.contrast,
+            ..Default::default()
+        },
+        &config,
+    );
 
     Ok(true)
 }
@@ -341,21 +357,27 @@ pub fn run_cli_mode_with_all_context(
         validated_cli_contrast.unwrap_or(config.contrast_level),
     )?;
 
-    let effective_preset: Option<String> = if args.color.is_some() || args.wallpaper.is_some() {
-        None
-    } else {
-        match args.preset {
-            Some(PresetArg::Named(ref name)) => Some(name.clone()),
-            Some(PresetArg::Clear) => None,
-            None => config.preset.clone(),
-        }
-    };
+    let (effective_preset, preset_from_cli): (Option<String>, bool) =
+        if args.color.is_some() || args.wallpaper.is_some() {
+            (None, false)
+        } else {
+            match args.preset {
+                Some(PresetArg::Named(ref name)) => (Some(name.clone()), true),
+                Some(PresetArg::Clear) => (None, false),
+                None => (config.preset.clone(), false),
+            }
+        };
 
     if let Some(ref active_preset) = effective_preset
         && (args.variant.is_some() || args.contrast.is_some())
     {
+        let origin = if preset_from_cli {
+            "passed via --preset"
+        } else {
+            "is active in config.toml"
+        };
         return Err(crate::error::TermonetError::Config(format!(
-            "Preset '{active_preset}' is active in config.toml and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options."
+            "Preset '{active_preset}' {origin} and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options."
         )));
     }
 
@@ -479,6 +501,7 @@ pub fn run_cli_mode_with_all_context(
             )
         {
             persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+            maybe_print_preset_precedence_note(args, &persisted_config);
             println!("Theme is already up to date with preset: {preset_id}");
             return Ok(true);
         }
@@ -495,6 +518,7 @@ pub fn run_cli_mode_with_all_context(
             )
         {
             persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+            maybe_print_preset_precedence_note(args, &persisted_config);
             println!("Theme is already up to date.");
             return Ok(true);
         }
@@ -523,6 +547,7 @@ pub fn run_cli_mode_with_all_context(
             )
         {
             persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+            maybe_print_preset_precedence_note(args, &persisted_config);
             println!("Theme is already up to date.");
             return Ok(true);
         }
@@ -565,6 +590,7 @@ pub fn run_cli_mode_with_all_context(
                 )
             {
                 persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+                maybe_print_preset_precedence_note(args, &persisted_config);
                 println!(
                     "Theme is already up to date with active wallpaper: {}",
                     wp_path.display()
@@ -680,6 +706,7 @@ pub fn run_cli_mode_with_all_context(
 
     // 4. Persist config changes (if --theme / --toggle-theme / --save) and update cache only after apply succeeds
     persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+    maybe_print_preset_precedence_note(args, &persisted_config);
 
     let _state_lock = lock_state_file(&state_path_owned)?;
     let mut new_cache = AppStateCache::load_from_path(&state_path_owned).unwrap_or_default();

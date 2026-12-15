@@ -27,17 +27,23 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
         .map(|m| m.uid())
         .unwrap_or(1000);
 
+    let mut pid_dirs: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            let pid = name_str.parse::<u64>().ok()?;
+            Some((pid, entry.path()))
+        })
+        .collect();
+    // Sort ascending so newer PIDs deterministically override older swaybg instances.
+    pid_dirs.sort_by_key(|(pid, _)| *pid);
+
     let mut outputs = HashMap::new();
 
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if !name_str.chars().all(|c| c.is_ascii_digit()) {
-            continue;
-        }
-
+    for (_pid, proc_dir) in pid_dirs {
         // Verify process UID ownership matches current user
-        if let Ok(meta) = entry.metadata()
+        if let Ok(meta) = std::fs::metadata(&proc_dir)
             && meta.uid() != current_uid
         {
             continue;
@@ -46,7 +52,6 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
         // Fast-path rejection via /proc/<pid>/comm (<=16 bytes on stack) to avoid
         // heap-allocating cmdline for every unrelated user process on Linux.
         // If `comm` is absent (e.g. minimal mock /proc trees in tests), fall through to `cmdline`.
-        let proc_dir = entry.path();
         if let Ok(mut comm_file) = std::fs::File::open(proc_dir.join("comm")) {
             let mut comm_buf = [0u8; 16];
             if let Ok(n) = comm_file.read(&mut comm_buf)
@@ -74,14 +79,14 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
         let args: Vec<String> = cmdline_bytes
             .split(|&b| b == 0)
             .filter(|slice| !slice.is_empty())
-            .map(|slice| String::from_utf8_lossy(slice).trim().to_string())
+            .map(|slice| String::from_utf8_lossy(slice).into_owned())
             .collect();
 
         if args.is_empty() {
             continue;
         }
 
-        let exec = &args[0];
+        let exec = args[0].trim();
         if exec == "swaybg" || exec.ends_with("/swaybg") {
             let proc_outputs = parse_swaybg_args(&args[1..]);
             for (mon, path) in proc_outputs {
@@ -101,35 +106,51 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
 }
 
 /// Parses CLI arguments passed to `swaybg`.
-/// Handles `-o <output> -i <path>`, `--output=<output> --image=<path>`, and `-i <path>`.
-/// Ignores color arguments (`-c`, `--color`, `--color=...`).
+/// Handles `-o <output> -i <path>`, `-i <path> -o <output>`, `--output=<output> --image=<path>`,
+/// and `-i <path>`. Ignores color arguments (`-c`, `--color`, `--color=...`).
 #[must_use]
 pub fn parse_swaybg_args(args: &[String]) -> HashMap<String, PathBuf> {
     let mut outputs = HashMap::new();
-    let mut current_output = None;
+    let mut current_output: Option<String> = None;
+    let mut retro_candidate: Option<PathBuf> = None;
+    let mut retro_target_output: Option<String> = None;
     let mut i = 0;
 
     while i < args.len() {
-        let arg = &args[i];
+        let arg = args[i].trim();
         if let Some(val) = arg.strip_prefix("--output=") {
             let mon = val.trim();
-            current_output = Some(if mon == "*" {
+            let mon_key = if mon == "*" {
                 "default".to_string()
             } else {
                 mon.to_string()
-            });
+            };
+            if retro_candidate.is_some() && retro_target_output.is_none() {
+                retro_target_output = Some(mon_key.clone());
+            }
+            current_output = Some(mon_key);
         } else if arg == "-o" || arg == "--output" {
             if i + 1 < args.len() {
                 let mon = args[i + 1].trim();
-                current_output = Some(if mon == "*" {
+                let mon_key = if mon == "*" {
                     "default".to_string()
                 } else {
                     mon.to_string()
-                });
+                };
+                if retro_candidate.is_some() && retro_target_output.is_none() {
+                    retro_target_output = Some(mon_key.clone());
+                }
+                current_output = Some(mon_key);
                 i += 1;
             }
-        } else if let Some(val) = arg.strip_prefix("--image=") {
+        } else if let Some(val) = args[i].strip_prefix("--image=") {
             if let Some(img_path) = sanitize_wallpaper_path(val) {
+                if current_output.is_some() {
+                    retro_candidate = None;
+                    retro_target_output = None;
+                } else if outputs.is_empty() && retro_candidate.is_none() {
+                    retro_candidate = Some(img_path.clone());
+                }
                 let mon = current_output
                     .take()
                     .unwrap_or_else(|| "default".to_string());
@@ -138,6 +159,12 @@ pub fn parse_swaybg_args(args: &[String]) -> HashMap<String, PathBuf> {
         } else if arg == "-i" || arg == "--image" {
             if i + 1 < args.len() {
                 if let Some(img_path) = sanitize_wallpaper_path(&args[i + 1]) {
+                    if current_output.is_some() {
+                        retro_candidate = None;
+                        retro_target_output = None;
+                    } else if outputs.is_empty() && retro_candidate.is_none() {
+                        retro_candidate = Some(img_path.clone());
+                    }
                     let mon = current_output
                         .take()
                         .unwrap_or_else(|| "default".to_string());
@@ -149,6 +176,11 @@ pub fn parse_swaybg_args(args: &[String]) -> HashMap<String, PathBuf> {
             i += 1;
         }
         i += 1;
+    }
+
+    if let (Some(img), Some(target_mon)) = (retro_candidate, retro_target_output) {
+        outputs.remove("default");
+        outputs.insert(target_mon, img);
     }
 
     outputs

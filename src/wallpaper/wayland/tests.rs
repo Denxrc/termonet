@@ -359,3 +359,128 @@ fn test_query_swaybg_from_proc_comm_fast_path() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_hyprpaper_unix_stream_reads_multi_monitor_chunks() {
+    let (mut writer, mut reader) = UnixStream::pair().expect("unix stream pair");
+    let _ = reader.set_read_timeout(Some(Duration::from_millis(150)));
+
+    let writer_thread = std::thread::spawn(move || {
+        writer.write_all(b"DP-1 = /tmp/a.png\n").unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        writer.write_all(b"HDMI-A-1 = /tmp/b.png\n").unwrap();
+    });
+
+    let bytes = read_hyprpaper_socket_response(&mut reader);
+    writer_thread.join().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        "DP-1 = /tmp/a.png\nHDMI-A-1 = /tmp/b.png\n"
+    );
+}
+
+#[test]
+fn test_parse_hyprpaper_active_output_exact_ok_only() {
+    let raw = "\
+ok
+OK
+OK-1 = /tmp/ok_wall.png
+";
+    let parsed = parse_hyprpaper_active_output(raw);
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed.get("OK-1"), Some(&PathBuf::from("/tmp/ok_wall.png")));
+}
+
+#[test]
+fn test_parse_swaybg_args_retroactive_output_and_multi_output_order() {
+    let retro_only = vec![
+        "-i".into(),
+        "/tmp/retro.png".into(),
+        "-o".into(),
+        "DP-1".into(),
+    ];
+    let parsed_retro = parse_swaybg_args(&retro_only);
+    assert_eq!(parsed_retro.len(), 1);
+    assert_eq!(
+        parsed_retro.get("DP-1"),
+        Some(&PathBuf::from("/tmp/retro.png"))
+    );
+
+    let def_plus_output = vec![
+        "-i".into(),
+        "/tmp/def.png".into(),
+        "-o".into(),
+        "DP-1".into(),
+        "-i".into(),
+        "/tmp/dp1.png".into(),
+    ];
+    let parsed_multi = parse_swaybg_args(&def_plus_output);
+    assert_eq!(
+        parsed_multi.get("default"),
+        Some(&PathBuf::from("/tmp/def.png"))
+    );
+    assert_eq!(
+        parsed_multi.get("DP-1"),
+        Some(&PathBuf::from("/tmp/dp1.png"))
+    );
+}
+
+#[test]
+fn test_query_swaybg_from_proc_newer_pid_wins_deterministically() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_swaybg_pid_order_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let old_pid = temp_dir.join("100");
+    let new_pid = temp_dir.join("200");
+    std::fs::create_dir_all(&old_pid).unwrap();
+    std::fs::create_dir_all(&new_pid).unwrap();
+
+    let old_wall = temp_dir.join("old.png");
+    let new_wall = temp_dir.join("new.png");
+    std::fs::write(&old_wall, b"old").unwrap();
+    std::fs::write(&new_wall, b"new").unwrap();
+
+    std::fs::write(
+        old_pid.join("cmdline"),
+        format!("/usr/bin/swaybg\0-o\0DP-1\0-i\0{}\0", old_wall.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        new_pid.join("cmdline"),
+        format!("/usr/bin/swaybg\0-o\0DP-1\0-i\0{}\0", new_wall.display()),
+    )
+    .unwrap();
+
+    let res = query_swaybg_from_proc(&temp_dir).unwrap();
+    assert_eq!(res.outputs.get("DP-1"), Some(&new_wall));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_parse_awww_short_format_preserves_comma_in_filename_and_cache_cap() {
+    let raw = "HDMI-A-1: /tmp/my, wallpaper.png\n";
+    let parsed = parse_awww_or_swww_output(raw);
+    assert_eq!(
+        parsed.get("HDMI-A-1"),
+        Some(&PathBuf::from("/tmp/my, wallpaper.png"))
+    );
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_awww_cache_cap_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let big_cache = temp_dir.join("DP-1");
+    std::fs::write(
+        &big_cache,
+        vec![b'a'; (super::awww::MAX_AWWW_CACHE_BYTES as usize) + 64],
+    )
+    .unwrap();
+    assert!(read_bounded_cache_file(&big_cache).is_none());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use crate::config::AppPaths;
 use crate::config::settings::is_system_dark;
 use crate::error::{Result, TermonetError};
 use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
+use crate::wallpaper::non_empty_env_path;
 use crate::wallpaper::path::sanitize_wallpaper_path;
 
 const DE_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -341,10 +343,10 @@ fn parse_resolution(p: &Path) -> u64 {
 /// Queries active wallpaper in KDE Plasma via config parsing.
 pub fn query_kde() -> Result<MonitorWallpapers> {
     let mut candidates = Vec::new();
-    if let Some(config_dir) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
+    if let Some(config_dir) = non_empty_env_path("XDG_CONFIG_HOME") {
         candidates.push(config_dir.join("plasma-org.kde.plasma.desktop-appletsrc"));
     }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = AppPaths::home_dir() {
         candidates.push(home.join(".config/plasma-org.kde.plasma.desktop-appletsrc"));
     }
 
@@ -363,10 +365,8 @@ pub fn query_kde() -> Result<MonitorWallpapers> {
                         let sys_path = Path::new("/usr/share/wallpapers").join(&wall_path);
                         if sys_path.exists() {
                             wall_path = sys_path;
-                        } else if let Some(home) = std::env::var_os("HOME") {
-                            let user_path = PathBuf::from(home)
-                                .join(".local/share/wallpapers")
-                                .join(&wall_path);
+                        } else if let Some(home) = AppPaths::home_dir() {
+                            let user_path = home.join(".local/share/wallpapers").join(&wall_path);
                             if user_path.exists() {
                                 wall_path = user_path;
                             }

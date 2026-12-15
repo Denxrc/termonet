@@ -1285,5 +1285,32 @@ fn test_cli_active_config_preset_conflicts_with_variant_unless_overridden() {
         Some(crate::core::SchemeVariant::Expressive)
     );
 
+    // 4. --preset nord --variant vibrant (CLI preset, not config.toml) reports accurate origin
+    let cli_preset_conflict = CliArgs {
+        apply: true,
+        preset: Some(PresetArg::Named("nord".to_string())),
+        variant: Some(crate::core::SchemeVariant::Vibrant),
+        ..Default::default()
+    };
+    let err_cli = run_cli_mode_with_all_context(
+        &cli_preset_conflict,
+        crate::config::AppConfig::default(),
+        Some(Vec::new()),
+        Some(&state_file),
+        Some(&cfg_file),
+        Some(&temp_dir),
+        Some(&presets_dir),
+    )
+    .unwrap_err();
+    let msg_cli = err_cli.to_string();
+    assert!(
+        msg_cli.contains("passed via --preset") && !msg_cli.contains("config.toml"),
+        "CLI preset conflict must not blame config.toml: {msg_cli}"
+    );
+
+    // 5. Preset precedence note formats cleanly when preset stays active in config
+    let note = super::format_preset_precedence_note("nord");
+    assert!(note.contains("nord") && note.contains("--preset none --save"));
+
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

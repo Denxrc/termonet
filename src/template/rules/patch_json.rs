@@ -2,11 +2,15 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+#[cfg(test)]
 use std::fs;
+#[cfg(test)]
 use std::io::ErrorKind;
+#[cfg(test)]
 use std::path::Path;
 
 use crate::error::{Result, TermonetError};
+#[cfg(test)]
 use crate::template::backup::{ensure_master_backup, safe_write};
 use crate::template::engine::TemplateEngine;
 
@@ -607,7 +611,16 @@ pub(super) fn patch_jsonc_content<'a>(
     original: &'a str,
     updates: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Cow<'a, str>> {
-    let stripped = strip_jsonc_to_json(original)?;
+    let content = original.strip_prefix('\u{feff}').unwrap_or(original);
+    if content.trim().is_empty() {
+        if updates.is_empty() {
+            return Ok(Cow::Borrowed(original));
+        }
+        let patched = patch_jsonc_content("{}\n", updates)?;
+        return Ok(Cow::Owned(patched.into_owned()));
+    }
+
+    let stripped = strip_jsonc_to_json(content)?;
     let parsed: serde_json::Value = serde_json::from_str(&stripped)
         .map_err(|e| TermonetError::Config(format!("Invalid JSON/JSONC content: {e}")))?;
     if !parsed.is_object() {
@@ -620,7 +633,7 @@ pub(super) fn patch_jsonc_content<'a>(
         return Ok(Cow::Borrowed(original));
     }
 
-    let bytes = original.as_bytes();
+    let bytes = content.as_bytes();
     let root_start = skip_ws_and_comments(bytes, 0, bytes.len())?;
     if root_start >= bytes.len() || bytes[root_start] != b'{' {
         return Err(TermonetError::Config(
@@ -630,13 +643,13 @@ pub(super) fn patch_jsonc_content<'a>(
     let root_end_exclusive = scan_compound_end(bytes, root_start, bytes.len())?;
     let root_end = root_end_exclusive - 1;
 
-    let eol = if original.contains("\r\n") {
+    let eol = if content.contains("\r\n") {
         "\r\n"
     } else {
         "\n"
     };
     let mut edits = Vec::new();
-    collect_object_edits(original, root_start, root_end, updates, eol, &mut edits)?;
+    collect_object_edits(content, root_start, root_end, updates, eol, &mut edits)?;
 
     if edits.is_empty() {
         return Ok(Cow::Borrowed(original));
@@ -644,7 +657,7 @@ pub(super) fn patch_jsonc_content<'a>(
 
     edits.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| b.end.cmp(&a.end)));
 
-    let mut out = original.to_string();
+    let mut out = content.to_string();
     for edit in edits {
         out.replace_range(edit.start..edit.end, &edit.replacement);
     }
@@ -668,10 +681,28 @@ pub(super) fn patch_jsonc_content<'a>(
     Ok(Cow::Owned(out))
 }
 
+/// Renders and applies a structured JSON/JSONC `[[patches]]` entry to `original` in memory.
+pub(super) fn render_and_patch_json<'a>(
+    original: &'a str,
+    patch: &RulePatch,
+    engine: &TemplateEngine,
+    ctx: &minijinja::Value,
+) -> Result<Cow<'a, str>> {
+    let mut updates = serde_json::Map::new();
+    for (raw_key, raw_val) in &patch.set {
+        let rendered_key = engine.render_string_with_context(raw_key, ctx)?;
+        let rendered_val = render_toml_value_to_json(raw_val, engine, ctx)?;
+        updates.insert(rendered_key, rendered_val);
+    }
+
+    patch_jsonc_content(original, &updates)
+}
+
 /// Renders and applies a structured JSON/JSONC `[[patches]]` entry to `dest`.
 ///
 /// Creates an immutable `.original` master backup prior to the first mutation when
 /// `create_backups` is `true`, and skips writing when the resulting file is byte-identical.
+#[cfg(test)]
 pub(super) fn apply_json_patch(
     patch: &RulePatch,
     dest: &Path,
@@ -698,14 +729,7 @@ pub(super) fn apply_json_patch(
         Err(e) => return Err(e.into()),
     };
 
-    let mut updates = serde_json::Map::new();
-    for (raw_key, raw_val) in &patch.set {
-        let rendered_key = engine.render_string_with_context(raw_key, ctx)?;
-        let rendered_val = render_toml_value_to_json(raw_val, engine, ctx)?;
-        updates.insert(rendered_key, rendered_val);
-    }
-
-    let updated = patch_jsonc_content(&original, &updates)?;
+    let updated = render_and_patch_json(&original, patch, engine, ctx)?;
     if !(existed && matches!(updated, Cow::Borrowed(_))) {
         if existed {
             ensure_master_backup(dest, create_backups)?;

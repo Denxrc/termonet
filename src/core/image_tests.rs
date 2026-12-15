@@ -54,3 +54,24 @@ fn test_to_material_pixels_matches_across_rgb8_rgba8_and_luma8() {
         vec![material_colors::color::Rgb::new(77, 77, 77); 4]
     );
 }
+
+#[test]
+fn test_to_material_pixels_filters_transparent_rgba_with_fallback() {
+    let mut mixed = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 0]));
+    mixed.put_pixel(1, 0, image::Rgba([220, 40, 20, 255]));
+    let mixed_dyn = DynamicImage::ImageRgba8(mixed);
+    assert_eq!(
+        to_material_pixels(&mixed_dyn),
+        vec![material_colors::color::Rgb::new(220, 40, 20)]
+    );
+
+    let fully_transparent = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        2,
+        1,
+        image::Rgba([10, 20, 30, 0]),
+    ));
+    assert_eq!(
+        to_material_pixels(&fully_transparent),
+        vec![material_colors::color::Rgb::new(10, 20, 30); 2]
+    );
+}

@@ -12,7 +12,8 @@ pub use super::help::{format_help_string, format_version_string, print_help};
 
 #[derive(Debug, PartialEq)]
 pub enum CliAction {
-    Exit,
+    Help,
+    Version,
     ListRules,
     ListPresets,
     SyncRepos,
@@ -141,12 +142,10 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
 
         match opt {
             "-V" | "--version" => {
-                println!("{}", format_version_string());
-                return Ok(CliAction::Exit);
+                return Ok(CliAction::Version);
             }
             "-h" | "--help" => {
-                print_help();
-                return Ok(CliAction::Exit);
+                return Ok(CliAction::Help);
             }
             "-a" | "--apply" => {
                 cli_args.apply = true;
@@ -425,14 +424,23 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
         ));
     }
 
-    if list_rules {
-        return Ok(CliAction::ListRules);
-    }
-    if list_presets {
-        return Ok(CliAction::ListPresets);
-    }
-    if sync_repos {
-        return Ok(CliAction::SyncRepos);
+    if list_rules || list_presets || sync_repos || debug_wallpaper {
+        if cli_args.force || yes || cli_args.backup || cli_args.no_backup {
+            return Err(TermonetError::Config(
+                "Options '-f/--force', '-y/--yes', '--backup', and '--no-backup' are not supported with '--list-rules', '--list-presets', '--sync-repos', or '--debug-wallpaper'"
+                    .into(),
+            ));
+        }
+        if list_rules {
+            return Ok(CliAction::ListRules);
+        }
+        if list_presets {
+            return Ok(CliAction::ListPresets);
+        }
+        if sync_repos {
+            return Ok(CliAction::SyncRepos);
+        }
+        return Ok(CliAction::DebugWallpaper);
     }
     if !install_specs.is_empty() {
         return Ok(CliAction::Install {
@@ -444,17 +452,38 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
         });
     }
     if let Some(id) = remove_rule {
+        if cli_args.force || cli_args.backup || cli_args.no_backup {
+            return Err(TermonetError::Config(
+                "Options '-f/--force', '--backup', and '--no-backup' are not supported with '--remove-rule'"
+                    .into(),
+            ));
+        }
         return Ok(CliAction::RemoveRule { id, yes });
     }
     if update_rules {
+        if yes {
+            return Err(TermonetError::Config(
+                "Option '-y/--yes' is not supported with '--update-rules' or '--reset-rules'"
+                    .into(),
+            ));
+        }
         return Ok(CliAction::UpdateRules {
             force: cli_args.force || reset_rules_alias,
             no_backup: cli_args.no_backup,
             backup: cli_args.backup || (reset_rules_alias && !cli_args.no_backup),
         });
     }
-    if debug_wallpaper {
-        return Ok(CliAction::DebugWallpaper);
+
+    if yes {
+        return Err(TermonetError::Config(
+            "Option '-y/--yes' is only supported with '--install' or '--remove-rule'".into(),
+        ));
+    }
+    if cli_args.force && !is_apply_trigger {
+        return Err(TermonetError::Config(
+            "Option '-f/--force' in run mode requires an apply trigger ('-a/--apply', '--theme', or '--toggle-theme')"
+                .into(),
+        ));
     }
 
     cli_args.wallpaper = wallpaper_path.clone();

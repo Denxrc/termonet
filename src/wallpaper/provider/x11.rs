@@ -3,8 +3,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
 use crate::wallpaper::monitor::MonitorWallpapers;
+use crate::wallpaper::non_empty_env_path;
 use crate::wallpaper::path::clean_wallpaper_path;
 
 use super::{ProviderDiagnostic, WallpaperProvider};
@@ -113,14 +115,11 @@ impl WallpaperProvider for FehProvider {
     }
 
     fn is_available(&self) -> bool {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .is_some_and(|h| h.join(".fehbg").exists())
+        AppPaths::home_dir().is_some_and(|h| h.join(".fehbg").exists())
     }
 
     fn query(&self) -> Result<MonitorWallpapers> {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        if let Some(h) = home {
+        if let Some(h) = AppPaths::home_dir() {
             let fehbg = h.join(".fehbg");
             if fehbg.exists()
                 && let Ok(content) = std::fs::read_to_string(&fehbg)
@@ -141,7 +140,7 @@ impl WallpaperProvider for FehProvider {
         let mut resolved = None;
         let mut error = None;
 
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        if let Some(home) = AppPaths::home_dir() {
             let p = home.join(".fehbg");
             if p.exists()
                 && let Ok(c) = std::fs::read_to_string(&p)
@@ -168,10 +167,10 @@ impl WallpaperProvider for FehProvider {
 
 fn nitrogen_config_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
+    if let Some(xdg) = non_empty_env_path("XDG_CONFIG_HOME") {
         candidates.push(xdg.join("nitrogen/bg-saved.cfg"));
     }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = AppPaths::home_dir() {
         candidates.push(home.join(".config/nitrogen/bg-saved.cfg"));
     }
     candidates

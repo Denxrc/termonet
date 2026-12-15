@@ -2022,3 +2022,51 @@ fn test_sync_indexes_rejects_invalid_v1_and_v2_manifest_template_rules() {
 
     let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
 }
+
+#[test]
+fn test_sync_indexes_if_empty_fetches_newly_added_uncached_enabled_repo() {
+    let paths = temp_registry_paths("sync_missing_second_repo");
+    fs::create_dir_all(&paths.repos_dir).unwrap();
+    fs::create_dir_all(&paths.cache_dir).unwrap();
+
+    let repo1_url = "https://repo1.example.invalid";
+    let repo2_url = "https://repo2.example.invalid";
+    fs::write(
+        paths.repos_dir.join("repo1.toml"),
+        format!("name = \"repo1\"\nurl = \"{repo1_url}\"\npriority = 10\nenabled = true\n"),
+    )
+    .unwrap();
+    fs::write(
+        paths.repos_dir.join("repo2.toml"),
+        format!("name = \"repo2\"\nurl = \"{repo2_url}\"\npriority = 5\nenabled = true\n"),
+    )
+    .unwrap();
+
+    let m1 = "schema_version = 2\nprograms = []\n".to_string();
+    let r2 = "version = 2\nname = \"ExtraApp\"\n[[patches]]\nformat = \"ini\"\npath = \"~/.config/extra/app.ini\"\nsection = \"Theme\"\n[patches.set]\ncolor = \"{{ active.primary.hex }}\"\n";
+    let m2 = format!(
+        "schema_version = 2\n\n[[programs]]\nid = \"extra-app\"\nname = \"ExtraApp\"\ncategory = \"tools\"\nrule = \"rules/extra.toml\"\nrule_version = 1\nmin_termonet_version = \"1.8.0\"\nrule_sha256 = \"{}\"\n",
+        sha256_hex(r2.as_bytes())
+    );
+
+    // Pre-populate cache ONLY for repo1; repo2 has no cached manifest yet
+    fs::write(paths.cache_dir.join("repo1.toml"), &m1).unwrap();
+
+    let mut map = HashMap::new();
+    map.insert(format!("{repo1_url}/registry.toml"), Ok(m1));
+    map.insert(format!("{repo2_url}/registry.toml"), Ok(m2));
+
+    let svc = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map),
+        "2.0.0".into(),
+    );
+    svc.sync_indexes_if_empty().unwrap();
+
+    assert!(
+        paths.cache_dir.join("repo2.toml").is_file(),
+        "sync_indexes_if_empty must fetch missing cache for newly enabled repo2"
+    );
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}

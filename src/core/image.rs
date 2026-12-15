@@ -48,13 +48,21 @@ pub fn to_material_pixels(image: &DynamicImage) -> Vec<material_colors::color::R
             .iter()
             .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
             .collect(),
-        DynamicImage::ImageRgba8(rgba) => rgba
-            .as_raw()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
-            .collect(),
+        DynamicImage::ImageRgba8(rgba) => {
+            let raw = rgba.as_raw().as_chunks::<4>().0;
+            let opaque: Vec<material_colors::color::Rgb> = raw
+                .iter()
+                .filter(|c| c[3] >= 128)
+                .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
+                .collect();
+            if opaque.is_empty() {
+                raw.iter()
+                    .map(|c| material_colors::color::Rgb::new(c[0], c[1], c[2]))
+                    .collect()
+            } else {
+                opaque
+            }
+        }
         _ => {
             let rgb_image = image.to_rgb8();
             rgb_image

@@ -8,9 +8,11 @@ use crate::error::{Result, TermonetError};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAX_PRESET_NAME_LEN: usize = 64;
+const MAX_LOCAL_PRESET_BYTES: u64 = 512 * 1024;
 const LOCAL_PRESET_SCHEMA_VERSION: u32 = 1;
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
@@ -101,10 +103,41 @@ pub fn resolve_preset(name: &str) -> Result<ResolvedPreset> {
     resolve_preset_from(name, presets_dir.as_deref())
 }
 
+fn find_local_preset_file(dir: &Path, expected_id: &str) -> Option<PathBuf> {
+    let direct_path = dir.join(format!("{expected_id}.toml"));
+    if direct_path.is_file() {
+        return Some(direct_path);
+    }
+
+    if !dir.is_dir() {
+        return None;
+    }
+
+    let read_dir = std::fs::read_dir(dir).ok()?;
+    let mut matches = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+            && path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(expected_id))
+        {
+            matches.push(path);
+        }
+    }
+    matches.sort();
+    matches.into_iter().next()
+}
+
 /// Resolves a preset by name or alias, checking `presets_dir` first before built-in presets.
 ///
 /// Lookup precedence:
-/// 1. `<presets_dir>/<validated>.toml`
+/// 1. `<presets_dir>/<validated>.toml` (exact lowercase fast-path, then case-insensitive `.toml` match)
 /// 2. `<presets_dir>/<canonical>.toml` (when `validated` is a built-in alias)
 /// 3. Built-in preset matching `canonical`
 pub fn resolve_preset_from(name: &str, presets_dir: Option<&Path>) -> Result<ResolvedPreset> {
@@ -112,16 +145,14 @@ pub fn resolve_preset_from(name: &str, presets_dir: Option<&Path>) -> Result<Res
     let canonical = resolve_builtin_alias(&validated);
 
     if let Some(dir) = presets_dir {
-        let direct_path = dir.join(format!("{validated}.toml"));
-        if direct_path.is_file() {
+        if let Some(direct_path) = find_local_preset_file(dir, &validated) {
             return load_local_preset(&validated, &direct_path);
         }
 
-        if canonical != validated {
-            let canonical_path = dir.join(format!("{canonical}.toml"));
-            if canonical_path.is_file() {
-                return load_local_preset(canonical, &canonical_path);
-            }
+        if canonical != validated
+            && let Some(canonical_path) = find_local_preset_file(dir, canonical)
+        {
+            return load_local_preset(canonical, &canonical_path);
         }
     }
 
@@ -348,12 +379,51 @@ struct TerminalOverrides {
 }
 
 fn load_local_preset(expected_id: &str, path: &Path) -> Result<ResolvedPreset> {
-    let raw_bytes = std::fs::read(path).map_err(|err| {
+    let meta = std::fs::metadata(path).map_err(|err| {
         TermonetError::Config(format!(
-            "Failed to read local preset '{}': {err}",
+            "Failed to inspect local preset '{}': {err}",
             path.display()
         ))
     })?;
+    if !meta.is_file() {
+        return Err(TermonetError::Config(format!(
+            "Local preset '{}' is not a regular file",
+            path.display()
+        )));
+    }
+    if meta.len() > MAX_LOCAL_PRESET_BYTES {
+        return Err(TermonetError::Config(format!(
+            "Local preset '{}' is too large ({} bytes, maximum {} bytes)",
+            path.display(),
+            meta.len(),
+            MAX_LOCAL_PRESET_BYTES
+        )));
+    }
+
+    let file = std::fs::File::open(path).map_err(|err| {
+        TermonetError::Config(format!(
+            "Failed to open local preset '{}': {err}",
+            path.display()
+        ))
+    })?;
+    let mut raw_bytes =
+        Vec::with_capacity(usize::try_from(meta.len().min(MAX_LOCAL_PRESET_BYTES)).unwrap_or(0));
+    file.take(MAX_LOCAL_PRESET_BYTES + 1)
+        .read_to_end(&mut raw_bytes)
+        .map_err(|err| {
+            TermonetError::Config(format!(
+                "Failed to read local preset '{}': {err}",
+                path.display()
+            ))
+        })?;
+    if raw_bytes.len() as u64 > MAX_LOCAL_PRESET_BYTES {
+        return Err(TermonetError::Config(format!(
+            "Local preset '{}' exceeds maximum size of {} bytes",
+            path.display(),
+            MAX_LOCAL_PRESET_BYTES
+        )));
+    }
+
     let raw_text = std::str::from_utf8(&raw_bytes).map_err(|err| {
         TermonetError::Config(format!(
             "Local preset '{}' is not valid UTF-8: {err}",

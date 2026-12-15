@@ -44,7 +44,7 @@ pub fn format_help_string() -> String {
         );
     } else {
         lines.push(
-            "  -a, --apply              Headless mode: apply theme (requires -c/--color) and exit"
+            "  -a, --apply              Headless mode: apply theme (requires -c/--color or --preset <NAME>) and exit"
                 .to_string(),
         );
     }

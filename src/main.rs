@@ -3,7 +3,10 @@
 use std::env;
 #[cfg(feature = "tui")]
 use std::path::PathBuf;
-use termonet::cli::{CliAction, handle_list_presets, parse_cli_args, run_cli_mode_with_context};
+use termonet::cli::{
+    CliAction, format_version_string, handle_list_presets, parse_cli_args, print_help,
+    run_cli_mode_with_context,
+};
 #[cfg(feature = "tui")]
 use termonet::cli::{CliArgs, PresetArg};
 #[cfg(feature = "registry")]
@@ -152,11 +155,16 @@ fn init_tui_palette_state(
             }
         };
 
-    if let Some((ref preset_name, _)) = effective_preset
+    if let Some((ref preset_name, from_cli)) = effective_preset
         && (cli_args.variant.is_some() || cli_args.contrast.is_some())
     {
+        let origin = if from_cli {
+            "passed via --preset"
+        } else {
+            "is active in config.toml"
+        };
         return Err(TermonetError::Config(format!(
-            "Preset '{preset_name}' is active in config.toml and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options."
+            "Preset '{preset_name}' {origin} and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options."
         )));
     }
 
@@ -268,7 +276,14 @@ fn tui_disabled_error() -> TermonetError {
 
 fn dispatch_action(action: CliAction) -> Result<()> {
     let (cli_args, wallpaper_path, force_wizard) = match action {
-        CliAction::Exit => return Ok(()),
+        CliAction::Help => {
+            print_help();
+            return Ok(());
+        }
+        CliAction::Version => {
+            println!("{}", format_version_string());
+            return Ok(());
+        }
         CliAction::ListPresets => {
             handle_list_presets()?;
             return Ok(());

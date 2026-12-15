@@ -433,3 +433,52 @@ seed = "#112233"
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_local_preset_case_insensitive_filename_and_size_cap() {
+    let dir = make_temp_presets_dir("case_and_cap");
+    let mixed_path = dir.join("MyTheme.TOML");
+    std::fs::write(
+        &mixed_path,
+        r##"
+version = 1
+name = "My Theme"
+seed = "#4477aa"
+"##,
+    )
+    .expect("write mixed-case preset");
+
+    let (presets, warnings) = list_presets_from(Some(&dir));
+    assert!(
+        warnings.is_empty(),
+        "Unexpected warnings for mixed-case preset: {warnings:?}"
+    );
+    assert!(
+        presets.iter().any(|p| p.id == "mytheme"),
+        "Mixed-case preset must be listed as 'mytheme'"
+    );
+
+    let lower = resolve_preset_from("mytheme", Some(&dir)).expect("lowercase lookup must resolve");
+    let upper = resolve_preset_from("MYTHEME", Some(&dir)).expect("uppercase lookup must resolve");
+    assert_eq!(lower.info.id, "mytheme");
+    assert_eq!(lower.info.origin, PresetOrigin::Local(mixed_path));
+    assert_eq!(lower, upper);
+
+    // Oversized local preset (> 512 KiB) must be rejected deterministically
+    let big_path = dir.join("oversized.toml");
+    let mut big_content = String::from("version = 1\nname = \"Too Big\"\nseed = \"#112233\"\n# ");
+    big_content.push_str(&"x".repeat((MAX_LOCAL_PRESET_BYTES as usize) + 128));
+    std::fs::write(&big_path, big_content).expect("write oversized preset");
+
+    let err = resolve_preset_from("oversized", Some(&dir)).unwrap_err();
+    assert!(matches!(err, TermonetError::Config(_)));
+    assert!(
+        err.to_string().contains("too large") || err.to_string().contains("exceeds"),
+        "Unexpected size cap error: {err}"
+    );
+
+    let (_presets2, warnings2) = list_presets_from(Some(&dir));
+    assert_eq!(warnings2.len(), 1, "Expected 1 warning for oversized file");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

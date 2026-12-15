@@ -2,11 +2,15 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+#[cfg(test)]
 use std::fs;
+#[cfg(test)]
 use std::io::ErrorKind;
+#[cfg(test)]
 use std::path::Path;
 
 use crate::error::{Result, TermonetError};
+#[cfg(test)]
 use crate::template::backup::{ensure_master_backup, safe_write};
 use crate::template::engine::TemplateEngine;
 
@@ -91,7 +95,7 @@ pub(super) fn patch_ini_content<'a>(
     let mut normalized_updates: BTreeMap<&str, &str> = BTreeMap::new();
     for (key, val) in updates {
         validate_ini_key_and_value(key, val)?;
-        normalized_updates.insert(key.trim(), val.as_str());
+        normalized_updates.insert(key.trim(), val.trim());
     }
 
     if normalized_updates.is_empty() {
@@ -199,10 +203,29 @@ pub(super) fn patch_ini_content<'a>(
     Ok(Cow::Owned(out))
 }
 
+/// Renders and applies a structured INI `[[patches]]` entry to `original` in memory.
+pub(super) fn render_and_patch_ini<'a>(
+    original: &'a str,
+    patch: &RulePatch,
+    engine: &TemplateEngine,
+    ctx: &minijinja::Value,
+) -> Result<Cow<'a, str>> {
+    let mut rendered_updates = BTreeMap::new();
+    for (raw_key, raw_val) in &patch.set {
+        let rendered_key = engine.render_string_with_context(raw_key, ctx)?;
+        let rendered_val = render_ini_scalar(&rendered_key, raw_val, engine, ctx)?;
+        validate_ini_key_and_value(&rendered_key, &rendered_val)?;
+        rendered_updates.insert(rendered_key.trim().to_string(), rendered_val);
+    }
+
+    patch_ini_content(original, patch.section.as_deref(), &rendered_updates)
+}
+
 /// Renders and applies a structured INI `[[patches]]` entry to `dest`.
 ///
 /// Creates an immutable `.original` master backup prior to the first mutation when
 /// `create_backups` is `true`, and skips writing when the resulting file is byte-identical.
+#[cfg(test)]
 pub(super) fn apply_ini_patch(
     patch: &RulePatch,
     dest: &Path,
@@ -229,15 +252,7 @@ pub(super) fn apply_ini_patch(
         Err(e) => return Err(e.into()),
     };
 
-    let mut rendered_updates = BTreeMap::new();
-    for (raw_key, raw_val) in &patch.set {
-        let rendered_key = engine.render_string_with_context(raw_key, ctx)?;
-        let rendered_val = render_ini_scalar(&rendered_key, raw_val, engine, ctx)?;
-        validate_ini_key_and_value(&rendered_key, &rendered_val)?;
-        rendered_updates.insert(rendered_key.trim().to_string(), rendered_val);
-    }
-
-    let updated = patch_ini_content(&original, patch.section.as_deref(), &rendered_updates)?;
+    let updated = render_and_patch_ini(&original, patch, engine, ctx)?;
     if !(existed && matches!(updated, Cow::Borrowed(_))) {
         if existed {
             ensure_master_backup(dest, create_backups)?;

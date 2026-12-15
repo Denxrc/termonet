@@ -381,3 +381,24 @@ fn test_jsonc_crlf_unicode_keys_and_multiline_block_comment_edge_cases() {
     assert_eq!(parsed["last"], 1);
     assert_eq!(parsed["added"], serde_json::json!([1, 2]));
 }
+
+#[test]
+fn test_jsonc_strips_utf8_bom_and_handles_empty_existing_file() {
+    let mut updates = serde_json::Map::new();
+    updates.insert(
+        "theme".to_string(),
+        serde_json::Value::String("Termonet".into()),
+    );
+
+    let with_bom = "\u{feff}{\n  \"other\": 1\n}\n";
+    let patched_bom = patch_jsonc_content(with_bom, &updates).unwrap();
+    assert!(!patched_bom.starts_with('\u{feff}'));
+    let parsed: serde_json::Value = serde_json::from_str(patched_bom.as_ref()).unwrap();
+    assert_eq!(parsed["other"], 1);
+    assert_eq!(parsed["theme"], "Termonet");
+
+    let empty_ws = "\u{feff}   \n\t";
+    let patched_empty = patch_jsonc_content(empty_ws, &updates).unwrap();
+    let parsed_empty: serde_json::Value = serde_json::from_str(patched_empty.as_ref()).unwrap();
+    assert_eq!(parsed_empty["theme"], "Termonet");
+}

@@ -1,11 +1,14 @@
 //! Wayland daemon `WallpaperProvider` implementations (`awww`/`swww`, `hyprpaper`, `wpaperd`, `swaybg`).
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::process::Command;
+use std::time::Duration;
 
 use crate::error::Result;
 use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
+use crate::wallpaper::runtime_dir_or_fallback;
 
 use super::{PROVIDER_CMD_TIMEOUT, ProviderDiagnostic, WallpaperProvider, which};
 
@@ -23,8 +26,13 @@ impl WallpaperProvider for AwwwProvider {
     }
 
     fn is_available(&self) -> bool {
-        // Check if awww or swww binaries exist
-        which("awww") || which("swww")
+        let rt = runtime_dir_or_fallback();
+        which("awww")
+            || which("swww")
+            || rt.join("awww.sock").exists()
+            || rt.join("swww.sock").exists()
+            || rt.join("awww").is_dir()
+            || rt.join("swww").is_dir()
     }
 
     fn query(&self) -> Result<MonitorWallpapers> {
@@ -35,13 +43,12 @@ impl WallpaperProvider for AwwwProvider {
         let mut raw = None;
         let mut error = None;
         let mut resolved = None;
+        let mut ran_any = false;
 
         let mut awww_cmd = Command::new("awww");
         awww_cmd.args(["query", "--all"]);
-        let mut swww_cmd = Command::new("swww");
-        swww_cmd.arg("query");
-
         if let Ok(out) = run_command_with_timeout(&mut awww_cmd, PROVIDER_CMD_TIMEOUT) {
+            ran_any = true;
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
             raw = Some(format!("Command 'awww query --all':\n{}", stdout.trim()));
             if out.status.success() {
@@ -50,20 +57,54 @@ impl WallpaperProvider for AwwwProvider {
                     resolved = Some(parsed);
                 }
             } else {
-                error = Some(String::from_utf8_lossy(&out.stderr).to_string());
-            }
-        } else if let Ok(out) = run_command_with_timeout(&mut swww_cmd, PROVIDER_CMD_TIMEOUT) {
-            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-            raw = Some(format!("Command 'swww query':\n{}", stdout.trim()));
-            if out.status.success() {
-                let parsed = crate::wallpaper::wayland::parse_awww_or_swww_output(&stdout);
-                if !parsed.is_empty() {
-                    resolved = Some(parsed);
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if !stderr.is_empty() {
+                    error = Some(stderr);
                 }
-            } else {
-                error = Some(String::from_utf8_lossy(&out.stderr).to_string());
             }
-        } else {
+        }
+
+        if resolved.is_none() {
+            let mut swww_cmd = Command::new("swww");
+            swww_cmd.arg("query");
+            if let Ok(out) = run_command_with_timeout(&mut swww_cmd, PROVIDER_CMD_TIMEOUT) {
+                ran_any = true;
+                let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+                raw = Some(format!("Command 'swww query':\n{}", stdout.trim()));
+                if out.status.success() {
+                    let parsed = crate::wallpaper::wayland::parse_awww_or_swww_output(&stdout);
+                    if !parsed.is_empty() {
+                        resolved = Some(parsed);
+                        error = None;
+                    }
+                } else if error.is_none() {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    if !stderr.is_empty() {
+                        error = Some(stderr);
+                    }
+                }
+            }
+        }
+
+        if resolved.is_none() {
+            let rt = runtime_dir_or_fallback();
+            let daemon_running = rt.join("awww.sock").exists()
+                || rt.join("swww.sock").exists()
+                || rt.join("swww").is_dir()
+                || rt.join("awww").is_dir();
+            if daemon_running
+                && let Ok(cached) = crate::wallpaper::wayland::query_awww_or_swww_cache()
+            {
+                raw = Some(format!(
+                    "Cache fallback: {} output(s)",
+                    cached.outputs.len()
+                ));
+                resolved = Some(cached.outputs);
+                error = None;
+            }
+        }
+
+        if !ran_any && resolved.is_none() && error.is_none() {
             error = Some("Neither awww nor swww binary could be executed".into());
         }
 
@@ -94,7 +135,7 @@ impl WallpaperProvider for HyprpaperProvider {
     fn is_available(&self) -> bool {
         which("hyprctl")
             || which("hyprpaper")
-            || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+            || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty())
     }
 
     fn query(&self) -> Result<MonitorWallpapers> {
@@ -106,33 +147,53 @@ impl WallpaperProvider for HyprpaperProvider {
         let mut error = None;
         let mut resolved = None;
 
-        let mut hypr_cmd = Command::new("hyprctl");
-        hypr_cmd.args(["hyprpaper", "listactive"]);
-        if let Ok(out) = run_command_with_timeout(&mut hypr_cmd, PROVIDER_CMD_TIMEOUT) {
-            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-            raw = Some(format!(
-                "Command 'hyprctl hyprpaper listactive':\n{}",
-                stdout.trim()
-            ));
-            if out.status.success() {
-                let parsed = crate::wallpaper::wayland::parse_hyprpaper_active_output(&stdout);
-                if !parsed.is_empty() {
-                    resolved = Some(parsed);
+        if let Some(socket_path) = crate::wallpaper::wayland::hyprpaper_socket_path()
+            && socket_path.exists()
+            && let Ok(mut stream) = UnixStream::connect(&socket_path)
+        {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+            if stream.write_all(b"listactive\n").is_ok() {
+                let raw_bytes =
+                    crate::wallpaper::wayland::read_hyprpaper_socket_response(&mut stream);
+                if !raw_bytes.is_empty() {
+                    let response = String::from_utf8_lossy(&raw_bytes).to_string();
+                    raw = Some(format!(
+                        "Socket {}:\n{}",
+                        socket_path.display(),
+                        response.trim()
+                    ));
+                    let parsed =
+                        crate::wallpaper::wayland::parse_hyprpaper_active_output(&response);
+                    if !parsed.is_empty() {
+                        resolved = Some(parsed);
+                    }
                 }
-            } else {
-                error = Some(String::from_utf8_lossy(&out.stderr).to_string());
             }
         }
 
         if resolved.is_none() {
-            let mut candidates = Vec::new();
-            if let Some(config_dir) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
-                candidates.push(config_dir.join("hypr/hyprpaper.conf"));
+            let mut hypr_cmd = Command::new("hyprctl");
+            hypr_cmd.args(["hyprpaper", "listactive"]);
+            if let Ok(out) = run_command_with_timeout(&mut hypr_cmd, PROVIDER_CMD_TIMEOUT) {
+                let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+                raw = Some(format!(
+                    "Command 'hyprctl hyprpaper listactive':\n{}",
+                    stdout.trim()
+                ));
+                if out.status.success() {
+                    let parsed = crate::wallpaper::wayland::parse_hyprpaper_active_output(&stdout);
+                    if !parsed.is_empty() {
+                        resolved = Some(parsed);
+                    }
+                } else {
+                    error = Some(String::from_utf8_lossy(&out.stderr).to_string());
+                }
             }
-            if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-                candidates.push(home.join(".config/hypr/hyprpaper.conf"));
-            }
-            for conf in candidates {
+        }
+
+        if resolved.is_none() {
+            for conf in crate::wallpaper::wayland::hyprpaper_conf_candidates() {
                 if conf.is_file()
                     && let Ok(content) = std::fs::read_to_string(&conf)
                 {
@@ -144,6 +205,7 @@ impl WallpaperProvider for HyprpaperProvider {
                             conf.display(),
                             content.lines().count()
                         ));
+                        error = None;
                         break;
                     }
                 }
@@ -175,7 +237,11 @@ impl WallpaperProvider for WpaperdProvider {
     }
 
     fn is_available(&self) -> bool {
-        which("wpaperctl") || which("wpaperd")
+        which("wpaperctl")
+            || which("wpaperd")
+            || crate::wallpaper::wayland::wpaperd_state_dir_candidates()
+                .iter()
+                .any(|d| d.is_dir())
     }
 
     fn query(&self) -> Result<MonitorWallpapers> {
@@ -202,6 +268,23 @@ impl WallpaperProvider for WpaperdProvider {
                 }
             } else {
                 error = Some(String::from_utf8_lossy(&out.stderr).to_string());
+            }
+        }
+
+        if resolved.is_none() {
+            for dir in crate::wallpaper::wayland::wpaperd_state_dir_candidates() {
+                if dir.is_dir()
+                    && let Ok(monitors) = crate::wallpaper::wayland::query_wpaperd_from_dir(&dir)
+                {
+                    raw = Some(format!(
+                        "Symlinks in {}: {} output(s)",
+                        dir.display(),
+                        monitors.outputs.len()
+                    ));
+                    resolved = Some(monitors.outputs);
+                    error = None;
+                    break;
+                }
             }
         }
 

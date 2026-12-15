@@ -4,9 +4,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
 use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
+use crate::wallpaper::non_empty_env_path;
 use crate::wallpaper::path::{sanitize_wallpaper_path, validate_wallpaper_path};
 
 use super::{WAYLAND_CMD_TIMEOUT, retain_existing};
@@ -35,6 +37,18 @@ pub fn parse_wpaperctl_output(raw: &str) -> HashMap<String, PathBuf> {
     map
 }
 
+pub(crate) fn wpaperd_state_dir_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(state_dir) = non_empty_env_path("XDG_STATE_HOME") {
+        candidates.push(state_dir.join("wpaperd/wallpapers"));
+    }
+    if let Some(home) = AppPaths::home_dir() {
+        candidates.push(home.join(".local/state/wpaperd/wallpapers"));
+        candidates.push(home.join(".cache/wpaperd"));
+    }
+    candidates
+}
+
 /// Queries active wallpapers from `wpaperd` by trying `wpaperctl all-wallpapers` first,
 /// falling back to inspecting symlinks in its state/cache directory.
 pub fn query_wpaperd() -> Result<MonitorWallpapers> {
@@ -52,16 +66,7 @@ pub fn query_wpaperd() -> Result<MonitorWallpapers> {
     }
 
     // 2. Fallback: inspect symlinks in state directory
-    let mut candidates = Vec::new();
-    if let Some(state_dir) = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from) {
-        candidates.push(state_dir.join("wpaperd/wallpapers"));
-    }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        candidates.push(home.join(".local/state/wpaperd/wallpapers"));
-        candidates.push(home.join(".cache/wpaperd"));
-    }
-
-    for dir in candidates {
+    for dir in wpaperd_state_dir_candidates() {
         if dir.is_dir()
             && let Ok(monitors) = query_wpaperd_from_dir(&dir)
         {

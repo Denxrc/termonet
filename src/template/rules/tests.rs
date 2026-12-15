@@ -1604,3 +1604,94 @@ fn test_target_path_policy_blocks_additional_shell_and_env_dirs() {
         }
     }
 }
+
+#[test]
+fn test_in_memory_patch_batching_for_nine_ini_patches_preserves_single_backup() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_batch_9_ini_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    let kdeglobals = temp_dir.join("kdeglobals");
+    let initial_content = "[General]\nName=Breeze\n";
+    fs::write(&kdeglobals, initial_content).unwrap();
+
+    let mut rule_toml = String::from("version = 2\nname = \"KDE Colors\"\n");
+    for idx in 1..=9 {
+        rule_toml.push_str(&format!(
+            "\n[[patches]]\nformat = \"ini\"\npath = \"{}\"\nsection = \"Section{idx}\"\n\n[patches.set]\nBackgroundNormal = \"{{{{ dark.surface.r }}}},{idx},0\"\n",
+            kdeglobals.display()
+        ));
+    }
+    let rule = ProgramRule::from_toml(&rule_toml).unwrap();
+
+    let engine = TemplateEngine::new();
+    let palette =
+        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x40, 0x70, 0xb0));
+
+    rule.apply_from_templates_dir(&engine, &palette, true, true, None)
+        .unwrap();
+
+    let after_first = fs::read_to_string(&kdeglobals).unwrap();
+    for idx in 1..=9 {
+        assert!(
+            after_first.contains(&format!("[Section{idx}]")),
+            "Missing patched section Section{idx}"
+        );
+    }
+
+    let original_backup = temp_dir.join("kdeglobals.original");
+    let rolling_backup = temp_dir.join("kdeglobals.bak");
+    assert_eq!(
+        fs::read_to_string(&original_backup).unwrap(),
+        initial_content
+    );
+    assert_eq!(
+        fs::read_to_string(&rolling_backup).unwrap(),
+        initial_content,
+        ".bak must capture pre-apply state once across all 9 batched patches"
+    );
+
+    // Second apply with identical palette must be a complete no-op
+    let mtime_before = fs::metadata(&kdeglobals).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    rule.apply_from_templates_dir(&engine, &palette, true, true, None)
+        .unwrap();
+    let mtime_after = fs::metadata(&kdeglobals).unwrap().modified().unwrap();
+    assert_eq!(mtime_before, mtime_after);
+    assert_eq!(
+        fs::read_to_string(&rolling_backup).unwrap(),
+        initial_content
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_program_rule_validate_top_level_target_config_and_import_line() {
+    let empty_import = ProgramRule::from_toml(
+        r#"
+version = 1
+name = "EmptyImport"
+template = "a.tmpl"
+output_path = "~/.config/a/colors.conf"
+target_config = "~/.config/a/app.conf"
+import_line = "   "
+"#,
+    );
+    assert!(matches!(empty_import, Err(TermonetError::Config(_))));
+
+    let import_without_target = ProgramRule::from_toml(
+        r#"
+version = 1
+name = "OrphanImport"
+template = "a.tmpl"
+output_path = "~/.config/a/colors.conf"
+import_line = "include colors.conf"
+"#,
+    );
+    assert!(matches!(
+        import_without_target,
+        Err(TermonetError::Config(_))
+    ));
+}

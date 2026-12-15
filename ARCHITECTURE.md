@@ -276,7 +276,7 @@ flowchart TD
    - Attempts every matching rule in `config.enabled_programs` (collecting failures into a `Vec` rather than aborting on the first error), builds a shared MiniJinja `PaletteContextObject` (`is_dark`, `mode`, `active`, `dark`, `light`, `terminal`, `seed_color`) once per batch, and resolves a shared `PathSafetyContext` before rendering.
    - Inside `apply_from_templates_dir_in_batch()`, validates the rule (`validate()`) and runs pre-flight `PathSafetyContext::check_target_path()` across **every** active destination (primary `output_path`/`target_config`, `[[files]]` matching `when`, and `[[patches]]` matching `when`) before writing any file on disk.
    - Applies the optional primary target (`safe_write()` + `inject_import_cow()` with `.original` master backup when `create_backups = true`), then writes active `[[files]]` (`WriteMode::Overwrite` or `CreateIfMissing`, external `template` or inline `content`), and finally executes active `[[patches]]` (`PatchFormat::Ini`, comment-preserving `PatchFormat::Json` via `serde_json`, or `PatchFormat::MarkerBlock`).
-6. **Hook Invocation**: Classifies non-empty `reload_cmd` via `classify_reload_cmd()` (hard-blocking `HookTrustLevel::Red` commands globally) and runs permitted hooks inside an isolated process group with bounded 5s timeout and `Stdio::null()`.
+6. **Hook Invocation**: Classifies non-empty `reload_cmd` via `classify_reload_cmd()` (hard-blocking `HookTrustLevel::Red` commands globally) and runs permitted hooks inside an isolated process group with bounded 2s timeout and `Stdio::null()`.
 7. **Transactional Persistence**: Only if zero rule errors occurred, persists `persisted_config` to `config.toml` (when `--theme`, `--toggle-theme`, or `--save` modified persistent fields) and writes updated state (`CacheSource`, `PaletteOptions`, `last_config_fingerprint`) under `state.toml.lock`. If any rule failed, returns `Err` without mutating `config.toml` or `state.toml`.
 
 ---
@@ -521,7 +521,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
 - **Query Strategy**:
   1. **Direct UNIX Domain Socket IPC**:
      - Connects directly to `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.hyprpaper.sock`.
-     - Sets strict 150 ms read and write timeouts (`set_read_timeout`, `set_write_timeout`) to eliminate any possibility of hanging the TUI or CLI process if the daemon is frozen.
+     - Sets strict 150 ms initial read/write timeouts (`set_read_timeout`, `set_write_timeout`) and switches to a 25 ms follow-up drain timeout after the first newline so multi-monitor responses complete without hanging if the daemon keeps the socket open.
      - Transmits `listactive\n` and parses the socket response.
   2. **CLI Fallback**: Executes `hyprctl hyprpaper listactive`.
   3. **Static Config Fallback**: If the daemon is temporarily offline, parses `~/.config/hypr/hyprpaper.conf`.
@@ -793,7 +793,7 @@ Every modification to the Termonet codebase must preserve these 8 core invariant
 
 ### 6. Subprocess Decoupling & Non-Blocking IPC
 - **Rule**: Probing external daemons, sockets, or reload hooks must never stall or hang the application.
-- **Contract**: UNIX domain sockets enforce strict `150 ms` I/O timeouts and stop on line delimiters rather than waiting for EOF. Subprocesses (`sh -c`, `gsettings`, `dbus-send`, wallpaper CLI queries) run via `src/process.rs` with bounded stdout/stderr caps (`1 MiB`), strict timeouts (`2s`–`5s`), isolated process groups (`process_group(0)`), and `libc::kill(-pgid, SIGKILL)` reaping on timeout. TUI background hooks use a bounded 16-slot worker cap, and TUI registry network operations execute on background `std::thread` workers reporting over `mpsc::Receiver`.
+- **Contract**: UNIX domain sockets enforce strict `150 ms` I/O timeouts (with a `25 ms` follow-up drain after newline to capture multi-monitor lines without waiting for EOF on persistent sockets). Subprocesses (`sh -c`, `gsettings`, `dbus-send`, wallpaper CLI queries) run via `src/process.rs` with bounded stdout/stderr caps (`1 MiB`), strict timeouts (`2s` for hooks, `1.5s`–`5s` for subprocesses), isolated process groups (`process_group(0)`), and `libc::kill(-pgid, SIGKILL)` reaping on timeout. TUI background hooks use a bounded 16-slot worker cap, and TUI registry network operations execute on background `std::thread` workers reporting over `mpsc::Receiver`.
 
 ### 7. Registry Transport, Pre-Flight Integrity & Universal Install Guard
 - **Rule**: No remote repository asset or external rule hook may execute arbitrary payloads or corrupt local state.

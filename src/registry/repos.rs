@@ -25,8 +25,10 @@ impl<T: RegistryTransport> RegistryService<T> {
         }
 
         if let Err(err) = fs::create_dir_all(&self.paths.repos_dir) {
-            if err.kind() == std::io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(30)
-            {
+            if matches!(
+                err.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            ) {
                 return Ok(());
             }
             return Err(err.into());
@@ -37,8 +39,10 @@ impl<T: RegistryTransport> RegistryService<T> {
         );
         if let Err(err) = safe_write(&official_path, &default_toml, false) {
             if let TermonetError::Io(ref io_err) = err
-                && (io_err.kind() == std::io::ErrorKind::PermissionDenied
-                    || io_err.raw_os_error() == Some(30))
+                && matches!(
+                    io_err.kind(),
+                    ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+                )
             {
                 return Ok(());
             }
@@ -310,18 +314,19 @@ impl<T: RegistryTransport> RegistryService<T> {
         Ok(warnings)
     }
 
-    /// Syncs indexes only if no cached manifest exists yet for enabled repositories.
+    /// Syncs indexes if any enabled repository is still missing a cached manifest.
     pub fn sync_indexes_if_empty(&self) -> Result<Vec<String>> {
         let (repos, _) = self.load_repos()?;
         self.sync_indexes_if_empty_for(&repos)
     }
 
     pub(super) fn sync_indexes_if_empty_for(&self, repos: &[RepoConfig]) -> Result<Vec<String>> {
-        let has_any_cache = repos
-            .iter()
-            .filter(|r| r.enabled)
-            .any(|r| self.cache_path_for_repo(&r.name).is_ok_and(|p| p.is_file()));
-        if has_any_cache {
+        let enabled: Vec<&RepoConfig> = repos.iter().filter(|r| r.enabled).collect();
+        let all_cached = !enabled.is_empty()
+            && enabled
+                .iter()
+                .all(|r| self.cache_path_for_repo(&r.name).is_ok_and(|p| p.is_file()));
+        if all_cached {
             Ok(Vec::new())
         } else {
             self.sync_indexes()

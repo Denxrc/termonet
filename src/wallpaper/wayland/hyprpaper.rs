@@ -7,16 +7,21 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
+use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
 use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::path::sanitize_wallpaper_path;
+use crate::wallpaper::{non_empty_env_path, runtime_dir_or_fallback};
 
 use super::{WAYLAND_CMD_TIMEOUT, retain_existing};
 
 const MAX_HYPRPAPER_SOCK_BYTES: usize = 64 * 1024;
+const FOLLOWUP_DRAIN_TIMEOUT: Duration = Duration::from_millis(25);
 
 pub(crate) fn read_hyprpaper_socket_response(stream: &mut UnixStream) -> Vec<u8> {
+    let orig_timeout = stream.read_timeout().ok().flatten();
+    let mut short_timeout_applied = false;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     while buf.len() < MAX_HYPRPAPER_SOCK_BYTES {
@@ -25,48 +30,61 @@ pub(crate) fn read_hyprpaper_socket_response(stream: &mut UnixStream) -> Vec<u8>
             Ok(n) => {
                 let take = n.min(MAX_HYPRPAPER_SOCK_BYTES - buf.len());
                 buf.extend_from_slice(&chunk[..take]);
-                if buf.ends_with(b"\n") {
-                    break;
+                if buf.ends_with(b"\n") && !short_timeout_applied {
+                    short_timeout_applied = true;
+                    if orig_timeout.is_none_or(|t| t > FOLLOWUP_DRAIN_TIMEOUT) {
+                        let _ = stream.set_read_timeout(Some(FOLLOWUP_DRAIN_TIMEOUT));
+                    }
                 }
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
+    if short_timeout_applied {
+        let _ = stream.set_read_timeout(orig_timeout);
+    }
     buf
+}
+
+pub(crate) fn hyprpaper_socket_path() -> Option<PathBuf> {
+    let signature = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|v| !v.is_empty())?;
+    let runtime_dir = runtime_dir_or_fallback();
+    Some(
+        runtime_dir
+            .join("hypr")
+            .join(signature)
+            .join(".hyprpaper.sock"),
+    )
+}
+
+pub(crate) fn hyprpaper_conf_candidates() -> Vec<PathBuf> {
+    let mut conf_candidates = Vec::new();
+    if let Some(xdg_cfg) = non_empty_env_path("XDG_CONFIG_HOME") {
+        conf_candidates.push(xdg_cfg.join("hypr/hyprpaper.conf"));
+    }
+    if let Some(h) = AppPaths::home_dir() {
+        conf_candidates.push(h.join(".config/hypr/hyprpaper.conf"));
+    }
+    conf_candidates
 }
 
 /// Queries active wallpapers from `hyprpaper` via UNIX IPC socket, `hyprctl`, or static config.
 pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
     // 1. Try direct Unix domain socket IPC if HYPRLAND_INSTANCE_SIGNATURE is set
-    if let Some(signature) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
-        let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                use std::os::unix::fs::MetadataExt;
-                let uid = std::fs::metadata("/proc/self")
-                    .map(|m| m.uid())
-                    .unwrap_or(1000);
-                PathBuf::from(format!("/run/user/{}", uid))
-            });
-        let socket_path = runtime_dir
-            .join("hypr")
-            .join(signature)
-            .join(".hyprpaper.sock");
-
-        if socket_path.exists()
-            && let Ok(mut stream) = UnixStream::connect(&socket_path)
-        {
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
-            let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
-            if stream.write_all(b"listactive\n").is_ok() {
-                let raw_bytes = read_hyprpaper_socket_response(&mut stream);
-                if !raw_bytes.is_empty() {
-                    let response = String::from_utf8_lossy(&raw_bytes);
-                    let parsed = retain_existing(parse_hyprpaper_active_output(&response));
-                    if !parsed.is_empty() {
-                        return Ok(MonitorWallpapers { outputs: parsed });
-                    }
+    if let Some(socket_path) = hyprpaper_socket_path()
+        && socket_path.exists()
+        && let Ok(mut stream) = UnixStream::connect(&socket_path)
+    {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+        if stream.write_all(b"listactive\n").is_ok() {
+            let raw_bytes = read_hyprpaper_socket_response(&mut stream);
+            if !raw_bytes.is_empty() {
+                let response = String::from_utf8_lossy(&raw_bytes);
+                let parsed = retain_existing(parse_hyprpaper_active_output(&response));
+                if !parsed.is_empty() {
+                    return Ok(MonitorWallpapers { outputs: parsed });
                 }
             }
         }
@@ -86,14 +104,7 @@ pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
     }
 
     // 3. Fallback: Parse $XDG_CONFIG_HOME/hypr/hyprpaper.conf or ~/.config/hypr/hyprpaper.conf
-    let mut conf_candidates = Vec::new();
-    if let Some(xdg_cfg) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
-        conf_candidates.push(xdg_cfg.join("hypr/hyprpaper.conf"));
-    }
-    if let Some(h) = std::env::var_os("HOME").map(PathBuf::from) {
-        conf_candidates.push(h.join(".config/hypr/hyprpaper.conf"));
-    }
-    for conf_path in conf_candidates {
+    for conf_path in hyprpaper_conf_candidates() {
         if conf_path.is_file()
             && let Ok(content) = std::fs::read_to_string(&conf_path)
         {
@@ -124,9 +135,7 @@ pub fn parse_hyprpaper_active_output(raw: &str) -> HashMap<String, PathBuf> {
             || trimmed
                 .get(..5)
                 .is_some_and(|p| p.eq_ignore_ascii_case("error"))
-            || trimmed
-                .get(..2)
-                .is_some_and(|p| p.eq_ignore_ascii_case("ok"))
+            || trimmed.eq_ignore_ascii_case("ok")
         {
             continue;
         }

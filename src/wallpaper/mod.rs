@@ -14,9 +14,27 @@ pub use path::{
 };
 pub use provider::{WallpaperProvider, all_providers};
 
-use crate::config::WallpaperBackend;
+use crate::config::{AppPaths, WallpaperBackend};
 use crate::error::{Result, TermonetError};
 use std::path::PathBuf;
+
+#[cfg(any(feature = "wayland", feature = "de", feature = "x11"))]
+pub(crate) fn non_empty_env_path(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+#[cfg(feature = "wayland")]
+pub(crate) fn runtime_dir_or_fallback() -> PathBuf {
+    non_empty_env_path("XDG_RUNTIME_DIR").unwrap_or_else(|| {
+        use std::os::unix::fs::MetadataExt;
+        let uid = std::fs::metadata("/proc/self")
+            .map(|m| m.uid())
+            .unwrap_or(1000);
+        PathBuf::from(format!("/run/user/{uid}"))
+    })
+}
 
 /// Resolves the current wallpaper path based on configured backend and multi-monitor policy.
 pub fn get_current_wallpaper(
@@ -179,7 +197,7 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
             #[cfg(feature = "wayland")]
             let is_sway = std::env::var_os("SWAYSOCK").is_some() || desktop.contains("SWAY");
             #[cfg(feature = "wayland")]
-            let wayland_session = std::env::var_os("WAYLAND_DISPLAY").is_some()
+            let wayland_session = non_empty_env_path("WAYLAND_DISPLAY").is_some()
                 || std::env::var("XDG_SESSION_TYPE")
                     .is_ok_and(|s| s.eq_ignore_ascii_case("wayland"));
 
@@ -191,32 +209,30 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
             };
 
             // Pre-filter inactive/uninstalled Wayland/DE detectors before spawning threads.
-            // Note: `query_swaybg` inspects `/proc` directly (no binary spawn), so it runs whenever
-            // `wayland_session` is active even if `swaybg` is launched outside `$PATH`.
+            // Also probe runtime sockets/state dirs when WAYLAND_DISPLAY / XDG_SESSION_TYPE
+            // are absent (e.g. systemd user timers or cron jobs).
             #[cfg(feature = "wayland")]
-            let (can_awww, can_wpaperd) = if wayland_session {
-                let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-                let has_awww_runtime = runtime_dir.as_ref().is_some_and(|rt| {
-                    rt.join("awww.sock").exists()
-                        || rt.join("swww.sock").exists()
-                        || rt.join("swww").is_dir()
-                        || rt.join("awww").is_dir()
-                });
-                let has_wpaperd_dir = std::env::var_os("XDG_STATE_HOME")
-                    .map(PathBuf::from)
+            let (can_awww, can_wpaperd, can_swaybg) = {
+                let runtime_dir = runtime_dir_or_fallback();
+                let has_awww_runtime = runtime_dir.join("awww.sock").exists()
+                    || runtime_dir.join("swww.sock").exists()
+                    || runtime_dir.join("swww").is_dir()
+                    || runtime_dir.join("awww").is_dir();
+                let has_wpaperd_dir = non_empty_env_path("XDG_STATE_HOME")
                     .is_some_and(|d| d.join("wpaperd/wallpapers").is_dir())
-                    || std::env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .is_some_and(|h| {
-                            h.join(".local/state/wpaperd/wallpapers").is_dir()
-                                || h.join(".cache/wpaperd").is_dir()
-                        });
+                    || AppPaths::home_dir().is_some_and(|h| {
+                        h.join(".local/state/wpaperd/wallpapers").is_dir()
+                            || h.join(".cache/wpaperd").is_dir()
+                    });
+                let headless_wayland_fallback =
+                    !is_gnome && !is_kde && non_empty_env_path("DISPLAY").is_none();
                 (
-                    has_awww_runtime || provider::which("awww") || provider::which("swww"),
-                    has_wpaperd_dir || provider::which("wpaperctl"),
+                    has_awww_runtime
+                        || (wayland_session
+                            && (provider::which("awww") || provider::which("swww"))),
+                    has_wpaperd_dir || (wayland_session && provider::which("wpaperctl")),
+                    wayland_session || is_sway || is_hyprland || headless_wayland_fallback,
                 )
-            } else {
-                (false, false)
             };
 
             let prioritized: Vec<Result<MonitorWallpapers>> = std::thread::scope(|s| {
@@ -233,7 +249,7 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     None
                 };
                 #[cfg(feature = "wayland")]
-                let h_swaybg = if wayland_session {
+                let h_swaybg = if can_swaybg {
                     Some(s.spawn(wayland::query_swaybg))
                 } else {
                     None

@@ -549,6 +549,29 @@ impl ProgramRule {
             )));
         }
 
+        if let Some(ref target) = self.target_config
+            && target.to_string_lossy().trim().is_empty()
+        {
+            return Err(TermonetError::Config(format!(
+                "Rule '{}' has empty top-level 'target_config'",
+                self.name
+            )));
+        }
+        if let Some(ref import_line) = self.import_line {
+            if import_line.trim().is_empty() {
+                return Err(TermonetError::Config(format!(
+                    "Rule '{}' has empty top-level 'import_line'",
+                    self.name
+                )));
+            }
+            if self.target_config.is_none() {
+                return Err(TermonetError::Config(format!(
+                    "Rule '{}' specifies 'import_line' without 'target_config'",
+                    self.name
+                )));
+            }
+        }
+
         if !has_template && self.files.is_empty() && self.patches.is_empty() {
             return Err(TermonetError::Config(format!(
                 "Rule '{}' must define a primary target, at least one '[[files]]' entry, or at least one '[[patches]]' entry",

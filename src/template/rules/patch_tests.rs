@@ -493,3 +493,18 @@ fn test_marker_block_patch_top_bottom_update_custom_id_and_preserves_shebang() {
     .unwrap_err();
     assert!(matches!(dir_err, TermonetError::Config(_)));
 }
+
+#[test]
+fn test_ini_patch_value_with_outer_spaces_is_idempotent() {
+    let mut updates = BTreeMap::new();
+    updates.insert("key".to_string(), "  trimmed_val  ".to_string());
+
+    let first = patch_ini_content("[Sec]\nkey = old\n", Some("Sec"), &updates).unwrap();
+    assert_eq!(first.as_ref(), "[Sec]\nkey = trimmed_val\n");
+
+    let second = patch_ini_content(&first, Some("Sec"), &updates).unwrap();
+    assert!(
+        matches!(second, Cow::Borrowed(_)),
+        "Repeated apply with outer spaces in value must return Cow::Borrowed"
+    );
+}

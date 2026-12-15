@@ -47,7 +47,9 @@ fn hex_digit(b: u8) -> Option<u8> {
 #[must_use]
 pub fn expand_env_and_tilde(input: &str) -> PathBuf {
     let mut res = input.to_string();
-    if let Some(home) = std::env::var_os("HOME") {
+    if (res.contains("${HOME}") || res.contains("$HOME"))
+        && let Some(home) = AppPaths::home_dir()
+    {
         let home_str = home.to_string_lossy();
         if res.contains("${HOME}") {
             res = res.replace("${HOME}", &home_str);
