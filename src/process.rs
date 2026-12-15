@@ -3,6 +3,7 @@
 use std::io::{self, ErrorKind, Read};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -76,21 +77,28 @@ fn configure_process_group(cmd: &mut Command) {
     }
 }
 
-fn kill_process_tree(child: &mut Child) {
+fn kill_pgid(pid: u32) {
     #[cfg(unix)]
     {
-        let pid = child.id();
         if let Ok(pgid) = libc::pid_t::try_from(pid)
             && pgid > 0
         {
-            // SAFETY: The child was spawned with `.process_group(0)`, so `pgid == child.id()`
-            // is a dedicated process group owned by this process; signaling `-pgid` kills the
-            // process and any grandchildren before `child.wait()` reaps the leader.
+            // SAFETY: `pid` is the dedicated process group ID created via `.process_group(0)`
+            // on our spawned child. When invoked either before `child.wait()` or while a pipe
+            // remains held open by a grandchild after leader exit, at least one member of the
+            // group is still alive so the kernel has not recycled `pgid`. Signaling `-pgid`
+            // terminates the process group.
             unsafe {
                 libc::kill(-pgid, libc::SIGKILL);
             }
         }
     }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+fn kill_process_tree(child: &mut Child) {
+    kill_pgid(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -126,18 +134,23 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
     configure_process_group(cmd);
 
     let mut child = cmd.spawn()?;
+    let pgid = child.id();
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
 
-    let stdout_handle = thread::spawn(move || {
-        stdout_pipe
+    let (tx_out, rx_out) = mpsc::channel();
+    thread::spawn(move || {
+        let data = stdout_pipe
             .map(|p| read_pipe_bounded(p, MAX_PIPE_BYTES))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let _ = tx_out.send(data);
     });
-    let stderr_handle = thread::spawn(move || {
-        stderr_pipe
+    let (tx_err, rx_err) = mpsc::channel();
+    thread::spawn(move || {
+        let data = stderr_pipe
             .map(|p| read_pipe_bounded(p, MAX_PIPE_BYTES))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let _ = tx_err.send(data);
     });
 
     let start = Instant::now();
@@ -163,10 +176,51 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
         }
     };
 
-    let stdout = stdout_handle.join().unwrap_or_default();
-    let stderr = stderr_handle.join().unwrap_or_default();
+    let st = match status {
+        Ok(st) => st,
+        Err(e) => {
+            let drain_wait = Duration::from_millis(250);
+            let _ = rx_out.recv_timeout(drain_wait);
+            let _ = rx_err.recv_timeout(drain_wait);
+            return Err(e);
+        }
+    };
 
-    status.map(|st| BoundedOutput {
+    let deadline = start + timeout;
+    let wait_pipe = |rx: &mpsc::Receiver<Vec<u8>>| -> std::result::Result<Vec<u8>, ()> {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(rem) {
+            Ok(buf) => Ok(buf),
+            Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+            Err(RecvTimeoutError::Timeout) => Err(()),
+        }
+    };
+
+    let stdout = match wait_pipe(&rx_out) {
+        Ok(buf) => buf,
+        Err(()) => {
+            kill_pgid(pgid);
+            let _ = rx_out.recv_timeout(Duration::from_millis(250));
+            let _ = rx_err.recv_timeout(Duration::from_millis(250));
+            return Err(io::Error::new(
+                ErrorKind::TimedOut,
+                format!("Command timed out draining output after {:?}", timeout),
+            ));
+        }
+    };
+    let stderr = match wait_pipe(&rx_err) {
+        Ok(buf) => buf,
+        Err(()) => {
+            kill_pgid(pgid);
+            let _ = rx_err.recv_timeout(Duration::from_millis(250));
+            return Err(io::Error::new(
+                ErrorKind::TimedOut,
+                format!("Command timed out draining output after {:?}", timeout),
+            ));
+        }
+    };
+
+    Ok(BoundedOutput {
         status: st,
         stdout,
         stderr,

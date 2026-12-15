@@ -253,7 +253,17 @@ impl AppStateCache {
             mix(&mut hash, p.as_bytes());
         }
 
-        fn hash_dir_recursive(dir: &Path, h: &mut u64, mix: &dyn Fn(&mut u64, &[u8])) {
+        fn hash_dir_recursive(
+            dir: &Path,
+            depth: usize,
+            h: &mut u64,
+            mix: &dyn Fn(&mut u64, &[u8]),
+        ) {
+            const MAX_FINGERPRINT_DEPTH: usize = 16;
+            if depth >= MAX_FINGERPRINT_DEPTH {
+                mix(h, b"max_depth");
+                return;
+            }
             match fs::read_dir(dir) {
                 Ok(entries) => {
                     let mut items: Vec<(std::ffi::OsString, std::path::PathBuf)> = Vec::new();
@@ -269,10 +279,27 @@ impl AppStateCache {
 
                     for (file_name, p) in items {
                         mix(h, file_name.as_encoded_bytes());
-                        match fs::metadata(&p) {
+                        match fs::symlink_metadata(&p) {
+                            Ok(meta) if meta.file_type().is_symlink() => {
+                                mix(h, b"symlink");
+                                match fs::read_link(&p) {
+                                    Ok(target) => mix(h, target.as_os_str().as_encoded_bytes()),
+                                    Err(_) => mix(h, b"readlink_err"),
+                                }
+                                // Track target metadata only for non-directory symlinks; never recurse into symlinked dirs.
+                                if let Ok(target_meta) = fs::metadata(&p)
+                                    && !target_meta.is_dir()
+                                {
+                                    let (len, mtime, ino) =
+                                        AppStateCache::metadata_parts_from_meta(&target_meta);
+                                    mix(h, &len.to_le_bytes());
+                                    mix(h, &mtime.to_le_bytes());
+                                    mix(h, &ino.to_le_bytes());
+                                }
+                            }
                             Ok(meta) if meta.is_dir() => {
                                 mix(h, b"dir");
-                                hash_dir_recursive(&p, h, mix);
+                                hash_dir_recursive(&p, depth + 1, h, mix);
                             }
                             Ok(meta) => {
                                 let (len, mtime, ino) =
@@ -292,11 +319,11 @@ impl AppStateCache {
 
         if let Some(r_dir) = rules_dir {
             mix(&mut hash, b"rules");
-            hash_dir_recursive(r_dir, &mut hash, &mix);
+            hash_dir_recursive(r_dir, 0, &mut hash, &mix);
         }
         if let Some(t_dir) = templates_dir {
             mix(&mut hash, b"templates");
-            hash_dir_recursive(t_dir, &mut hash, &mix);
+            hash_dir_recursive(t_dir, 0, &mut hash, &mix);
         }
 
         format!("{hash:016x}")

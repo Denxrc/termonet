@@ -313,13 +313,10 @@ impl AppConfig {
         )
     }
 
-    /// Loads the configuration from standard XDG path (`~/.config/termonet/config.toml`).
-    /// Returns `Ok(None)` if the configuration file does not exist yet.
-    /// If an older configuration schema is detected, automatically migrates and syncs it in-place
-    /// with the latest parameters and documentation while preserving all user customizations.
-    pub fn load() -> Result<Option<Self>> {
-        let path = AppPaths::config_file()?;
-        let content = match std::fs::read_to_string(&path) {
+    /// Loads configuration from `path`, returning `Ok(None)` if missing and automatically
+    /// migrating outdated generated schemas unless the filesystem/file is read-only.
+    pub(crate) fn load_with_migration_from_path(path: &std::path::Path) -> Result<Option<Self>> {
+        let content = match std::fs::read_to_string(path) {
             Ok(c) => c,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => {
@@ -344,12 +341,40 @@ impl AppConfig {
             other => other,
         })?;
 
-        // Automatic config evolution: migrate outdated config files seamlessly
+        // Automatic config evolution: migrate outdated config files seamlessly unless read-only.
         if Self::needs_migration(&content) {
-            config.save_to_path(&path)?;
+            let toml_string = config.to_commented_toml();
+            if let Err(err) =
+                crate::template::backup::atomic_write_bytes(path, toml_string.as_bytes(), None)
+            {
+                match err {
+                    TermonetError::Io(ref io_err)
+                        if matches!(
+                            io_err.kind(),
+                            std::io::ErrorKind::PermissionDenied
+                                | std::io::ErrorKind::ReadOnlyFilesystem
+                        ) => {}
+                    other => {
+                        return Err(TermonetError::Config(format!(
+                            "Failed to write {}: {}",
+                            path.display(),
+                            other
+                        )));
+                    }
+                }
+            }
         }
 
         Ok(Some(config))
+    }
+
+    /// Loads the configuration from standard XDG path (`~/.config/termonet/config.toml`).
+    /// Returns `Ok(None)` if the configuration file does not exist yet.
+    /// If an older configuration schema is detected, automatically migrates and syncs it in-place
+    /// with the latest parameters and documentation while preserving all user customizations.
+    pub fn load() -> Result<Option<Self>> {
+        let path = AppPaths::config_file()?;
+        Self::load_with_migration_from_path(&path)
     }
 
     /// Saves the configuration to standard XDG path (`~/.config/termonet/config.toml`).

@@ -23,12 +23,15 @@ const FORBIDDEN_HOME_SUBPATHS: &[&str] = &[
     ".bashrc",
     ".bash_profile",
     ".bash_login",
+    ".bash_logout",
     ".profile",
     ".zshrc",
     ".zshenv",
     ".zprofile",
     ".zlogin",
     ".config/fish/config.fish",
+    ".config/fish/conf.d",
+    ".config/environment.d",
     ".xinitrc",
     ".xprofile",
     ".xsession",
@@ -240,21 +243,89 @@ const RED_HOOK_COMMANDS: &[&str] = &[
     "scp", "rsync", "ftp", "sftp", "eval", "exec", "base64", "python", "python2", "python3",
     "perl", "ruby", "node", "nodejs", "php", "lua", "awk", "rm", "rmdir", "shred", "dd", "fdisk",
     "parted", "chmod", "chown", "chgrp", "crontab", "at", "poweroff", "reboot", "shutdown", "halt",
-    "init", "telinit",
+    "init", "telinit", "tee", "xargs", "find", "busybox",
 ];
 
 const SHELL_INTERPRETERS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"];
 
+fn dequote_cmd_token(tok: &str) -> String {
+    let mut out = String::with_capacity(tok.len());
+    for ch in tok.chars() {
+        if !matches!(ch, '\'' | '"' | '\\') {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn is_red_command_segment(seg: &str, is_piped_target: bool) -> bool {
     let mut tokens = seg.split_whitespace().peekable();
-    // Skip leading env assignments (`FOO=bar`) and benign prefix wrappers (`env`, `command`, `nohup`)
+    // Skip leading negation (`!`), env assignments (`FOO=bar`), and benign prefix wrappers (`env`, `command`, `nohup`)
     while let Some(&tok) = tokens.peek() {
-        let stripped = tok.trim_matches(|c| c == '\'' || c == '"');
-        let base = stripped.rsplit('/').next().unwrap_or(stripped);
-        if (stripped.contains('=') && !stripped.starts_with('='))
-            || matches!(base, "env" | "command" | "nohup")
-        {
+        let dequoted = dequote_cmd_token(tok);
+        if dequoted == "!" {
             tokens.next();
+            continue;
+        }
+        let base = dequoted.rsplit('/').next().unwrap_or(&dequoted);
+        if !dequoted.starts_with('=') && dequoted.contains('=') {
+            tokens.next();
+            continue;
+        }
+        if base == "env" {
+            tokens.next();
+            while let Some(&flag_tok) = tokens.peek() {
+                let flag = dequote_cmd_token(flag_tok);
+                if flag == "-S"
+                    || flag == "--split-string"
+                    || flag.starts_with("--split-string=")
+                    || (flag.starts_with('-') && !flag.starts_with("--") && flag.contains('S'))
+                {
+                    return true;
+                }
+                if matches!(flag.as_str(), "-u" | "-C" | "--unset" | "--chdir") {
+                    tokens.next();
+                    tokens.next();
+                    continue;
+                }
+                if matches!(
+                    flag.as_str(),
+                    "-i" | "-0" | "--ignore-environment" | "--null" | "--"
+                ) || flag.starts_with("--unset=")
+                    || flag.starts_with("--chdir=")
+                {
+                    tokens.next();
+                    if flag == "--" {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        if base == "command" {
+            tokens.next();
+            while let Some(&flag_tok) = tokens.peek() {
+                let flag = dequote_cmd_token(flag_tok);
+                if matches!(flag.as_str(), "-p" | "-v" | "-V" | "--") {
+                    tokens.next();
+                    if flag == "--" {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        if base == "nohup" {
+            tokens.next();
+            if let Some(&flag_tok) = tokens.peek()
+                && dequote_cmd_token(flag_tok) == "--"
+            {
+                tokens.next();
+            }
             continue;
         }
         break;
@@ -263,8 +334,11 @@ fn is_red_command_segment(seg: &str, is_piped_target: bool) -> bool {
     let Some(cmd_tok) = tokens.next() else {
         return false;
     };
-    let cmd_clean = cmd_tok.trim_matches(|c| c == '\'' || c == '"');
-    let cmd_base = cmd_clean.rsplit('/').next().unwrap_or(cmd_clean);
+    let normalized = dequote_cmd_token(cmd_tok);
+    if normalized.contains('$') {
+        return true;
+    }
+    let cmd_base = normalized.rsplit('/').next().unwrap_or(&normalized);
 
     if cmd_base
         .as_bytes()
@@ -282,14 +356,16 @@ fn is_red_command_segment(seg: &str, is_piped_target: bool) -> bool {
         .any(|&sh| sh.eq_ignore_ascii_case(cmd_base))
         && (is_piped_target
             || tokens.any(|t| {
-                let unq = t.trim_matches(|c| c == '\'' || c == '"');
+                let unq = dequote_cmd_token(t);
                 unq == "-c" || (unq.starts_with('-') && !unq.starts_with("--") && unq.contains('c'))
             }))
     {
         return true;
     }
 
-    if cmd_base.eq_ignore_ascii_case("systemctl") && !tokens.any(|t| t == "--user") {
+    if cmd_base.eq_ignore_ascii_case("systemctl")
+        && !tokens.any(|t| dequote_cmd_token(t) == "--user")
+    {
         return true;
     }
 
@@ -309,16 +385,20 @@ pub fn classify_reload_cmd(cmd: &str) -> HookTrustLevel {
     let mut has_shell_meta = false;
     let mut prev_was_dollar = false;
     for ch in trimmed.chars() {
-        if ch.is_control() || ch == '`' || ch == '>' || (prev_was_dollar && ch == '(') {
+        if ch.is_control() || ch == '`' || ch == '>' || ch == '<' || (prev_was_dollar && ch == '(')
+        {
             return HookTrustLevel::Red;
         }
         prev_was_dollar = ch == '$';
-        if matches!(ch, ';' | '&' | '|' | '<' | '$' | '(' | ')' | '\\') {
+        if matches!(
+            ch,
+            ';' | '&' | '|' | '<' | '$' | '(' | ')' | '{' | '}' | '\\'
+        ) {
             has_shell_meta = true;
         }
     }
 
-    // Split on shell command separators (`;`, `&&`, `||`, `|`) to inspect every invoked command.
+    // Split on shell command separators (`;`, `&&`, `||`, `|`, `(`, `)`, `{`, `}`) to inspect every invoked command.
     let mut start = 0usize;
     let mut piped_next = false;
     let bytes = trimmed.as_bytes();
@@ -333,7 +413,7 @@ pub fn classify_reload_cmd(cmd: &str) -> HookTrustLevel {
             Some((2usize, false))
         } else if bytes[i] == b'|' {
             Some((1usize, true))
-        } else if bytes[i] == b'&' {
+        } else if matches!(bytes[i], b'&' | b'(' | b')' | b'{' | b'}') {
             Some((1usize, false))
         } else {
             None
@@ -360,12 +440,14 @@ pub fn classify_reload_cmd(cmd: &str) -> HookTrustLevel {
         let t0 = tokens.next();
         let t1 = tokens.next();
         let t2 = tokens.next();
-        let is_green = match (t0, t1, t2) {
-            (Some("pkill" | "killall"), Some(sig), Some(target))
+        let t3 = tokens.next();
+        let is_green = match (t0, t1, t2, t3) {
+            (Some("pkill" | "killall"), Some(sig), Some(target), None)
                 if matches!(
                     sig,
                     "-USR1" | "-USR2" | "-HUP" | "-SIGUSR1" | "-SIGUSR2" | "-SIGHUP"
-                ) && !target.is_empty() =>
+                ) && !target.is_empty()
+                    && !target.starts_with('-') =>
             {
                 true
             }
@@ -373,8 +455,9 @@ pub fn classify_reload_cmd(cmd: &str) -> HookTrustLevel {
                 Some("hyprctl" | "swaymsg" | "makoctl" | "dunstctl" | "i3-msg"),
                 Some("reload"),
                 None,
+                None,
             ) => true,
-            (Some("kitten"), Some("@"), Some(_)) => true,
+            (Some("kitten"), Some("@"), Some("set-colors" | "load-config"), _) => true,
             _ => false,
         };
         if is_green {

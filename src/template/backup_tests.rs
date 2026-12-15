@@ -125,3 +125,60 @@ fn test_atomic_write_bytes_creates_file_and_sets_permissions() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn test_atomic_write_bytes_and_config_save_preserve_symlinks() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_atomic_symlink_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    let real_target = temp_dir.join("real_target.conf");
+    let link_path = temp_dir.join("link_target.conf");
+    fs::write(&real_target, b"old").unwrap();
+    fs::set_permissions(&real_target, fs::Permissions::from_mode(0o640)).unwrap();
+    symlink(&real_target, &link_path).unwrap();
+
+    atomic_write_bytes(&link_path, b"updated", None).unwrap();
+    assert!(
+        fs::symlink_metadata(&link_path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(&real_target).unwrap(), b"updated");
+    let mode = fs::metadata(&real_target).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o640);
+
+    let real_cfg = temp_dir.join("dotfiles_config.toml");
+    let link_cfg = temp_dir.join("config.toml");
+    fs::write(&real_cfg, "").unwrap();
+    symlink(&real_cfg, &link_cfg).unwrap();
+    crate::config::AppConfig::default()
+        .save_to_path(&link_cfg)
+        .unwrap();
+    assert!(
+        fs::symlink_metadata(&link_cfg)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(crate::config::AppConfig::load_from_path(&real_cfg).is_ok());
+
+    let broken_link = temp_dir.join("broken_atomic.conf");
+    symlink(temp_dir.join("does_not_exist.conf"), &broken_link).unwrap();
+    assert!(atomic_write_bytes(&broken_link, b"data", None).is_err());
+    assert!(
+        fs::symlink_metadata(&broken_link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

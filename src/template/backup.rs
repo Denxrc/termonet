@@ -77,7 +77,8 @@ pub fn atomic_write_bytes<P: AsRef<Path>>(
     content: &[u8],
     mode_override: Option<u32>,
 ) -> Result<()> {
-    let dest = path.as_ref();
+    let resolved_dest = resolve_destination(path.as_ref())?;
+    let dest = resolved_dest.as_path();
     if fs::symlink_metadata(dest).is_ok_and(|m| m.is_dir()) {
         return Err(TermonetError::Config(format!(
             "Cannot write file: destination {} is a directory",
@@ -100,7 +101,7 @@ pub fn atomic_write_bytes<P: AsRef<Path>>(
         mode_override.or_else(|| {
             fs::metadata(dest)
                 .ok()
-                .map(|m| m.permissions().mode() & 0o7777)
+                .map(|m| m.permissions().mode() & 0o777)
         })
     };
     #[cfg(not(unix))]
@@ -133,7 +134,7 @@ pub fn atomic_write_bytes<P: AsRef<Path>>(
                 #[cfg(unix)]
                 if let Some(mode) = target_mode {
                     use std::os::unix::fs::PermissionsExt;
-                    fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode))?;
+                    file.set_permissions(fs::Permissions::from_mode(mode))?;
                 }
                 file.write_all(content)?;
                 file.sync_all()?;
@@ -180,7 +181,7 @@ pub fn ensure_master_backup<P: AsRef<Path>>(path: P, create_backup: bool) -> Res
         use std::os::unix::fs::PermissionsExt;
         fs::metadata(original_path)
             .ok()
-            .map(|m| m.permissions().mode() & 0o7777)
+            .map(|m| m.permissions().mode() & 0o777)
     };
     #[cfg(not(unix))]
     let mode = None;
@@ -204,7 +205,7 @@ pub fn create_safety_backup<P: AsRef<Path>>(path: P) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::metadata(original_path)
             .ok()
-            .map(|m| m.permissions().mode() & 0o7777)
+            .map(|m| m.permissions().mode() & 0o777)
     };
     #[cfg(not(unix))]
     let mode = None;

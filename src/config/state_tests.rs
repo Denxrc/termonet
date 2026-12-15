@@ -571,3 +571,43 @@ fn test_state_cache_seed_candidates_roundtrip_and_stale_clearing() -> Result<()>
     let _ = fs::remove_dir_all(&temp_dir);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn test_config_fingerprint_survives_symlink_cycle_and_tracks_symlinked_file() -> Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_symlink_cycle_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    let rules_dir = temp_dir.join("rules");
+    let templates_dir = temp_dir.join("templates");
+    fs::create_dir_all(&rules_dir)?;
+    fs::create_dir_all(&templates_dir)?;
+
+    // Create symlink cycles that would overflow the stack if symlinked dirs were recursed.
+    symlink(".", rules_dir.join("self_loop"))?;
+    symlink("..", templates_dir.join("parent_loop"))?;
+
+    let fp_cycles =
+        AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&templates_dir));
+    assert_eq!(fp_cycles.len(), 16);
+    assert!(fp_cycles.bytes().all(|b| b.is_ascii_hexdigit()));
+
+    // Symlinked regular rule files must still invalidate the fingerprint when modified.
+    let external_file = temp_dir.join("external.toml");
+    fs::write(&external_file, b"version = 1")?;
+    symlink(&external_file, rules_dir.join("linked.toml"))?;
+    let fp_before =
+        AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&templates_dir));
+
+    fs::write(&external_file, b"version = 1\nname = \"Modified\"")?;
+    let fp_after =
+        AppStateCache::compute_config_fingerprint(&[], Some(&rules_dir), Some(&templates_dir));
+    assert_ne!(fp_before, fp_after);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+    Ok(())
+}

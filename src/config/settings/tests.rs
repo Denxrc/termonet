@@ -431,3 +431,36 @@ fn test_parse_dbus_color_scheme_tokens() {
     assert_eq!(parse_dbus_color_scheme("uint32 1"), Some(true));
     assert_eq!(parse_dbus_color_scheme("uint32"), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn test_load_migration_tolerates_read_only_config_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_ro_migration_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let cfg_path = temp_dir.join("config.toml");
+    let v3_toml = "# ==============================================================================\n# Termonet Configuration\n# Schema Version: 3\n# ==============================================================================\nlanguage = \"en\"\ntui_theme = \"light\"\n";
+    assert!(AppConfig::needs_migration(v3_toml));
+    std::fs::write(&cfg_path, v3_toml).unwrap();
+
+    std::fs::set_permissions(&cfg_path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let loaded = AppConfig::load_with_migration_from_path(&cfg_path);
+
+    // Restore writable permissions before assertions and cleanup.
+    let _ = std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o755));
+    let _ = std::fs::set_permissions(&cfg_path, std::fs::Permissions::from_mode(0o644));
+
+    let cfg = loaded
+        .expect("Read-only migration failure should be tolerated")
+        .expect("Config file exists");
+    assert_eq!(cfg.language, Language::En);
+    assert_eq!(cfg.tui_theme, TuiTheme::Light);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
