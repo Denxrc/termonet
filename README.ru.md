@@ -9,7 +9,7 @@
 **Быстрый и динамический генератор системных тем и палитр Material You для Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.1.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
+[![Release](https://img.shields.io/badge/release-v2.2.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
 [![Rust](https://img.shields.io/badge/rust-edition_2024-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -25,7 +25,7 @@
 
 **Termonet** извлекает доминантные цвета из активных обоев рабочего стола (или заданного HEX-цвета), рассчитывает гармонизированные светлую и тёмную схемы **Material You (Material 3)** вместе с 16-цветной ANSI-палитрой терминала и аккуратно внедряет их в конфиги приложений без повреждения пользовательских настроек. Утилита работает без root-прав и интерпретаторов вроде Python или Node.js, объединяя интерактивный TUI на `ratatui` и автономный CLI со скоростью отклика < 5 мс.
 
-> **Статус (`v2.1.0`)**: Интерактивный 4-вкладочный **TUI v2** (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) с live-preview пикерами источника и варианта, выбором из топ-5 seed-кандидатов, аудитом контраста WCAG 2.1, компактной модалкой системных настроек и мастером первого запуска, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), настройка вариантов и контрастности Material 3 (`--variant`, `--contrast`), встроенные и пользовательские двухрежимные пресеты (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Статус (`v2.2.0`)**: Интерактивный 4-вкладочный **TUI v2** (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) с live-preview пикерами источника и варианта, выбором из топ-5 seed-кандидатов, аудитом контраста WCAG 2.1, компактной модалкой системных настроек и мастером первого запуска, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), настройка вариантов и контрастности Material 3 (`--variant`, `--contrast`), встроенные и пользовательские двухрежимные пресеты (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -36,7 +36,7 @@
 Скачайте готовый статический архив для Linux (`x86_64` или `aarch64`, без привязки к версии `glibc`, собран со всеми 7 флагами по умолчанию), проверьте `SHA256SUMS.txt` и установите бинарник в `~/.local/bin`:
 
 ```bash
-VERSION="v2.1.0" ARCH="$(uname -m)"
+VERSION="v2.2.0" ARCH="$(uname -m)"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/termonet-${VERSION}-linux-${ARCH}.tar.gz"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
@@ -85,7 +85,7 @@ cargo build --release --locked --no-default-features --features "tui,wayland"
 ### Первый запуск
 
 ```bash
-termonet --version       # termonet 2.1.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
+termonet --version       # termonet 2.2.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
 termonet                 # Запуск интерактивного TUI (при первом запуске откроется мастер настройки)
 termonet --apply         # Автономно применить тему из активных обоев и выйти
 termonet --toggle-theme  # Мгновенно переключить тёмную/светлую тему (< 5 мс из кэша)
@@ -111,7 +111,7 @@ cargo test --locked --no-default-features --features wayland
 
 ## ▸ Принципы и возможности
 
-| Принцип | Реализация в `v2.1.0` |
+| Принцип | Реализация в `v2.2.0` |
 | :--- | :--- |
 | **Ядро Material You** | `material-colors` с 9 вариантами Material 3 (`content`..`fruit-salad`), непрерывным контрастом (`-1.0..=1.0`), 19 семантическими ролями MD3 и светлой/тёмной ANSI 16 палитрами с учётом контраста и монохрома через HCT. |
 | **Двухрежимные пресеты** | 13 встроенных двухрежимных пресетов (`catppuccin`, `dracula`, `everforest`, `gruvbox`, `kanagawa`, `midnight-spark`, `nord`, `one-dark`, `rose-pine`, `solarized`, `spruce-gold`, `tokyo-night`, `winter-frost`) и свои TOML-пресеты с частичным переопределением в `~/.config/termonet/presets/*.toml`. |
@@ -538,7 +538,7 @@ enabled = true
 
 ## ▸ Дорожная карта (Roadmap)
 
-История вышедших релизов (`v0.1.0` – `v2.1.0`) и подробные списки изменений доступны в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+История вышедших релизов (`v0.1.0` – `v2.2.0`) и подробные списки изменений доступны в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 - [x] **v2.0 — Продвинутая колористика, пресеты и визуальный контроль**
   - [x] Расширенные многофайловые правила (`[[files]]`), контекст `is_dark`/`mode`, структурные патчи `ini` / `json` (JSONC) / `marker_block` в `[[patches]]` и Registry v2 `extra_templates`
