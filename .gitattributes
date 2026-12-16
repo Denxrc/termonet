@@ -1,3 +1,6 @@
 # Exclude bundled templates and rules from GitHub language statistics
 assets/** linguist-vendored
 *.tmpl linguist-detectable=false
+# Exclude helper scripts and git hooks from GitHub language statistics
+scripts/** linguist-detectable=false
+.githooks/** linguist-detectable=false
