@@ -75,6 +75,30 @@ fn test_builtin_presets_resolve_with_aliases_and_valid_contrast() {
             "#e1e2e7",
             "#2e7de9",
         ),
+        (
+            "winter-frost",
+            "Winter Frost",
+            "#0f1722",
+            "#7ce0f7",
+            "#f3f8fc",
+            "#0b6796",
+        ),
+        (
+            "spruce-gold",
+            "Spruce & Gold",
+            "#101c18",
+            "#f2c566",
+            "#f6f4ec",
+            "#1e6b45",
+        ),
+        (
+            "midnight-spark",
+            "Midnight Spark",
+            "#131426",
+            "#f5cf7a",
+            "#f8f4ee",
+            "#4642a8",
+        ),
     ];
 
     for (id, name, dark_bg, dark_primary, light_bg, light_primary) in expected_builtins {
@@ -132,6 +156,17 @@ fn test_builtin_presets_resolve_with_aliases_and_valid_contrast() {
         ("tokyonight", "tokyo-night"),
         ("tokyo_night", "tokyo-night"),
         ("tokyo-night-day", "tokyo-night"),
+        ("frost", "winter-frost"),
+        ("winter_frost", "winter-frost"),
+        ("winter-frost-dark", "winter-frost"),
+        ("winter-frost-light", "winter-frost"),
+        ("spruce", "spruce-gold"),
+        ("spruce_gold", "spruce-gold"),
+        ("evergreen-gold", "spruce-gold"),
+        ("new-year", "spruce-gold"),
+        ("midnight_spark", "midnight-spark"),
+        ("champagne", "midnight-spark"),
+        ("nye", "midnight-spark"),
     ];
 
     for (alias, canonical) in aliases {
@@ -152,7 +187,25 @@ fn test_builtin_presets_resolve_with_aliases_and_valid_contrast() {
 fn test_all_builtin_presets_meet_contrast_and_hierarchy_invariants() {
     let (presets, warnings) = list_presets_from(None);
     assert!(warnings.is_empty(), "Unexpected warnings: {warnings:?}");
-    assert_eq!(presets.len(), 10, "Expected exactly 10 built-in presets");
+    assert_eq!(presets.len(), 13, "Expected exactly 13 built-in presets");
+
+    let holiday_ids = ["winter-frost", "spruce-gold", "midnight-spark"];
+    for info in &presets {
+        if holiday_ids.contains(&info.id.as_str()) {
+            assert_eq!(
+                info.holiday,
+                Some(crate::core::HolidayId::NewYear),
+                "Holiday preset '{}' must carry HolidayId::NewYear",
+                info.id
+            );
+        } else {
+            assert_eq!(
+                info.holiday, None,
+                "Standard preset '{}' must not carry a holiday tag",
+                info.id
+            );
+        }
+    }
 
     let mut violations = Vec::new();
     for info in &presets {
@@ -587,11 +640,14 @@ seed = "#112233"
             "everforest",
             "gruvbox",
             "kanagawa",
+            "midnight-spark",
             "nord",
             "one-dark",
             "rose-pine",
             "solarized",
-            "tokyo-night"
+            "spruce-gold",
+            "tokyo-night",
+            "winter-frost"
         ]
     );
 
@@ -664,6 +720,38 @@ seed = "#4477aa"
 
     let (_presets2, warnings2) = list_presets_from(Some(&dir));
     assert_eq!(warnings2.len(), 1, "Expected 1 warning for oversized file");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_local_preset_shadowing_builtin_holiday_preset_clears_holiday_tag() {
+    let dir = make_temp_presets_dir("shadow_holiday");
+    let shadow_path = dir.join("winter-frost.toml");
+    std::fs::write(
+        &shadow_path,
+        r##"
+version = 1
+name = "My Winter Frost"
+seed = "#5588cc"
+"##,
+    )
+    .expect("write local override");
+
+    let (presets, warnings) = list_presets_from(Some(&dir));
+    assert!(warnings.is_empty(), "Unexpected warnings: {warnings:?}");
+    assert_eq!(presets.len(), 13, "Shadowing must not create duplicates");
+
+    let listed = presets
+        .iter()
+        .find(|p| p.id == "winter-frost")
+        .expect("winter-frost listed");
+    assert_eq!(listed.origin, PresetOrigin::Local(shadow_path.clone()));
+    assert_eq!(listed.holiday, None);
+
+    let resolved = resolve_preset_from("winter-frost", Some(&dir)).expect("must resolve");
+    assert_eq!(resolved.info.origin, PresetOrigin::Local(shadow_path));
+    assert_eq!(resolved.info.holiday, None);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1169,6 +1169,10 @@ fn test_cli_apply_preset_works_without_images_and_invalidates_on_local_edit() {
     // Verify handle_list_presets_from lists both built-in and local presets
     let listed = handle_list_presets_from(Some(&presets_dir));
     assert!(listed.contains("nord"));
+    assert!(listed.contains("winter-frost"));
+    assert!(listed.contains("spruce-gold"));
+    assert!(listed.contains("midnight-spark"));
+    assert!(listed.contains("[holiday: new-year]"));
     assert!(listed.contains("custom-glow"));
     assert!(listed.contains("[local]"));
 
