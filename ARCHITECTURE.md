@@ -82,8 +82,9 @@ src/
 │   ├── mod.rs                # Core module re-exports (gates `image` on `images`)
 │   ├── image.rs              # [feature = "images"] Image loading, animated GIF/WebP frame-0, downscaling
 │   ├── color.rs              # RgbColor (zero-alloc hex, unconditional WCAG 2.1 luminance/contrast; `From<RgbColor> for ratatui::style::Color` on `tui`), WcagLevel, MaterialScheme, TerminalPalette
+│   ├── holiday.rs            # Unconditional declarative HOLIDAY_SPECS registry, cross-year DateRange, libc::localtime_r, HolidayMode & TERMONET_HOLIDAY resolver
 │   ├── palette.rs            # SchemeVariant (9), PaletteOptions, GeneratedPalette (`from_seed_color*` always; `extract_seed_candidates` & `from_image_path_with_candidates` on `images`)
-│   └── presets.rs            # 4 dual-mode built-in presets, local TOML partial-override loader, FNV-1a fingerprinting, name validation
+│   └── presets.rs            # 13 dual-mode built-in presets (including 3 New Year themes), local TOML partial-override loader, FNV-1a fingerprinting, name validation
 ├── registry/                 # [any(feature = "registry", feature = "tui")] External apps registry
 │   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, RegistryPaths
 │   ├── repos.rs              # [feature = "registry"] Repo configs, index sync, manifest cache, installed state
@@ -106,7 +107,8 @@ src/
 │   ├── engine/               # TemplateEngine (`mod.rs`), `filters.rs`, and lazy PaletteContextObject (`views.rs`: `is_dark`/`mode`)
 │   └── rules/                # ProgramRule (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`
 ├── tui/                      # [feature = "tui"] Interactive TUI v2 built with Ratatui & Crossterm
-│   ├── mod.rs                # run_tui event loop, global 1-line status/toast bar, 80-col width-budgeted footer, global modal overlay
+│   ├── mod.rs                # run_tui event loop (with 160 ms animation tick only when holiday active), status/toast bar, 80-col footer, global modal overlay
+│   ├── atmosphere.rs         # Lightweight TUI Atmosphere Engine (margin snowfall, twinkling garland separator, compact accents, badge)
 │   ├── terminal.rs           # TerminalGuard RAII wrapper (raw mode and alternate screen)
 │   ├── font.rs               # PixelFont bitmap font rendered using Unicode half-blocks (█, ▀, ▄)
 │   ├── app/                  # AppState (`mod.rs`, `types.rs`, `input.rs`, `theme.rs`, `settings_modal.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`)
@@ -139,12 +141,13 @@ src/
 | `src/config/state.rs` | Tracks last-applied wallpaper/color/preset, engine options, config fingerprint, `last_seed_candidates`, and `last_registry_sync_at` | `struct AppStateCache` (`last_seed_candidates`, `cached_seed_candidates()`), `enum CacheSource` (`Wallpaper`, `Color`, `Preset`), `is_up_to_date_with_options()`, `save()` |
 | `src/config/mod.rs` | Config module re-exports (`AppPaths`, `AppConfig`, enums) | Module re-exports |
 | `src/config/paths.rs` | Canonical XDG directories (`~/.config/termonet/`, `~/.local/state/termonet/`) and tilde expansion | `struct AppPaths`, `presets_dir()`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
-| `src/config/settings/mod.rs` | Configuration schema (`v4`), `validate()`, v1..v3 -> v4 migrations, load/save (`toml.rs` renders commented TOML) | `struct AppConfig` (`scheme_variant`, `contrast_level`, `preset`, ...), `Language`, `TuiTheme`, `DisplayServer`, `WallpaperBackend` |
-| `src/core/mod.rs` | Core module re-exports (`GeneratedPalette`, `PaletteOptions`, `SchemeVariant`, `MaterialScheme`, `RgbColor`, `presets`) | Module re-exports |
+| `src/config/settings/mod.rs` | Configuration schema (`v5`), `validate()`, v1..v4 -> v5 migrations, load/save (`toml.rs` renders commented TOML) | `struct AppConfig` (`holiday_mode`, `scheme_variant`, `contrast_level`, `preset`, ...), `Language`, `TuiTheme`, `DisplayServer`, `WallpaperBackend` |
+| `src/core/mod.rs` | Core module re-exports (`GeneratedPalette`, `HolidayId`, `HolidayMode`, `PaletteOptions`, `SchemeVariant`, `MaterialScheme`, `RgbColor`, `presets`) | Module re-exports |
+| `src/core/holiday.rs` | Unconditional declarative holiday registry (`HOLIDAY_SPECS`), cross-year `DateRange`, `libc::localtime_r` lookup, `TERMONET_HOLIDAY` override | `enum HolidayId`, `enum HolidayMode`, `struct HolidaySpec`, `resolve_active_holiday()`, `active_holiday()` |
 | `src/core/image.rs` | High-performance image loading, animated first-frame extraction (GIF/WebP), downscaling | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
 | `src/core/color.rs` | Zero-allocation RGB serialization, unconditional WCAG 2.1 luminance/contrast math, 19-role MD3 scheme, ANSI palette | `struct RgbColor` (`relative_luminance`, `contrast_ratio`, `wcag_level`), `enum WcagLevel`, `struct MaterialScheme`, `struct TerminalPalette` |
 | `src/core/palette.rs` | Material You CAM16 extraction, Celebi quantization, top-5 seed candidates, 9-variant/contrast MD3 & ANSI 16 scaling | `enum SchemeVariant`, `struct PaletteOptions`, `struct GeneratedPalette`, `from_seed_color_with_options()`, `extract_seed_candidates()`, `from_image_path_with_candidates()` |
-| `src/core/presets.rs` | 10 built-in dual-mode presets, local `~/.config/termonet/presets/*.toml` loader (`deny_unknown_fields`), FNV-1a fingerprinting | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
+| `src/core/presets.rs` | 13 built-in dual-mode presets (with optional `holiday` tag), local `~/.config/termonet/presets/*.toml` loader (`deny_unknown_fields`), FNV-1a fingerprinting | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
 | `src/registry/mod.rs` | Transactional install/update/remove coordinator (`repos.rs`, `catalog.rs`) | `struct RegistryService`, `trait RegistryOps`, `RegistryPaths` |
 | `src/registry/install.rs` | Package preparation, SHA-256/safety validation, cross-package template ownership, atomic commit & rollback | `prepare_install()`, `commit_install()`, `install_programs()` |
 | `src/registry/update.rs` | Installed package updates, weekly auto-update guard, and multi-file removal with rollback | `update_installed()`, `update_specific_ids()`, `remove_program()`, `maybe_auto_update()` |
@@ -162,12 +165,13 @@ src/
 | `src/template/backup.rs` | Non-destructive file protection: immutable master `.original`, temporary `.bak`, atomic write | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
 | `src/template/rules/mod.rs` | Rule schema (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs` | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
 | `src/template/rules/safety.rs` | Batch path containment context, dangerous `reload_cmd` blocker, hook trust classification | `PathSafetyContext`, `check_target_path_safety()`, `classify_reload_cmd()` |
-| `src/tui/mod.rs` | TUI v2 event loop driver, global 1-line status/toast bar, 80-col width-budgeted footer, global modal overlay (`tests.rs` alongside) | `run_tui()`, `render_status_bar()`, `render_footer()` |
+| `src/tui/mod.rs` | TUI v2 event loop driver (with conditional 160 ms holiday animation tick), global 1-line status/toast bar, 80-col width-budgeted footer, global modal overlay (`tests.rs` alongside) | `run_tui()`, `render_status_bar()`, `render_footer()` |
+| `src/tui/atmosphere.rs` | Zero-idle-CPU TUI Atmosphere Engine (margin snowfall, garland separator, compact accents, badge) | `struct AtmosphereState`, `struct AtmosphereColors`, `render_pixel_header_atmosphere()`, `render_header_separator()` |
 | `src/tui/terminal.rs` | RAII lifecycle guard managing alternate screen buffer and raw mode enter/exit | `struct TerminalGuard`, `struct TuiTerminal` |
 | `src/tui/font.rs` | 5px bitmap header logo generator rendered via Unicode half-blocks (█, ▀, ▄) | `struct PixelFont`, `render()`, `termonet_banner()` |
 | `src/tui/app/mod.rs` | Central TUI v2 state machine (`types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`) | `struct AppState`, `enum Step` (`Theme`, `Preview`, `Apps`, `Apply`), `enum ActiveModal`, `struct PalettePreviewSnapshot`, `enum WizardStep`, `handle_key()` |
 | `src/tui/app/theme.rs` | `1. Theme` control rows, live-preview `SourcePicker`/`VariantPicker` commit & lossless `Esc` rollback, lazy top-5 seed candidate cycling | `visible_theme_rows()`, `open_source_picker()`, `open_variant_picker()`, `cycle_seed_candidate()` |
-| `src/tui/app/settings_modal.rs` | Compact 6-row non-duplicated system settings modal (`s` / `F2`) + row 6 launch of full First-Run Setup Wizard | `open_settings()`, `handle_settings_modal_key()`, `struct SettingsModalState` |
+| `src/tui/app/settings_modal.rs` | Compact 7-row non-duplicated system settings modal (`s` / `F2`, incl. Holiday Effects) + row 7 launch of full First-Run Setup Wizard | `open_settings()`, `handle_settings_modal_key()`, `struct SettingsModalState` |
 | `src/tui/views/mod.rs` | View re-exports | `render_apply`, `render_header`, `render_active_modal`, `render_preview`, `render_apps`, `render_theme`, `render_wizard` |
 | `src/tui/views/header.rs` | Responsive header logo and 4 workspace tabs (`1. Theme`..`4. Apply`) | `render_header()` |
 | `src/tui/views/theme.rs` | Step 1 (`1. Theme`): rounded Controls card + Active Palette card & 16 ANSI strip (`< 76` col vertical stack) | `render_theme()` |
@@ -438,7 +442,7 @@ The `MaterialScheme` struct contains exactly **19 semantic color roles** derived
 - **Unconditional WCAG 2.1 Contrast Math (`src/core/color.rs`)**: Compiled unconditionally (even under `--no-default-features`), `RgbColor::relative_luminance()`, `RgbColor::contrast_ratio(other)`, and `RgbColor::wcag_level(other)` implement W3C WCAG 2.1 contrast scoring returning `WcagLevel::{Aaa (>= 7.0), Aa (>= 4.5), AaLarge (>= 3.0), Fail (< 3.0)}` with compact badges (`AAA`, `AA`, `AA-L`, `LOW`).
 
 #### Built-In & Local Dual-Mode Presets (`src/core/presets.rs`):
-- **10 Curated Dual-Mode Built-Ins**: `catppuccin` (Mocha/Latte; aliases `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (Dracula/Alucard; `dracula-dark`, `alucard`), `everforest` (Dark/Light Medium; `everforest-dark`, `everforest-light`), `gruvbox` (Dark/Light Medium; `gruvbox-dark`, `gruvbox-light`), `kanagawa` (Wave/Lotus; `kanagawa-wave`, `kanagawa-lotus`), `nord` (Polar Night/Snow Storm; `nord-dark`, `nord-light`), `one-dark` (One Dark/One Light; `onedark`, `one_dark`, `one-light`), `rose-pine` (Main/Dawn; `rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (Dark/Light; `solarized-dark`, `solarized-light`), and `tokyo-night` (Night/Day; `tokyonight`, `tokyo_night`, `tokyo-night-day`). Each provides full `dark`, `light`, `terminal`, and `terminal_light` palettes with authentic tinted Material 3 containers and WCAG-verified ANSI contrast.
+- **13 Curated Dual-Mode Built-Ins**: `catppuccin` (Mocha/Latte; aliases `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (Dracula/Alucard; `dracula-dark`, `alucard`), `everforest` (Dark/Light Medium; `everforest-dark`, `everforest-light`), `gruvbox` (Dark/Light Medium; `gruvbox-dark`, `gruvbox-light`), `kanagawa` (Wave/Lotus; `kanagawa-wave`, `kanagawa-lotus`), `midnight-spark` (New Year Midnight/Champagne; `midnight_spark`, `champagne`, `nye`), `nord` (Polar Night/Snow Storm; `nord-dark`, `nord-light`), `one-dark` (One Dark/One Light; `onedark`, `one_dark`, `one-light`), `rose-pine` (Main/Dawn; `rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (Dark/Light; `solarized-dark`, `solarized-light`), `spruce-gold` (New Year Evergreen/Frosty Pine; `spruce`, `spruce_gold`, `evergreen-gold`, `new-year`), `tokyo-night` (Night/Day; `tokyonight`, `tokyo_night`, `tokyo-night-day`), and `winter-frost` (New Year Polar Frost/Snow Crystal; `frost`, `winter_frost`, `winter-frost-dark`, `winter-frost-light`). Each provides full `dark`, `light`, `terminal`, and `terminal_light` palettes with authentic tinted Material 3 containers and WCAG-verified ANSI contrast. Holiday presets stay available year-round and are promoted into a top seasonal section inside `SourcePicker` whenever their matching `HolidayId` is active (`src/core/holiday.rs`).
 - **Local TOML Partial-Override Loader**: Scans `~/.config/termonet/presets/*.toml` (`AppPaths::presets_dir()`) with `version = 1` and `#[serde(deny_unknown_fields)]`. Derives a base `GeneratedPalette` from `seed` (plus optional `variant`/`contrast`), then applies optional partial overrides in `[dark]`, `[light]`, `[terminal]`, and `[terminal_light]` (syncing terminal `background`/`foreground`/`cursor` when scheme roles are overridden). Local files take precedence over built-in presets of the same canonical ID.
 - **Validation & Content Fingerprinting**: `validate_preset_name()` normalizes ASCII lowercase, caps length at 64, reserves `"none"`/`"off"` for clearing, and rejects path traversal (`/`, `\`, `..`) and characters outside `[a-z0-9_-]`. Cache fingerprints use `"builtin:<id>:v2"` for built-ins and FNV-1a 64-bit raw-byte hashing (`"local:<id>:<fnv1a:016x>"`) for local files so any edit immediately invalidates `state.toml`.
 
@@ -697,7 +701,7 @@ Paths starting with `~/` or bare `~` are expanded against the user's `$HOME` env
 Configuration persistence is managed in `src/config/settings/mod.rs` (with TOML rendering in `toml.rs`) under schema version:
 
 ```rust
-const CONFIG_SCHEMA_VERSION: u32 = 4;
+const CONFIG_SCHEMA_VERSION: u32 = 5;
 ```
 
 #### Configuration Structure (`AppConfig`):
@@ -706,6 +710,7 @@ pub struct AppConfig {
     pub language: Language,                      // "ru" | "en"
     pub tui_theme: TuiTheme,                     // "dark" | "light" | "system"
     pub font_mode: FontMode,                     // "pixel" | "standard"
+    pub holiday_mode: HolidayMode,               // "auto" | "off" | "new-year" (env: TERMONET_HOLIDAY)
     pub display_server: DisplayServer,           // "wayland" | "x11"
     pub wallpaper_backend: WallpaperBackend,     // "auto" | "swww" | "hyprpaper" | ...
     pub primary_monitor: Option<String>,         // e.g. Some("eDP-1")
@@ -721,7 +726,7 @@ pub struct AppConfig {
 
 #### Validation & Automatic Migration:
 - `AppConfig::validate()` runs on `load_from_path()` to enforce `contrast_level` in `-1.0..=1.0` (normalizing `-0.0` to `0.0`) and validate/normalize `preset` (empty strings or `"none"`/`"off"` normalize to `None`; invalid/traversal IDs return `TermonetError::Config`).
-- When an outdated Termonet header schema (`Schema Version: N` with `N < 4`, covering v1/v2/v3 -> v4) or missing configuration file is encountered, Termonet automatically upgrades to Schema v4 while preserving existing `enabled_programs` and settings.
+- When an outdated Termonet header schema (`Schema Version: N` with `N < 5`, covering v1..v4 -> v5) or missing configuration file is encountered, Termonet automatically upgrades to Schema v5 while preserving existing `enabled_programs` and settings (defaulting `holiday_mode` to `"auto"`).
 - Minimal custom user configs without the `# Termonet Configuration` header are left untouched (`needs_migration()` returns `false`).
 
 #### Schema Stability Invariant Across Feature Flags:

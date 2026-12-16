@@ -114,14 +114,14 @@ cargo test --locked --no-default-features --features wayland
 | Pillar | Implementation (`v2.1.0`) |
 | :--- | :--- |
 | **Material You Core** | `material-colors` with 9 Material 3 variants (`content`..`fruit-salad`), continuous contrast (`-1.0..=1.0`), 19 MD3 semantic roles + contrast/monochrome-aware light/dark ANSI 16 palettes via HCT. |
-| **Dual-Mode Presets** | 10 built-in dual-mode presets (`catppuccin`, `dracula`, `everforest`, `gruvbox`, `kanagawa`, `nord`, `one-dark`, `rose-pine`, `solarized`, `tokyo-night`) plus custom partial-override TOML presets in `~/.config/termonet/presets/*.toml`. |
+| **Dual-Mode Presets** | 13 built-in dual-mode presets (`catppuccin`, `dracula`, `everforest`, `gruvbox`, `kanagawa`, `midnight-spark`, `nord`, `one-dark`, `rose-pine`, `solarized`, `spruce-gold`, `tokyo-night`, `winter-frost`) plus custom partial-override TOML presets in `~/.config/termonet/presets/*.toml`. |
 | **Fast Image Pipeline** | In-memory 128×128 downscaling (`image`), frame-0 GIF/WebP extraction, Celebi quantization, and stack-allocated HEX/RGB serialization. |
 | **External Apps Registry** | Zero built-in templates in the binary; official [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `repos/*.toml` with `ureq`/`rustls`, SHA-256 verification, in-memory pre-validation, and weekly auto-updates. |
-| **Responsive TUI v2 & Wizard** | `ratatui` 4-workspace dashboard (`Theme`, `Preview`, `Apps`, `Apply`) with `BorderType::Rounded` Material cards, live-preview `Source`/`Variant` pickers (`Esc` lossless rollback), top-5 wallpaper seed candidate cycling, terminal/code/UI mockup + WCAG 2.1 contrast audit (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), unified Apps + Details card (`x` hook toggle), compact `s`/`F2` System Settings modal vs First-Run Wizard, `?` Help overlay, and `EN`/`RU` localization. |
+| **Responsive TUI v2 & Atmosphere** | `ratatui` 4-workspace dashboard (`Theme`, `Preview`, `Apps`, `Apply`) with `BorderType::Rounded` Material cards, extensible seasonal/holiday header atmosphere (`Dec 15 – Jan 15` New Year snowfall & garland with zero idle CPU when inactive, `TERMONET_HOLIDAY` override), live-preview `Source`/`Variant` pickers (`Esc` lossless rollback, seasonal section highlight), top-5 wallpaper seed candidate cycling, terminal/code/UI mockup + WCAG 2.1 contrast audit (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), unified Apps + Details card (`x` hook toggle), compact `s`/`F2` System Settings modal vs First-Run Wizard, `?` Help overlay, and `EN`/`RU` localization. |
 | **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing across Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`). |
 | **Non-Destructive Templates** | Embedded MiniJinja engine with `[[files]]` multi-file rules, isolated marker blocks (`>>> termonet colors >>>`), structured `ini`/`json` (comment-preserving JSONC via `serde_json`)/`marker_block` `[[patches]]`, legacy Pywal replacement, and `.original` master backups. |
 | **Symlink-Safe & Idempotent** | `safe_write()` resolves symlinks, preserves POSIX permissions, skips no-op writes, and `state.toml` fingerprints prevent idle reloads (`< 5 ms` on `--toggle-theme`). |
-| **Modular Feature Flags** | 7 compile-time Cargo flags (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v4 invariant across all builds (color engine & presets work even with `--no-default-features`). |
+| **Modular Feature Flags** | 7 compile-time Cargo flags (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v5 invariant across all builds (color engine, holiday registry & presets work even with `--no-default-features`). |
 
 ---
 
@@ -159,8 +159,8 @@ termonet/
     ├── main.rs                 # Entry point, CLI/registry/TUI dispatch, weekly update check
     ├── lib.rs & error.rs       # Crate root, feature-gated module exports, and typed TermonetError (thiserror)
     ├── cli/                    # Strict CLI parser, help/version formatting, headless apply & registry commands
-    ├── config/                 # XDG paths (presets/, repos/), Schema v4 config.toml, system dark detector, state.toml
-    ├── core/                   # Image preprocessing (feature "images"), RgbColor, 9-variant/contrast MD3 + ANSI 16, built-in & local presets
+    ├── config/                 # XDG paths (presets/, repos/), Schema v5 config.toml, system dark detector, state.toml
+    ├── core/                   # Image preprocessing (feature "images"), holiday registry, RgbColor, 9-variant/contrast MD3 + ANSI 16, 13 built-in & local presets
     ├── registry/               # Remote registry client (feature "registry"; types shared with "tui")
     ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends (features "wallpaper", "wayland", "x11", "de")
     ├── template/               # MiniJinja (SemiStrict), symlink-safe safe_write(), path/hook safety policies, marker & INI/JSON patching
@@ -199,7 +199,7 @@ termonet --debug-wallpaper              # Inspect raw outputs from all wallpaper
 ### Material 3 Engine, Presets & Unified CLI Contract
 
 - **Material 3 engine tuning**: Pass `--variant <VARIANT>` (`content` *(default)*, `tonal-spot`, `vibrant`, `expressive`, `fidelity`, `monochrome`, `neutral`, `rainbow`, `fruit-salad`) and `--contrast <LEVEL>` (`-1.0..=1.0`, supporting negative values like `--contrast -0.5` or `--contrast=-0.5`).
-- **Built-in dual-mode presets (10 themes)**: `catppuccin` (`catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (`dracula-dark`, `alucard`), `everforest` (`everforest-dark`, `everforest-light`), `gruvbox` (`gruvbox-dark`, `gruvbox-light`), `kanagawa` (`kanagawa-wave`, `kanagawa-lotus`), `nord` (`nord-dark`, `nord-light`), `one-dark` (`onedark`, `one_dark`, `one-light`), `rose-pine` (`rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (`solarized-dark`, `solarized-light`), and `tokyo-night` (`tokyonight`, `tokyo_night`, `tokyo-night-day`). Every preset ships both dark and light schemes, so `termonet --toggle-theme` switches flavors instantaneously. Use `--list-presets` to inspect all built-in and local presets, or `--preset none` / `--preset off` to return to dynamic generation.
+- **Built-in dual-mode presets (13 themes)**: `catppuccin` (`catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (`dracula-dark`, `alucard`), `everforest` (`everforest-dark`, `everforest-light`), `gruvbox` (`gruvbox-dark`, `gruvbox-light`), `kanagawa` (`kanagawa-wave`, `kanagawa-lotus`), `midnight-spark` (`midnight_spark`, `champagne`, `nye` — *New Year*), `nord` (`nord-dark`, `nord-light`), `one-dark` (`onedark`, `one_dark`, `one-light`), `rose-pine` (`rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (`solarized-dark`, `solarized-light`), `spruce-gold` (`spruce`, `spruce_gold`, `evergreen-gold`, `new-year` — *New Year*), `tokyo-night` (`tokyonight`, `tokyo_night`, `tokyo-night-day`), and `winter-frost` (`frost`, `winter_frost`, `winter-frost-dark`, `winter-frost-light` — *New Year*). Every preset ships both dark and light schemes, remains available year-round, and seasonal presets are promoted at the top of `SourcePicker` during active holidays (`holiday_mode = "auto" | "off" | "new-year"`, or `TERMONET_HOLIDAY=new-year` / `off`). Use `--list-presets` to inspect all built-in and local presets, or `--preset none` / `--preset off` to return to dynamic generation.
 - **Unified CLI flag contract & `--save`**:
   - Headless CLI overrides (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) are **one-shot by default** and never mutate `config.toml` unless `--save` is passed (e.g. `termonet --variant vibrant --contrast 0.5 -a --save` applies and saves transactionally only on zero errors; `termonet --preset nord --save` or `termonet --preset none --save` updates `config.toml` without applying).
   - Ordinary interactive TUI (`termonet` without flags) continues to save `config.toml` automatically without needing `--save`.
@@ -359,12 +359,13 @@ systemctl --user enable --now termonet.timer
 
 ## ▸ Configuration, Repositories & Custom Templates
 
-Termonet stores its commented configuration at `~/.config/termonet/config.toml` (Schema v4; missing keys use defaults, and minimal user configs without the generated header are preserved untouched), custom color presets in `~/.config/termonet/presets/*.toml`, repository sources in `~/.config/termonet/repos/*.toml`, and registry state/cache in `~/.local/state/termonet/installed.toml` and `~/.local/state/termonet/registry_cache/`:
+Termonet stores its commented configuration at `~/.config/termonet/config.toml` (Schema v5; missing keys use defaults, and minimal user configs without the generated header are preserved untouched), custom color presets in `~/.config/termonet/presets/*.toml`, repository sources in `~/.config/termonet/repos/*.toml`, and registry state/cache in `~/.local/state/termonet/installed.toml` and `~/.local/state/termonet/registry_cache/`:
 
 ```toml
 language = "en"              # "ru" | "en"
 tui_theme = "dark"           # "dark" | "light" | "system"
 font_mode = "pixel"          # "pixel" | "standard"
+holiday_mode = "auto"        # "auto" | "off" | "new-year" (override via TERMONET_HOLIDAY)
 display_server = "wayland"   # "wayland" | "x11"
 wallpaper_backend = "auto"   # "auto", "awww", "swww", "hyprpaper", "wpaperd", "swaybg", "gnome", "kde", "feh", "nitrogen", "manual"
 scheme_variant = "content"   # "content" | "tonal-spot" | "vibrant" | "expressive" | "fidelity" | "monochrome" | "neutral" | "rainbow" | "fruit-salad"
@@ -376,18 +377,19 @@ create_backups = false
 ```
 
 <details>
-<summary>Full commented config.toml reference (Schema v4), custom presets & repositories</summary>
+<summary>Full commented config.toml reference (Schema v5), custom presets & repositories</summary>
 
 ```toml
 # ==============================================================================
 # Termonet Configuration
 # Path: ~/.config/termonet/config.toml
-# Schema Version: 4
+# Schema Version: 5
 # ==============================================================================
 
 language = "en"
 tui_theme = "dark"
 font_mode = "pixel"
+holiday_mode = "auto"
 display_server = "wayland"
 wallpaper_backend = "auto"
 
@@ -541,7 +543,7 @@ Released versions (`v0.1.0` – `v2.1.0`) and detailed changelogs are available 
 - [x] **v2.0 — Advanced Color Science, Presets & Visual UX**
   - [x] Extended multi-file rules (`[[files]]`), `is_dark`/`mode` template context, structured `ini` / `json` (JSONC) / `marker_block` `[[patches]]`, and Registry v2 `extra_templates`
   - [x] Material 3 scheme variant customization (all 9 variants: `content`..`fruit-salad`) & continuous contrast (`-1.0..=1.0`) via Schema v4 config, `--variant`, `--contrast`, and `--save`
-  - [x] Built-in dual-mode presets (`catppuccin`, `dracula`, `everforest`, `gruvbox`, `kanagawa`, `nord`, `one-dark`, `rose-pine`, `solarized`, `tokyo-night`) and custom `~/.config/termonet/presets/*.toml` partial overrides via `--preset <name|none>` and `--list-presets`
+  - [x] Built-in dual-mode presets (13 themes including seasonal `winter-frost`, `spruce-gold`, `midnight-spark`), extensible holiday registry (`holiday_mode`, `TERMONET_HOLIDAY`), TUI atmosphere header, and custom `~/.config/termonet/presets/*.toml` partial overrides via `--preset <name|none>` and `--list-presets`
   - [x] Interactive TUI v2 (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview engine/preset pickers, top-5 wallpaper seed candidate cycling, terminal/code/UI mockup with WCAG 2.1 contrast audit, compact `s`/`F2` System Settings modal, and `?` Help overlay
 - [ ] **v3.0+ — Desktop Ecosystem & Bold Ideas**
   - [ ] XDG Desktop Portal synchronization (`org.freedesktop.appearance.color-scheme`) via D-Bus
