@@ -19,7 +19,7 @@ const BANNER_SAFETY_GAP_COLS: u16 = 2;
 const BADGE_MIN_TERMINAL_WIDTH: u16 = 72;
 const COMPACT_ACCENT_MIN_WIDTH: u16 = 24;
 const SNOW_GLYPHS: [char; 4] = ['*', '·', '+', '.'];
-const GARLAND_BULBS: [char; 3] = ['o', '*', '·'];
+const GARLAND_BULBS: [&str; 3] = ["o", "*", "·"];
 
 /// Deterministic animation clock state stored in `AppState`.
 #[derive(Debug, Clone)]
@@ -378,13 +378,9 @@ pub fn render_header_separator(frame: &mut Frame, area: Rect, state: &AppState) 
                         spans.push(Span::styled(std::mem::take(&mut run), dim_style));
                     }
                     let bulb_slot = col / 7;
-                    let bulb_char = GARLAND_BULBS[(bulb_slot + phase) % GARLAND_BULBS.len()];
+                    let bulb_str = GARLAND_BULBS[(bulb_slot + phase) % GARLAND_BULBS.len()];
                     let bulb_color = colors.garland[(bulb_slot + phase) % colors.garland.len()];
-                    let mut tmp = [0u8; 4];
-                    spans.push(Span::styled(
-                        bulb_char.encode_utf8(&mut tmp).to_string(),
-                        Style::default().fg(bulb_color),
-                    ));
+                    spans.push(Span::styled(bulb_str, Style::default().fg(bulb_color)));
                 } else {
                     run.push('─');
                 }

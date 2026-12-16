@@ -157,3 +157,18 @@ fn test_holiday_mode_cycle_and_serde() {
     let msg = err.to_string();
     assert!(msg.contains("auto") && msg.contains("off") && msg.contains("new-year"));
 }
+
+#[test]
+fn test_all_holiday_ids_have_matching_spec_and_slug_roundtrip() {
+    for &id in HolidayId::ALL {
+        let spec = id.spec();
+        assert_eq!(spec.id, id);
+        assert_eq!(spec.slug, id.slug());
+        assert_eq!(HolidayId::from_slug(id.slug()), Some(id));
+        assert_eq!(
+            HOLIDAY_SPECS.iter().filter(|entry| entry.id == id).count(),
+            1,
+            "Each HolidayId must appear exactly once in HOLIDAY_SPECS"
+        );
+    }
+}

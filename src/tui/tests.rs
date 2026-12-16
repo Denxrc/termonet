@@ -3990,39 +3990,44 @@ fn test_settings_modal_cycles_holiday_mode_updates_active_holiday_and_persists()
     assert!(rendered.contains("Holiday Effects"));
 
     // Forward: Auto -> Forced(NewYear)
+    let env_unset = std::env::var_os("TERMONET_HOLIDAY").is_none();
     state.handle_key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(
         state.config.holiday_mode,
         HolidayMode::Forced(HolidayId::NewYear)
     );
-    assert_eq!(state.active_holiday, Some(HolidayId::NewYear));
-    assert!(state.is_atmosphere_active());
+    if env_unset {
+        assert_eq!(state.active_holiday, Some(HolidayId::NewYear));
+        assert!(state.is_atmosphere_active());
+    }
     assert_eq!(
         AppConfig::load_from_path(&cfg_path).unwrap().holiday_mode,
         HolidayMode::Forced(HolidayId::NewYear)
     );
 
-    // Forward: Forced(NewYear) -> Off (if TERMONET_HOLIDAY isn't forcing)
-    if std::env::var_os("TERMONET_HOLIDAY").is_none() {
-        state.handle_key(KeyEvent::from(KeyCode::Right));
-        assert_eq!(state.config.holiday_mode, HolidayMode::Off);
+    // Forward: Forced(NewYear) -> Off
+    state.handle_key(KeyEvent::from(KeyCode::Right));
+    assert_eq!(state.config.holiday_mode, HolidayMode::Off);
+    if env_unset {
         assert_eq!(state.active_holiday, None);
         assert!(!state.is_atmosphere_active());
-        assert_eq!(
-            AppConfig::load_from_path(&cfg_path).unwrap().holiday_mode,
-            HolidayMode::Off
-        );
-
-        // Reverse: Off -> Forced(NewYear) -> Auto
-        state.handle_key(KeyEvent::from(KeyCode::Left));
-        assert_eq!(
-            state.config.holiday_mode,
-            HolidayMode::Forced(HolidayId::NewYear)
-        );
-        assert_eq!(state.active_holiday, Some(HolidayId::NewYear));
-        state.handle_key(KeyEvent::from(KeyCode::Left));
-        assert_eq!(state.config.holiday_mode, HolidayMode::Auto);
     }
+    assert_eq!(
+        AppConfig::load_from_path(&cfg_path).unwrap().holiday_mode,
+        HolidayMode::Off
+    );
+
+    // Reverse: Off -> Forced(NewYear) -> Auto
+    state.handle_key(KeyEvent::from(KeyCode::Left));
+    assert_eq!(
+        state.config.holiday_mode,
+        HolidayMode::Forced(HolidayId::NewYear)
+    );
+    if env_unset {
+        assert_eq!(state.active_holiday, Some(HolidayId::NewYear));
+    }
+    state.handle_key(KeyEvent::from(KeyCode::Left));
+    assert_eq!(state.config.holiday_mode, HolidayMode::Auto);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
