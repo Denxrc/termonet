@@ -329,6 +329,15 @@ fn render_wizard_header(frame: &mut Frame, area: Rect, state: &AppState, use_pix
 }
 
 fn render_step_pills(frame: &mut Frame, area: Rect, active_step: WizardStep, state: &AppState) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Length(1)])
+        .split(area);
+
     let t = get_translations(state.config.language);
     let (primary_color, _) = state.ui_colors();
     let text_muted = state.text_muted();
@@ -387,8 +396,11 @@ fn render_step_pills(frame: &mut Frame, area: Rect, active_step: WizardStep, sta
 
     frame.render_widget(
         Paragraph::new(Line::from(spans)).alignment(Alignment::Center),
-        area,
+        chunks[0],
     );
+    if state.is_atmosphere_active() {
+        atmosphere::render_header_separator(frame, chunks[1], state);
+    }
 }
 
 fn render_wizard_body(

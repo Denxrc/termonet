@@ -250,6 +250,18 @@ fn test_wizard_header_renders_holiday_snow_and_badge_when_active() {
         "Wizard header must show New Year badge at width {width}, got: {top_row:?}"
     );
 
+    let hol_garland_row = buffer_row_text(hol_buf, 5, width);
+    assert!(
+        hol_garland_row.contains('─')
+            && (hol_garland_row.contains('o') || hol_garland_row.contains('*')),
+        "Wizard header must render twinkling garland on row 5, got: {hol_garland_row:?}"
+    );
+    let plain_garland_row = buffer_row_text(plain_buf, 5, width);
+    assert!(
+        plain_garland_row.trim().is_empty(),
+        "Plain wizard header row 5 must remain blank, got: {plain_garland_row:?}"
+    );
+
     // Compact Standard font & narrow wizard layout must render cleanly
     for (w, h) in [(80u16, 20u16), (40, 12)] {
         let mut compact_wiz = AppState::new_wizard(AppConfig {
