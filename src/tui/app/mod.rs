@@ -295,7 +295,7 @@ impl AppState {
     /// Returns `true` when TUI header holiday animations are currently active.
     #[must_use]
     pub const fn is_atmosphere_active(&self) -> bool {
-        self.active_holiday.is_some() && !self.is_wizard
+        self.active_holiday.is_some()
     }
 
     pub(super) fn set_status(&mut self, msg: String, is_error: bool) {

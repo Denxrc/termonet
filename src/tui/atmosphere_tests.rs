@@ -172,11 +172,101 @@ fn test_inactive_holiday_renders_plain_header_and_disables_tick() {
     let sep_row = buffer_row_text(term.backend().buffer(), 4, 80);
     assert!(sep_row.chars().all(|c| c == '─'));
 
-    // Even when a holiday is active, First-Run Wizard keeps atmosphere disabled
+    // Even in First-Run Wizard, active_holiday drives is_atmosphere_active()
     state.active_holiday = Some(HolidayId::NewYear);
     assert!(state.is_atmosphere_active());
     state.is_wizard = true;
+    assert!(state.is_atmosphere_active());
+    state.active_holiday = None;
     assert!(!state.is_atmosphere_active());
+}
+
+#[test]
+fn test_wizard_header_renders_holiday_snow_and_badge_when_active() {
+    let banner_w = PixelFont::termonet_banner_width();
+
+    let mut plain_wiz = AppState::new_wizard(AppConfig {
+        language: Language::En,
+        font_mode: FontMode::Pixel,
+        ..Default::default()
+    });
+    plain_wiz.active_holiday = None;
+
+    let mut holiday_wiz = AppState::new_wizard(AppConfig {
+        language: Language::En,
+        font_mode: FontMode::Pixel,
+        ..Default::default()
+    });
+    holiday_wiz.active_holiday = Some(HolidayId::NewYear);
+    holiday_wiz
+        .atmosphere
+        .advance_if_due(Instant::now() + Duration::from_millis(ANIMATION_INTERVAL_MS * 2));
+
+    let width = 100u16;
+    let height = 30u16;
+    let mut plain_term = Terminal::new(TestBackend::new(width, height)).unwrap();
+    plain_term
+        .draw(|f| views::render_wizard(f, f.area(), &plain_wiz))
+        .unwrap();
+
+    let mut holiday_term = Terminal::new(TestBackend::new(width, height)).unwrap();
+    holiday_term
+        .draw(|f| views::render_wizard(f, f.area(), &holiday_wiz))
+        .unwrap();
+
+    let plain_buf = plain_term.backend().buffer();
+    let hol_buf = holiday_term.backend().buffer();
+
+    let banner_start = width.saturating_sub(banner_w) / 2;
+    let banner_end = (banner_start + banner_w).min(width);
+    let clear_start = banner_start.saturating_sub(2);
+    let clear_end = banner_end.saturating_add(2).min(width);
+
+    let mut margin_snow_diffs = 0usize;
+    for y in 0..3u16 {
+        for x in clear_start..clear_end {
+            assert_eq!(
+                hol_buf[(x, y)].symbol(),
+                plain_buf[(x, y)].symbol(),
+                "Wizard banner or 2-col clearance touched at ({x}, {y})"
+            );
+        }
+        for x in (0..clear_start).chain(clear_end..width) {
+            let sym = hol_buf[(x, y)].symbol();
+            assert_eq!(sym.chars().count(), 1);
+            if sym != plain_buf[(x, y)].symbol() {
+                margin_snow_diffs += 1;
+            }
+        }
+    }
+    assert!(
+        margin_snow_diffs > 0,
+        "Wizard header must render snowflakes in margins"
+    );
+
+    let top_row = buffer_row_text(hol_buf, 0, width);
+    assert!(
+        top_row.contains("New Year"),
+        "Wizard header must show New Year badge at width {width}, got: {top_row:?}"
+    );
+
+    // Compact Standard font & narrow wizard layout must render cleanly
+    for (w, h) in [(80u16, 20u16), (40, 12)] {
+        let mut compact_wiz = AppState::new_wizard(AppConfig {
+            language: Language::Ru,
+            font_mode: FontMode::Standard,
+            ..Default::default()
+        });
+        compact_wiz.active_holiday = Some(HolidayId::NewYear);
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| views::render_wizard(f, f.area(), &compact_wiz))
+            .unwrap();
+        if w >= 80 && h >= 20 {
+            let row0 = buffer_row_text(term.backend().buffer(), 0, w);
+            assert!(row0.contains("TERMONET"));
+            assert!(row0.contains('*'));
+        }
+    }
 }
 
 #[test]

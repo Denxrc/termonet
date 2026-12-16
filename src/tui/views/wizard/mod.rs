@@ -11,6 +11,7 @@ use ratatui::{
 use crate::config::FontMode;
 use crate::i18n::get_translations;
 use crate::tui::app::{AppState, EnvSubStep, WizardStep};
+use crate::tui::atmosphere;
 use crate::tui::font::PixelFont;
 
 pub(super) const SPACES: &str = "                          ";
@@ -247,6 +248,17 @@ fn render_wizard_header(frame: &mut Frame, area: Rect, state: &AppState, use_pix
             Paragraph::new(pixel_lines.as_slice()).alignment(Alignment::Center),
             chunks[0],
         );
+        if state.is_atmosphere_active()
+            && let Some(holiday) = state.active_holiday
+        {
+            atmosphere::render_pixel_header_atmosphere(
+                frame,
+                chunks[0],
+                PixelFont::termonet_banner_width(),
+                holiday,
+                state,
+            );
+        }
 
         let subtitle = Line::from(vec![Span::styled(
             t.wizard_title,
@@ -269,16 +281,44 @@ fn render_wizard_header(frame: &mut Frame, area: Rect, state: &AppState, use_pix
             ])
             .split(area);
 
-        let title = Line::from(vec![
-            Span::styled(
-                "TERMONET ",
+        let title_len = "TERMONET • ".chars().count() + t.wizard_title.chars().count();
+        let mut title_spans = Vec::with_capacity(5);
+        let show_accents = state.is_atmosphere_active()
+            && state.active_holiday.is_some()
+            && usize::from(chunks[0].width) >= title_len + 10;
+        let accent_style = if show_accents {
+            Some(
                 Style::default()
-                    .fg(primary_color)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("• ", Style::default().fg(secondary_color)),
-            Span::styled(t.wizard_title, Style::default().fg(text_color)),
-        ]);
+                    .fg(atmosphere::AtmosphereColors::from_app_state(state).snow_primary),
+            )
+        } else {
+            None
+        };
+        let (left_accent, right_accent) = if (state.atmosphere.tick() / 2).is_multiple_of(2) {
+            ("* · ", " · *")
+        } else {
+            ("· * ", " * ·")
+        };
+
+        if let Some(style) = accent_style {
+            title_spans.push(Span::styled(left_accent, style));
+        }
+        title_spans.push(Span::styled(
+            "TERMONET ",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+        title_spans.push(Span::styled("• ", Style::default().fg(secondary_color)));
+        title_spans.push(Span::styled(
+            t.wizard_title,
+            Style::default().fg(text_color),
+        ));
+        if let Some(style) = accent_style {
+            title_spans.push(Span::styled(right_accent, style));
+        }
+
+        let title = Line::from(title_spans);
         frame.render_widget(
             Paragraph::new(title).alignment(Alignment::Center),
             chunks[0],
