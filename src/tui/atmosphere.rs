@@ -231,6 +231,17 @@ fn render_winter_banner_snow_and_badge(
     }
 }
 
+pub(crate) const fn snow_lane_coords(
+    h: u64,
+    phase_tick: u64,
+    margin_w: u16,
+    height: u16,
+) -> (u16, u16) {
+    let x_offset = ((h >> 8).wrapping_add((phase_tick / 3) % 2) % (margin_w as u64)) as u16;
+    let y_offset = ((h >> 16).wrapping_add(phase_tick) % (height as u64)) as u16;
+    (x_offset, y_offset)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_snow_margin(
     buf: &mut ratatui::buffer::Buffer,
@@ -248,7 +259,6 @@ fn render_snow_margin(
     }
 
     let max_lanes = usize::from((margin_w / 3).clamp(1, 5));
-    let height_u64 = u64::from(area.height);
 
     for lane in 0..max_lanes {
         let lane_u64 = lane as u64;
@@ -256,9 +266,8 @@ fn render_snow_margin(
         let step_div = 1 + (h % 2);
         let phase_tick = tick / step_div;
 
-        let x_offset = ((h >> 8) as u16 + ((phase_tick / 3) as u16 % 2)) % margin_w;
+        let (x_offset, y_offset) = snow_lane_coords(h, phase_tick, margin_w, area.height);
         let x = x_start.saturating_add(x_offset);
-        let y_offset = ((h >> 16).wrapping_add(phase_tick) % height_u64) as u16;
         let y = area.y.saturating_add(y_offset);
 
         if let Some((res_y, res_x_start)) = reserved_top_right

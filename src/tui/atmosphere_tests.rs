@@ -178,3 +178,10 @@ fn test_inactive_holiday_renders_plain_header_and_disables_tick() {
     state.is_wizard = true;
     assert!(!state.is_atmosphere_active());
 }
+
+#[test]
+fn test_snow_lane_coords_does_not_overflow_on_max_hash_bits() {
+    let (x, y) = snow_lane_coords(0xFFFF << 8, 3, 10, 3);
+    assert!(x < 10);
+    assert!(y < 3);
+}

@@ -54,7 +54,7 @@ cargo build --release --locked
 install -Dm755 target/release/termonet ~/.local/bin/termonet
 ```
 
-All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v4 compatibility):
+All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v5 compatibility):
 
 | Feature | Default | Transitive / Optional Dependencies | Enabled Capabilities |
 | :--- | :---: | :--- | :--- |
@@ -272,7 +272,7 @@ TUI Controls:
 
 **Modals & Live Preview**:
 - **`SourcePicker` & `VariantPicker`**: Opened from `Source` / `Variant` in `1. Theme`. Navigating with `↑`/`↓` previews changes live across the UI; `Enter` persists to `config.toml`; `Esc` rolls back losslessly without touching disk.
-- **Compact System Settings (`s` / `F2`) vs First-Run Wizard**: `s` / `F2` opens a 6-row modal for non-duplicated system settings (Language, Header Font, Display Server, Wallpaper Backend, Backups, Auto-update rules) plus `Run Initial Setup Wizard…` for full onboarding.
+- **Compact System Settings (`s` / `F2`) vs First-Run Wizard**: `s` / `F2` opens a 7-row modal for non-duplicated system settings (Language, Header Font, Holiday Effects, Display Server, Wallpaper Backend, Backups, Auto-update rules) plus `Run Initial Setup Wizard…` for full onboarding.
 - **Help Overlay (`?`)**: Displays all contextual shortcuts at any time.
 
 | Shortcut | Action |

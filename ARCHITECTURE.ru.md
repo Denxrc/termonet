@@ -78,9 +78,9 @@ src/
 │   ├── mod.rs                # Публичные реэкспорты конфигурации
 │   ├── paths.rs              # AppPaths: XDG-директории (presets/, repos/, registry_cache/, installed.toml) и ~
 │   ├── paths_tests.rs        # Модульные тесты XDG-путей и разворота `~`
-│   ├── settings/             # Схема AppConfig (v4), validate(), миграции v1..v3 -> v4 и детектор темной темы
+│   ├── settings/             # Схема AppConfig (v5), validate(), миграции v1..v4 -> v5 и детектор темной темы
 │   │   ├── mod.rs            # Типы настроек, validate(), детектор темной темы, save/load
-│   │   ├── toml.rs           # Комментированный TOML-сериализатор Schema v4
+│   │   ├── toml.rs           # Комментированный TOML-сериализатор Schema v5
 │   │   └── tests.rs          # Модульные тесты схемы настроек и миграций
 │   ├── state.rs              # Персистентный кэш AppStateCache (~/.local/state/termonet/state.toml; CacheSource::Preset и last_seed_candidates)
 │   └── state_tests.rs        # Модульные тесты кэша состояния
@@ -357,17 +357,17 @@ flowchart TD
   - `Step::Apply (3)` (`src/tui/views/apply.rs`): сводка активной темы (источник, режим, вариант/контраст, список файлов с вложенными `extra_targets` и активные хуки). Нажатие `Enter` записывает палитры/импорты на диск, обновляет `state.toml` (включая `last_seed_candidates`) и запускает хуки в отвязанных фоновых потоках (`spawn_reload_hook_detached()`).
 - **Глобальный стек модальных окон `ActiveModal` (`src/tui/views/modals.rs`)**: рендерится глобально поверх **и основных вкладок, и мастера первого запуска** (`views::render_active_modal(frame, total_area, &state)`):
   - `ActiveModal::SourcePicker(SourcePickerState)` и `ActiveModal::VariantPicker(VariantPickerState)`: при открытии снимают снимок `PalettePreviewSnapshot`. Навигация `↑`/`↓` (`k`/`j`) мгновенно обновляет превью интерфейса; `Enter` сохраняет выбор в `config.toml`; `Esc` восстанавливает `PalettePreviewSnapshot` **без единой записи на диск**.
-  - `ActiveModal::Settings(SettingsModalState)` (`s` / `F2`, `src/tui/app/settings_modal.rs`): компактная модалка недублируемых системных настроек (6 настроек с индексами `0..=5`: `Язык`, `Шрифт шапки`, `Дисплейный сервер`, `Бэкенд обоев`, `Бэкапы`, `Автообновление правил`) + 7-я строка (индекс 6: `Запустить мастер первичной настройки…`) для вызова полного мастера.
+  - `ActiveModal::Settings(SettingsModalState)` (`s` / `F2`, `src/tui/app/settings_modal.rs`): компактная модалка недублируемых системных настроек (7 настроек с индексами `0..=6`: `Язык`, `Шрифт шапки`, `Праздничный режим`, `Дисплейный сервер`, `Бэкенд обоев`, `Бэкапы`, `Автообновление правил`) + 8-я строка (индекс 7: `Запустить мастер первичной настройки…`) для вызова полного мастера.
   - `ActiveModal::WallpaperInput(WallpaperInputState)`: ввод пути к обоям или HEX-цвета (`#385e72`, `0x...`, `abc`).
   - `ActiveModal::Confirm(ConfirmModalState)`: модалка подтверждения установки/обновления/удаления пакетов реестра (работает поверх `Step::Apps` и `WizardStep::Finish`; для жёлтых хуков фокус по умолчанию на «Отмена»).
   - `ActiveModal::Help` (`?`): справочное окно всех горячих клавиш.
 - **Глобальный хром (`src/tui/mod.rs`)**:
   - **1-строчная панель статуса / уведомлений (`render_status_bar`)**: динамически занимает 1 строку сразу под шапкой при наличии `status_message` или `registry_notice` (`✔` статус, `✗` ошибка, `⚠` уведомление реестра).
   - **Width-budgeted футер под 80 колонок (`render_footer`)**: приоритизированные контекстные подсказки клавиш, которые корректно отбрасывают второстепенные пункты на узких терминалах без переносов и обрезки.
-- **`is_wizard` и `wizard_step` (мастер первого запуска)**: предназначен для первичной настройки (отсутствующий `config.toml`, флаг `-i`/`--wizard` или запуск из 7-й строки (индекс 6) `Settings`): `WizardStep::{Language, Appearance, Environment (ServerAndBackend / Monitors), Programs, Finish}`.
+- **`is_wizard` и `wizard_step` (мастер первого запуска)**: предназначен для первичной настройки (отсутствующий `config.toml`, флаг `-i`/`--wizard` или запуск из 8-й строки (индекс 7) `Settings`): `WizardStep::{Language, Appearance, Environment (ServerAndBackend / Monitors), Programs, Finish}`.
 - **`TerminalGuard` (RAII и panic-hook)**: `TerminalGuard::new()` устанавливает обработчик паник с флагом активности `TERMINAL_ACTIVE` (`AtomicBool`), а `Drop` вызывает `restore_terminal_best_effort()` при любом возврате ошибки или панике.
 - **Единый контракт взаимодействия и персистентности TUI**:
-  - **Немедленное сохранение (`save_config_target()`)**: `Mode` и `Contrast` на вкладке `1. Тема`, подтверждённый выбор в `SourcePicker`/`VariantPicker`, ручной ввод пути к файлу обоев, автоопределение обоев по `r`, все 6 строк настроек (`0..=5`) в `SettingsModal`, а также коммиты установки/удаления из реестра сразу сохраняются в `config.toml`.
+  - **Немедленное сохранение (`save_config_target()`)**: `Mode` и `Contrast` на вкладке `1. Тема`, подтверждённый выбор в `SourcePicker`/`VariantPicker`, ручной ввод пути к файлу обоев, автоопределение обоев по `r`, все 7 строк настроек (`0..=6`) в `SettingsModal`, а также коммиты установки/удаления из реестра сразу сохраняются в `config.toml`.
   - **Сохранение при применении (`4. Применить`, `apply_theme()`)**: переключение монитора (`primary_monitor`) и включение/отключение программ на `3. Приложения` (`enabled_programs`) записываются в `config.toml` при применении темы.
   - **Только в памяти текущей сессии**: переключение хука перезапуска на `3. Приложения` (`x`, `ProgramItem::hook_enabled`) действует только для текущего применения и не изменяет `config.toml`.
   - **Откат live-preview без потерь**: открытие `SourcePicker` или `VariantPicker` сохраняет состояние палитры/источника/сессии в `PalettePreviewSnapshot`; `Esc` восстанавливает все поля без записи на диск.
@@ -600,7 +600,7 @@ flowchart TD
 | Назначение | Стандартный путь | Описание |
 | :--- | :--- | :--- |
 | **Директория конфигов** | `~/.config/termonet/` | Базовый каталог (`$XDG_CONFIG_HOME/termonet`) |
-| **Файл конфигурации** | `~/.config/termonet/config.toml` | Основные настройки пользователя (Schema v4) |
+| **Файл конфигурации** | `~/.config/termonet/config.toml` | Основные настройки пользователя (Schema v5) |
 | **Пресеты** | `~/.config/termonet/presets/` | Локальные двухрежимные TOML-пресеты (`AppPaths::presets_dir()`) |
 | **Репозитории** | `~/.config/termonet/repos/` | Источники шаблонов (`official.toml` + свои `*.toml`) |
 | **Шаблоны** | `~/.config/termonet/templates/` | Установленные и свои шаблоны MiniJinja (`*.tmpl`) |
@@ -620,7 +620,7 @@ flowchart TD
 * Устаревшие автогенерированные конфиги (`Schema Version: N` при `N < 5`, включая миграцию v1..v4 -> v5) автоматически обновляются до Schema v5 с сохранением существующих настроек и `enabled_programs`.
 * Все строковые значения в `to_commented_toml()` экранируются через `toml::Value::String(...).to_string()`, исключая поломку TOML при кавычках или обратных слешах в путях.
 * Минимальные пользовательские конфиги без автогенерированного заголовка `Termonet Configuration` не перезаписываются принудительно (`needs_migration()` возвращает `false`).
-* **Инвариант стабильности схемы при разных feature-флагах**: `AppConfig` и все перечисления (`Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend`, `SchemeVariant`) компилируются **безусловно** независимо от флагов Cargo. Любой `config.toml` (например, с `wallpaper_backend = "swww"`, `"kde"` или `"feh"`) обязан корректно парситься и сохраняться даже при `--no-default-features`. Фильтрация на этапе компиляции происходит только в `DisplayServer::supported_backends(&self)` через `cfg!(feature = ...)` (для UI/мастера) и в `is_system_dark()` (опрос `gsettings`/`dbus-send` только под `#[cfg(all(feature = "de", target_os = "linux"))]`, иначе возвращается `true`).
+* **Инвариант стабильности схемы при разных feature-флагах**: `AppConfig` и все перечисления (`Language`, `TuiTheme`, `FontMode`, `HolidayMode`, `DisplayServer`, `WallpaperBackend`, `SchemeVariant`) компилируются **безусловно** независимо от флагов Cargo. Любой `config.toml` (например, с `wallpaper_backend = "swww"`, `"kde"` или `"feh"`) обязан корректно парситься и сохраняться даже при `--no-default-features`. Фильтрация на этапе компиляции происходит только в `DisplayServer::supported_backends(&self)` через `cfg!(feature = ...)` (для UI/мастера) и в `is_system_dark()` (опрос `gsettings`/`dbus-send` только под `#[cfg(all(feature = "de", target_os = "linux"))]`, иначе возвращается `true`).
 
 ---
 

@@ -76,7 +76,7 @@ src/
 ├── config/                   # XDG filesystem paths and application configuration (always compiled)
 │   ├── mod.rs                # Public config re-exports
 │   ├── paths.rs              # AppPaths: XDG dirs (presets/, repos/, registry_cache/, installed.toml) and ~ expansion
-│   ├── settings/             # AppConfig schema (v4), validate(), v1..v3 -> v4 migrations (`mod.rs`), commented TOML (`toml.rs`)
+│   ├── settings/             # AppConfig schema (v5), validate(), v1..v4 -> v5 migrations (`mod.rs`), commented TOML (`toml.rs`)
 │   └── state.rs              # AppStateCache persistence (~/.local/state/termonet/state.toml; CacheSource::Preset, engine options & last_seed_candidates)
 ├── core/                     # Pure domain: color types, quantization, palette math, and presets (always compiled)
 │   ├── mod.rs                # Core module re-exports (gates `image` on `images`)
@@ -335,17 +335,17 @@ flowchart TD
   - `Step::Apply (3)` (`src/tui/views/apply.rs`): Active theme summary (source, mode, variant/contrast, pending file writes with indented `extra_targets`, and enabled detached hooks). Pressing `Enter` commits changes to disk, updates `state.toml` (including `last_seed_candidates`), and launches enabled reload hooks in detached background threads (`spawn_reload_hook_detached()`).
 - **Global `ActiveModal` Overlay Stack (`src/tui/views/modals.rs`)**: Rendered globally over **both** main workspaces and the First-Run Wizard (`views::render_active_modal(frame, total_area, &state)`):
   - `ActiveModal::SourcePicker(SourcePickerState)` & `ActiveModal::VariantPicker(VariantPickerState)`: Capture a `PalettePreviewSnapshot` on open. Navigating with `↑`/`↓` (`k`/`j`) live-previews the preset or Material 3 variant immediately across the UI; `Enter` commits and saves to `config.toml`; `Esc` restores the exact `PalettePreviewSnapshot` with **zero disk writes**.
-  - `ActiveModal::Settings(SettingsModalState)` (`s` / `F2`, `src/tui/app/settings_modal.rs`): Compact 6-row modal for non-duplicated system settings (`Language`, `Header Font`, `Display Server`, `Wallpaper Backend`, `Backups`, `Auto-update rules`) plus row 6 (`Run Initial Setup Wizard…`) to launch the full onboarding wizard when needed.
+  - `ActiveModal::Settings(SettingsModalState)` (`s` / `F2`, `src/tui/app/settings_modal.rs`): Compact 7-row modal for non-duplicated system settings (`Language`, `Header Font`, `Holiday Effects`, `Display Server`, `Wallpaper Backend`, `Backups`, `Auto-update rules`) plus row 7 (`Run Initial Setup Wizard…`) to launch the full onboarding wizard when needed.
   - `ActiveModal::WallpaperInput(WallpaperInputState)`: Manual wallpaper path or HEX seed (`#385e72`, `0x...`, `abc`) prompt.
   - `ActiveModal::Confirm(ConfirmModalState)`: Registry install/update/remove confirmation modal (works over both `Step::Apps` and `WizardStep::Finish`; Yellow hooks default focus to **Cancel**).
   - `ActiveModal::Help` (`?`): Scroll-free keyboard shortcuts reference overlay.
 - **Global Chrome (`src/tui/mod.rs`)**:
   - **1-Line Status / Toast Bar (`render_status_bar`)**: Conditionally reserves 1 row directly beneath the header whenever `status_message` or `registry_notice` is active (`✔` info, `✗` error, `⚠` registry notice).
   - **80-Col Width-Budgeted Footer (`render_footer`)**: Priority-ordered contextual key hints that drop lower-priority items cleanly when terminal width shrinks so hints never wrap or clip awkwardly.
-- **`is_wizard` & `wizard_step` (First-Run Setup Wizard)**: Reserved for initial onboarding (missing `config.toml`, `-i`/`--wizard`, or explicit launch from `Settings` row 6): `WizardStep::{Language, Appearance, Environment (ServerAndBackend / Monitors), Programs, Finish}`.
+- **`is_wizard` & `wizard_step` (First-Run Setup Wizard)**: Reserved for initial onboarding (missing `config.toml`, `-i`/`--wizard`, or explicit launch from `Settings` row 7): `WizardStep::{Language, Appearance, Environment (ServerAndBackend / Monitors), Programs, Finish}`.
 - **`TerminalGuard` (RAII & Panic Safety)**: `TerminalGuard::new()` installs a process-wide panic hook scoped by `TERMINAL_ACTIVE` (`AtomicBool`) and `Drop` invokes `restore_terminal_best_effort()` on early returns or panics.
 - **Unified TUI Interaction & Persistence Contract**:
-  - **Immediate `save_config_target()`**: `Mode` and `Contrast` in `1. Theme`, confirmed `SourcePicker`/`VariantPicker` selections, manual wallpaper file path entry, `r` wallpaper auto-detect, all 6 setting rows (`0..=5`) in `SettingsModal`, and registry install/remove commits persist to `config.toml` immediately.
+  - **Immediate `save_config_target()`**: `Mode` and `Contrast` in `1. Theme`, confirmed `SourcePicker`/`VariantPicker` selections, manual wallpaper file path entry, `r` wallpaper auto-detect, all 7 setting rows (`0..=6`) in `SettingsModal`, and registry install/remove commits persist to `config.toml` immediately.
   - **Persisted on `4. Apply` (`apply_theme()`)**: `Monitor` cycling (`primary_monitor`) and `3. Apps` program enable/disable toggles (`enabled_programs`) are persisted when applying the theme.
   - **Session-only in memory**: `3. Apps` reload hook toggle (`x`, `ProgramItem::hook_enabled`) affects the current session's apply batch without mutating `config.toml`.
   - **Lossless live-preview rollback**: Opening `SourcePicker` or `VariantPicker` snapshots palette/source/session state into `PalettePreviewSnapshot`; pressing `Esc` restores every field verbatim without touching `config.toml`.
@@ -681,7 +681,7 @@ Termonet adheres strictly to the FreeDesktop XDG Base Directory Specification vi
 | Directory / File | Standard Linux Location | Purpose |
 | :--- | :--- | :--- |
 | **Config Directory** | `~/.config/termonet/` | Base directory for user configuration and overrides |
-| **Config File** | `~/.config/termonet/config.toml` | Main user configuration (Schema v4) |
+| **Config File** | `~/.config/termonet/config.toml` | Main user configuration (Schema v5) |
 | **Presets Directory** | `~/.config/termonet/presets/` | Custom local dual-mode TOML color presets (`AppPaths::presets_dir()`) |
 | **Repos Directory** | `~/.config/termonet/repos/` | Repository source definitions (`official.toml` + custom `*.toml`) |
 | **Templates Directory** | `~/.config/termonet/templates/` | Installed or custom MiniJinja templates (`*.tmpl`) |
@@ -730,7 +730,7 @@ pub struct AppConfig {
 - Minimal custom user configs without the `# Termonet Configuration` header are left untouched (`needs_migration()` returns `false`).
 
 #### Schema Stability Invariant Across Feature Flags:
-- `AppConfig` and every configuration enum (`Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend`) are **unconditionally compiled** regardless of active Cargo features.
+- `AppConfig` and every configuration enum (`Language`, `TuiTheme`, `FontMode`, `HolidayMode`, `DisplayServer`, `WallpaperBackend`, `SchemeVariant`) are **unconditionally compiled** regardless of active Cargo features.
 - A `~/.config/termonet/config.toml` referencing any backend (e.g. `wallpaper_backend = "swww"`, `"kde"`, or `"feh"`) must always parse and serialize cleanly even under `--no-default-features`.
 - Compile-time feature filtering happens solely in `DisplayServer::supported_backends(&self)` (using `cfg!(feature = ...)`) for UI/wizard choices and in `is_system_dark()` (probing `gsettings` / `dbus-send` only under `#[cfg(all(feature = "de", target_os = "linux"))]`, defaulting to `true` when `de` is disabled).
 
