@@ -37,9 +37,7 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
             needs_redraw = true;
         }
         if state.is_atmosphere_active()
-            && state
-                .atmosphere
-                .advance_if_due(std::time::Instant::now())
+            && state.atmosphere.advance_if_due(std::time::Instant::now())
         {
             needs_redraw = true;
         }

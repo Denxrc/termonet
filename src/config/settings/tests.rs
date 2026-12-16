@@ -491,7 +491,10 @@ fn test_holiday_mode_toml_roundtrip_and_invalid_value() {
     let toml_text = forced.to_commented_toml();
     assert!(toml_text.contains("holiday_mode = \"new-year\""));
     let reparsed: AppConfig = ::toml::from_str(&toml_text).expect("round-trip TOML");
-    assert_eq!(reparsed.holiday_mode, HolidayMode::Forced(HolidayId::NewYear));
+    assert_eq!(
+        reparsed.holiday_mode,
+        HolidayMode::Forced(HolidayId::NewYear)
+    );
 
     let err = ::toml::from_str::<AppConfig>("holiday_mode = \"halloween-party\"")
         .expect_err("invalid holiday_mode must fail");

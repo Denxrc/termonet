@@ -66,7 +66,11 @@ fn test_holiday_env_override_and_resolution_precedence() {
         Some(HolidayId::NewYear)
     );
     assert_eq!(
-        resolve_active_holiday(HolidayMode::Forced(HolidayId::NewYear), Some("off"), in_season),
+        resolve_active_holiday(
+            HolidayMode::Forced(HolidayId::NewYear),
+            Some("off"),
+            in_season
+        ),
         None
     );
 
@@ -76,7 +80,11 @@ fn test_holiday_env_override_and_resolution_precedence() {
         Some(HolidayId::NewYear)
     );
     assert_eq!(
-        resolve_active_holiday(HolidayMode::Forced(HolidayId::NewYear), Some("   "), off_season),
+        resolve_active_holiday(
+            HolidayMode::Forced(HolidayId::NewYear),
+            Some("   "),
+            off_season
+        ),
         Some(HolidayId::NewYear)
     );
     assert_eq!(

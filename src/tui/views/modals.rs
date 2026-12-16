@@ -218,7 +218,11 @@ fn render_source_picker_modal(
                     body_lines.push(Line::from(vec![
                         Span::raw("  "),
                         Span::styled(
-                            format!("{}: {}", t.modal_source_sec_seasonal, t.holiday_name(holiday)),
+                            format!(
+                                "{}: {}",
+                                t.modal_source_sec_seasonal,
+                                t.holiday_name(holiday)
+                            ),
                             Style::default()
                                 .fg(primary_color)
                                 .add_modifier(Modifier::BOLD),
@@ -538,8 +542,8 @@ fn render_settings_modal(
     };
     let holiday_val = match state.config.holiday_mode {
         crate::core::HolidayMode::Auto => {
-            if let Some(id) =
-                crate::core::holiday::current_local_date().and_then(crate::core::holiday::holiday_for_date)
+            if let Some(id) = crate::core::holiday::current_local_date()
+                .and_then(crate::core::holiday::holiday_for_date)
             {
                 format!("{} ({})", t.settings_val_auto, t.holiday_name(id))
             } else {
@@ -566,13 +570,28 @@ fn render_settings_modal(
     };
 
     let rows: [(&'static str, std::borrow::Cow<'_, str>); 7] = [
-        (t.settings_row_language, std::borrow::Cow::Borrowed(lang_val)),
+        (
+            t.settings_row_language,
+            std::borrow::Cow::Borrowed(lang_val),
+        ),
         (t.settings_row_font, std::borrow::Cow::Borrowed(font_val)),
         (t.settings_row_holiday, std::borrow::Cow::Owned(holiday_val)),
-        (t.settings_row_server, std::borrow::Cow::Borrowed(server_val)),
-        (t.settings_row_backend, std::borrow::Cow::Borrowed(backend_val)),
-        (t.settings_row_backups, std::borrow::Cow::Borrowed(backups_val)),
-        (t.settings_row_auto_update, std::borrow::Cow::Borrowed(auto_update_val)),
+        (
+            t.settings_row_server,
+            std::borrow::Cow::Borrowed(server_val),
+        ),
+        (
+            t.settings_row_backend,
+            std::borrow::Cow::Borrowed(backend_val),
+        ),
+        (
+            t.settings_row_backups,
+            std::borrow::Cow::Borrowed(backups_val),
+        ),
+        (
+            t.settings_row_auto_update,
+            std::borrow::Cow::Borrowed(auto_update_val),
+        ),
     ];
 
     let label_width = rows

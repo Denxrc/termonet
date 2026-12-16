@@ -907,7 +907,12 @@ const BUILTIN_SPECS: &[BuiltinPresetSpec] = &[
         id: "winter-frost",
         name: "Winter Frost",
         description: "Crisp arctic midnight & glacial cyan palette (Polar Frost / Snow Crystal)",
-        aliases: &["frost", "winter_frost", "winter-frost-dark", "winter-frost-light"],
+        aliases: &[
+            "frost",
+            "winter_frost",
+            "winter-frost-dark",
+            "winter-frost-light",
+        ],
         holiday: Some(HolidayId::NewYear),
         build: build_winter_frost,
     },

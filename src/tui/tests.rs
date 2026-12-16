@@ -3991,7 +3991,10 @@ fn test_settings_modal_cycles_holiday_mode_updates_active_holiday_and_persists()
 
     // Forward: Auto -> Forced(NewYear)
     state.handle_key(KeyEvent::from(KeyCode::Enter));
-    assert_eq!(state.config.holiday_mode, HolidayMode::Forced(HolidayId::NewYear));
+    assert_eq!(
+        state.config.holiday_mode,
+        HolidayMode::Forced(HolidayId::NewYear)
+    );
     assert_eq!(state.active_holiday, Some(HolidayId::NewYear));
     assert!(state.is_atmosphere_active());
     assert_eq!(
@@ -4012,7 +4015,10 @@ fn test_settings_modal_cycles_holiday_mode_updates_active_holiday_and_persists()
 
         // Reverse: Off -> Forced(NewYear) -> Auto
         state.handle_key(KeyEvent::from(KeyCode::Left));
-        assert_eq!(state.config.holiday_mode, HolidayMode::Forced(HolidayId::NewYear));
+        assert_eq!(
+            state.config.holiday_mode,
+            HolidayMode::Forced(HolidayId::NewYear)
+        );
         assert_eq!(state.active_holiday, Some(HolidayId::NewYear));
         state.handle_key(KeyEvent::from(KeyCode::Left));
         assert_eq!(state.config.holiday_mode, HolidayMode::Auto);
