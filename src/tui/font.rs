@@ -70,6 +70,12 @@ impl PixelFont {
         lines
     }
 
+    /// Returns the display column width of the cached 3-line "TERMONET" banner.
+    #[must_use]
+    pub fn termonet_banner_width() -> u16 {
+        u16::try_from(TERMONET_BANNER[0].chars().count()).unwrap_or(u16::MAX)
+    }
+
     /// Returns the pre-rendered, cached 3-line banner for "TERMONET".
     /// Eliminates all per-frame glyph bitmask rendering and String allocations in the TUI render loop.
     #[must_use]

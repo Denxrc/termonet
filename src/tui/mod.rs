@@ -1,6 +1,7 @@
 //! Terminal User Interface (TUI) components and event loop.
 
 pub mod app;
+pub mod atmosphere;
 pub mod font;
 pub mod terminal;
 pub mod views;
@@ -33,6 +34,13 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
             needs_redraw = true;
         }
         if state.tick_status_expiry() {
+            needs_redraw = true;
+        }
+        if state.is_atmosphere_active()
+            && state
+                .atmosphere
+                .advance_if_due(std::time::Instant::now())
+        {
             needs_redraw = true;
         }
 
@@ -95,11 +103,23 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
             state.trigger_scheduled_startup_auto_update();
         }
 
-        // Event-driven polling (tighter while background worker is in flight)
-        let poll_ms = if state.has_active_background_task() {
+        // Event-driven polling (tighter while background worker or active holiday animation is in flight)
+        let base_poll_ms = if state.has_active_background_task() {
             80
         } else {
             250
+        };
+        let poll_ms = if state.is_atmosphere_active() {
+            let rem_ms = u64::try_from(
+                state
+                    .atmosphere
+                    .remaining_until_next_tick(std::time::Instant::now())
+                    .as_millis(),
+            )
+            .unwrap_or(base_poll_ms);
+            base_poll_ms.min(rem_ms.max(16))
+        } else {
+            base_poll_ms
         };
         if event::poll(Duration::from_millis(poll_ms))? {
             match event::read()? {

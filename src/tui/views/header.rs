@@ -5,11 +5,12 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::Paragraph,
 };
 
 use crate::i18n::get_translations;
 use crate::tui::app::{AppState, Step};
+use crate::tui::atmosphere;
 use crate::tui::font::PixelFont;
 
 /// Renders the top header bar including logo and clean step indicators.
@@ -33,7 +34,7 @@ pub fn render_header(frame: &mut Frame, area: Rect, state: &AppState) {
             ])
             .split(area);
 
-        // 1. Pixel Logo (cached static banner)
+        // 1. Pixel Logo (cached static banner) + optional holiday margin snow/badge
         let pixel_lines = PixelFont::termonet_banner(
             Style::default()
                 .fg(primary_color)
@@ -41,6 +42,17 @@ pub fn render_header(frame: &mut Frame, area: Rect, state: &AppState) {
         );
         let logo_paragraph = Paragraph::new(pixel_lines.as_slice()).alignment(Alignment::Center);
         frame.render_widget(logo_paragraph, chunks[0]);
+        if state.is_atmosphere_active()
+            && let Some(holiday) = state.active_holiday
+        {
+            atmosphere::render_pixel_header_atmosphere(
+                frame,
+                chunks[0],
+                PixelFont::termonet_banner_width(),
+                holiday,
+                state,
+            );
+        }
 
         // 2. Navigation Tabs
         render_step_tabs(frame, chunks[1], state, t, primary_color, secondary_color);
@@ -54,12 +66,18 @@ pub fn render_header(frame: &mut Frame, area: Rect, state: &AppState) {
             ])
             .split(area);
 
-        let compact_title = Line::from(vec![Span::styled(
-            "TERMONET",
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        )]);
+        let compact_title = if state.is_atmosphere_active()
+            && let Some(holiday) = state.active_holiday
+        {
+            atmosphere::render_compact_holiday_title(chunks[0], holiday, state)
+        } else {
+            Line::from(vec![Span::styled(
+                "TERMONET",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            )])
+        };
         frame.render_widget(
             Paragraph::new(compact_title).alignment(Alignment::Center),
             chunks[0],
@@ -77,6 +95,15 @@ fn render_step_tabs(
     primary_color: Color,
     secondary_color: Color,
 ) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Length(1)])
+        .split(area);
+
     let steps = [
         (Step::Theme, t.tab_theme),
         (Step::Preview, t.tab_preview),
@@ -105,13 +132,7 @@ fn render_step_tabs(
         }
     }
 
-    let tabs_paragraph = Paragraph::new(Line::from(tab_spans))
-        .alignment(Alignment::Center)
-        .block(
-            Block::default()
-                .borders(Borders::BOTTOM)
-                .border_style(Style::default().fg(state.text_dim())),
-        );
-
-    frame.render_widget(tabs_paragraph, area);
+    let tabs_paragraph = Paragraph::new(Line::from(tab_spans)).alignment(Alignment::Center);
+    frame.render_widget(tabs_paragraph, chunks[0]);
+    atmosphere::render_header_separator(frame, chunks[1], state);
 }

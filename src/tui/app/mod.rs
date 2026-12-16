@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use crate::config::{AppConfig, Language};
-use crate::core::GeneratedPalette;
+use crate::core::{GeneratedPalette, HolidayId};
 use crate::error::Result;
 use crate::i18n::get_translations;
 use crate::registry::CatalogStatus;
@@ -40,6 +40,8 @@ pub struct AppState {
     pub is_running: bool,
     pub config: AppConfig,
     pub resolved_is_dark: bool,
+    pub active_holiday: Option<HolidayId>,
+    pub atmosphere: crate::tui::atmosphere::AtmosphereState,
     pub palette: Option<GeneratedPalette>,
     pub wallpaper_path: Option<String>,
     pub custom_seed_color: Option<crate::core::RgbColor>,
@@ -196,12 +198,15 @@ impl AppState {
         wizard_state: Option<WizardState>,
     ) -> Self {
         let resolved_is_dark = config.tui_theme.is_dark();
+        let active_holiday = crate::core::holiday::active_holiday(config.holiday_mode);
 
         Self {
             current_step: Step::Theme,
             is_running: true,
             config,
             resolved_is_dark,
+            active_holiday,
+            atmosphere: crate::tui::atmosphere::AtmosphereState::new(),
             palette: None,
             wallpaper_path: None,
             custom_seed_color: None,
@@ -277,6 +282,20 @@ impl AppState {
     /// Re-evaluates cached dark/light state from the current `tui_theme` setting.
     pub fn refresh_theme_mode(&mut self) {
         self.resolved_is_dark = self.config.tui_theme.is_dark();
+    }
+
+    /// Re-evaluates the active runtime holiday from `config.holiday_mode` and `TERMONET_HOLIDAY`.
+    pub fn refresh_active_holiday(&mut self) {
+        self.active_holiday = crate::core::holiday::active_holiday(self.config.holiday_mode);
+        if self.active_holiday.is_none() {
+            self.atmosphere.reset(std::time::Instant::now());
+        }
+    }
+
+    /// Returns `true` when TUI header holiday animations are currently active.
+    #[must_use]
+    pub const fn is_atmosphere_active(&self) -> bool {
+        self.active_holiday.is_some() && !self.is_wizard
     }
 
     pub(super) fn set_status(&mut self, msg: String, is_error: bool) {
