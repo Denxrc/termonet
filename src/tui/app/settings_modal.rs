@@ -7,7 +7,7 @@ use crate::i18n::get_translations;
 
 use super::{ActiveModal, AppState, SettingsModalState};
 
-const SETTINGS_MAX_ROW: usize = 6;
+const SETTINGS_MAX_ROW: usize = 7;
 
 impl AppState {
     /// Opens the compact system settings modal overlay.
@@ -77,6 +77,15 @@ impl AppState {
                         changed = true;
                     }
                     2 => {
+                        self.config.holiday_mode = if forward {
+                            self.config.holiday_mode.cycle_next()
+                        } else {
+                            self.config.holiday_mode.cycle_prev()
+                        };
+                        self.refresh_active_holiday();
+                        changed = true;
+                    }
+                    3 => {
                         self.config.display_server = match self.config.display_server {
                             DisplayServer::Wayland => DisplayServer::X11,
                             DisplayServer::X11 => DisplayServer::Wayland,
@@ -90,7 +99,7 @@ impl AppState {
                         }
                         changed = true;
                     }
-                    3 => {
+                    4 => {
                         let supported = self.config.display_server.supported_backends();
                         if !supported.is_empty() {
                             let cur_idx = supported
@@ -110,12 +119,12 @@ impl AppState {
                             }
                         }
                     }
-                    4 => {
+                    5 => {
                         self.config.create_backups = !self.effective_create_backups();
                         self.session_create_backups = None;
                         changed = true;
                     }
-                    5 => {
+                    6 => {
                         self.config.auto_update_rules = !self.config.auto_update_rules;
                         changed = true;
                     }

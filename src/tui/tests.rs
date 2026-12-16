@@ -3133,7 +3133,20 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     ));
     assert_eq!(state.config.font_mode, FontMode::Standard);
 
-    // Row 2: DisplayServer Wayland -> X11
+    // Row 2: HolidayEffects Auto -> Forced(NewYear) -> Off -> Auto
+    assert_eq!(state.config.holiday_mode, crate::core::HolidayMode::Auto);
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Down,
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Right,
+    ));
+    assert_eq!(
+        state.config.holiday_mode,
+        crate::core::HolidayMode::Forced(crate::core::HolidayId::NewYear)
+    );
+
+    // Row 3: DisplayServer Wayland -> X11
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
     ));
@@ -3142,7 +3155,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     ));
     assert_eq!(state.config.display_server, DisplayServer::X11);
 
-    // Row 3: WallpaperBackend cycles within supported X11 backends
+    // Row 4: WallpaperBackend cycles within supported X11 backends
     let x11_backends = DisplayServer::X11.supported_backends();
     let backend_before = state.config.wallpaper_backend;
     state.handle_key(crossterm::event::KeyEvent::from(
@@ -3157,7 +3170,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
         assert_eq!(state.config.wallpaper_backend, backend_before);
     }
 
-    // Row 4: CreateBackups starts with config=false + session=Some(true) (displayed as On).
+    // Row 5: CreateBackups starts with config=false + session=Some(true) (displayed as On).
     // First toggle flips visible On -> Off (config=false, session=None);
     // second toggle flips Off -> On (config=true, persisted on disk).
     state.handle_key(crossterm::event::KeyEvent::from(
@@ -3177,7 +3190,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     assert!(state.session_create_backups.is_none());
     assert!(state.effective_create_backups());
 
-    // Row 5: AutoUpdateRules false -> true
+    // Row 6: AutoUpdateRules false -> true
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
     ));
@@ -3189,12 +3202,16 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     let saved = AppConfig::load_from_path(&cfg_path).unwrap();
     assert_eq!(saved.language, Language::Ru);
     assert_eq!(saved.font_mode, FontMode::Standard);
+    assert_eq!(
+        saved.holiday_mode,
+        crate::core::HolidayMode::Forced(crate::core::HolidayId::NewYear)
+    );
     assert_eq!(saved.display_server, DisplayServer::X11);
     assert_eq!(saved.wallpaper_backend, state.config.wallpaper_backend);
     assert!(saved.create_backups);
     assert!(saved.auto_update_rules);
 
-    // Row 6: Run Initial Setup Wizard…
+    // Row 7: Run Initial Setup Wizard…
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
     ));
@@ -3931,4 +3948,200 @@ fn test_phase3_tui_polish_input_guards_source_picker_available_details_and_help_
         .collect();
     assert!(help_text.contains("Tab / m"));
     assert!(help_text.contains(t.help_theme_quick_monitor));
+}
+
+#[test]
+fn test_settings_modal_cycles_holiday_mode_updates_active_holiday_and_persists() {
+    use crate::config::Language;
+    use crate::core::{HolidayId, HolidayMode};
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_tui_holiday_settings_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let mut state = AppState::new(AppConfig {
+        language: Language::En,
+        holiday_mode: HolidayMode::Auto,
+        ..Default::default()
+    });
+    state.custom_config_path = Some(cfg_path.clone());
+    state.active_holiday = None;
+
+    state.open_settings();
+    state.handle_key(KeyEvent::from(KeyCode::Down));
+    state.handle_key(KeyEvent::from(KeyCode::Down));
+
+    // Render settings modal before cycling
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| views::render_active_modal(f, f.area(), &state))
+        .unwrap();
+    let rendered: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(rendered.contains("Holiday Effects"));
+
+    // Forward: Auto -> Forced(NewYear)
+    state.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(state.config.holiday_mode, HolidayMode::Forced(HolidayId::NewYear));
+    assert_eq!(state.active_holiday, Some(HolidayId::NewYear));
+    assert!(state.is_atmosphere_active());
+    assert_eq!(
+        AppConfig::load_from_path(&cfg_path).unwrap().holiday_mode,
+        HolidayMode::Forced(HolidayId::NewYear)
+    );
+
+    // Forward: Forced(NewYear) -> Off (if TERMONET_HOLIDAY isn't forcing)
+    if std::env::var_os("TERMONET_HOLIDAY").is_none() {
+        state.handle_key(KeyEvent::from(KeyCode::Right));
+        assert_eq!(state.config.holiday_mode, HolidayMode::Off);
+        assert_eq!(state.active_holiday, None);
+        assert!(!state.is_atmosphere_active());
+        assert_eq!(
+            AppConfig::load_from_path(&cfg_path).unwrap().holiday_mode,
+            HolidayMode::Off
+        );
+
+        // Reverse: Off -> Forced(NewYear) -> Auto
+        state.handle_key(KeyEvent::from(KeyCode::Left));
+        assert_eq!(state.config.holiday_mode, HolidayMode::Forced(HolidayId::NewYear));
+        assert_eq!(state.active_holiday, Some(HolidayId::NewYear));
+        state.handle_key(KeyEvent::from(KeyCode::Left));
+        assert_eq!(state.config.holiday_mode, HolidayMode::Auto);
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_source_picker_seasonal_grouping_badge_rollback_and_local_override() {
+    use crate::config::Language;
+    use crate::core::HolidayId;
+    use crate::tui::app::SourcePickerItem;
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_tui_seasonal_picker_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    let mut state = AppState::new(AppConfig {
+        language: Language::Ru,
+        ..Default::default()
+    });
+    state.custom_config_path = Some(temp_dir.join("config.toml"));
+    state.custom_presets_dir = Some(presets_dir.clone());
+    state.palette = Some(GeneratedPalette::from_seed_color(
+        material_colors::color::Rgb::new(0x42, 0x85, 0xf4),
+    ));
+    state.active_holiday = Some(HolidayId::NewYear);
+
+    // 1. Seasonal grouping places New Year presets first alphabetically
+    state.open_source_picker();
+    let preset_ids: Vec<String> = match state.active_modal {
+        Some(ActiveModal::SourcePicker(ref sp)) => sp
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SourcePickerItem::Preset { info, .. } => Some(info.id.clone()),
+                _ => None,
+            })
+            .collect(),
+        other => panic!("expected SourcePicker, got {other:?}"),
+    };
+    assert_eq!(preset_ids.len(), 13);
+    assert_eq!(
+        &preset_ids[0..3],
+        &["midnight-spark", "spruce-gold", "winter-frost"]
+    );
+
+    // Render at 80x24 and narrow 40x12 without panics or border corruption
+    for (w, h) in [(80u16, 24u16), (40, 12)] {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| views::render_active_modal(f, f.area(), &state))
+            .unwrap();
+        let text: String = term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        if w >= 80 {
+            assert!(text.contains("Праздничные: Новый год"));
+            assert!(text.contains("[*]"));
+        }
+    }
+
+    // Move to first seasonal preset (triggers live preview), then Esc rollback
+    let orig_palette = state.palette.clone();
+    while !matches!(
+        state.active_modal.as_ref().and_then(|m| match m {
+            ActiveModal::SourcePicker(sp) => sp.items.get(sp.selected_idx),
+            _ => None,
+        }),
+        Some(SourcePickerItem::Preset { .. })
+    ) {
+        state.handle_key(KeyEvent::from(KeyCode::Down));
+    }
+    assert_eq!(state.active_preset.as_deref(), Some("midnight-spark"));
+    state.handle_key(KeyEvent::from(KeyCode::Esc));
+    assert!(state.active_modal.is_none());
+    assert_eq!(state.active_preset, None);
+    assert_eq!(state.palette, orig_palette);
+    assert!(!temp_dir.join("config.toml").exists());
+
+    // 2. Local override shadows built-in winter-frost -> moves out of seasonal section with no duplicate
+    std::fs::write(
+        presets_dir.join("winter-frost.toml"),
+        "version = 1\nname = \"Custom Frost\"\nseed = \"#5588cc\"\n",
+    )
+    .unwrap();
+    state.open_source_picker();
+    let shadowed_ids: Vec<String> = match state.active_modal {
+        Some(ActiveModal::SourcePicker(ref sp)) => sp
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SourcePickerItem::Preset { info, .. } => Some(info.id.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => unreachable!(),
+    };
+    assert_eq!(shadowed_ids.len(), 13);
+    assert_eq!(&shadowed_ids[0..2], &["midnight-spark", "spruce-gold"]);
+    assert!(shadowed_ids[2..].contains(&"winter-frost".to_string()));
+    state.handle_key(KeyEvent::from(KeyCode::Esc));
+
+    // 3. When active_holiday is None, all 13 presets are strictly alphabetical in one section
+    state.active_holiday = None;
+    state.open_source_picker();
+    let plain_ids: Vec<String> = match state.active_modal {
+        Some(ActiveModal::SourcePicker(ref sp)) => sp
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                SourcePickerItem::Preset { info, .. } => Some(info.id.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => unreachable!(),
+    };
+    let mut expected_sorted = plain_ids.clone();
+    expected_sorted.sort();
+    assert_eq!(plain_ids, expected_sorted);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

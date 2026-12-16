@@ -79,13 +79,21 @@ impl AppState {
         let snapshot = self.capture_preview_snapshot();
         let presets_dir = self.effective_presets_dir();
         let (presets, warnings) = list_presets_from(presets_dir.as_deref());
+        let ordered_presets: Vec<_> = if let Some(active_id) = self.active_holiday {
+            let (seasonal, regular): (Vec<_>, Vec<_>) = presets
+                .into_iter()
+                .partition(|preset| preset.holiday == Some(active_id));
+            seasonal.into_iter().chain(regular).collect()
+        } else {
+            presets
+        };
 
-        let mut items = Vec::with_capacity(presets.len() + 2);
+        let mut items = Vec::with_capacity(ordered_presets.len() + 2);
         #[cfg(feature = "wallpaper")]
         items.push(SourcePickerItem::AutoDetectWallpaper);
         items.push(SourcePickerItem::ManualWallpaperOrHex);
         let is_dark = self.is_dark_mode();
-        for preset in presets {
+        for preset in ordered_presets {
             let resolved_opt = resolve_preset_from(&preset.id, presets_dir.as_deref()).ok();
             let swatches = resolved_opt
                 .as_ref()

@@ -96,11 +96,14 @@ fn preset_concise_subtitle<'a>(id: &str, description: &'a str) -> &'a str {
         "everforest" => "Dark / Light",
         "gruvbox" => "Dark / Light",
         "kanagawa" => "Wave / Lotus",
+        "midnight-spark" => "Night / Gold",
         "nord" => "Polar / Snow",
         "one-dark" => "One Dark / Light",
         "rose-pine" => "Main / Dawn",
         "solarized" => "Dark / Light",
+        "spruce-gold" => "Pine / Gold",
         "tokyo-night" => "Night / Day",
+        "winter-frost" => "Polar / Snow",
         _ => description,
     }
 }
@@ -135,13 +138,25 @@ fn render_source_picker_modal(
         .active_scheme()
         .map(|s| Color::from(s.surface_variant));
 
-    let has_presets = picker
-        .items
-        .iter()
-        .any(|item| matches!(item, SourcePickerItem::Preset { .. }));
+    let seasonal_holiday = state.active_holiday.filter(|holiday| {
+        picker.items.iter().any(|item| {
+            matches!(
+                item,
+                SourcePickerItem::Preset { info, .. } if info.holiday == Some(*holiday)
+            )
+        })
+    });
+    let has_regular_presets = picker.items.iter().any(|item| {
+        matches!(
+            item,
+            SourcePickerItem::Preset { info, .. }
+                if seasonal_holiday.is_none_or(|holiday| info.holiday != Some(holiday))
+        )
+    });
     let estimated_rows = picker.items.len()
         + 1
-        + if has_presets { 2 } else { 0 }
+        + if seasonal_holiday.is_some() { 2 } else { 0 }
+        + if has_regular_presets { 2 } else { 0 }
         + if picker.warnings.is_empty() {
             0
         } else {
@@ -180,6 +195,7 @@ fn render_source_picker_modal(
     let inner_width = usize::from(inner_area.width);
     let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(estimated_rows);
     let mut cursor_row: u16 = 0;
+    let mut in_seasonal_section = false;
     let mut in_presets_section = false;
 
     body_lines.push(Line::from(vec![
@@ -193,19 +209,35 @@ fn render_source_picker_modal(
     ]));
 
     for (idx, item) in picker.items.iter().enumerate() {
-        let is_preset = matches!(item, SourcePickerItem::Preset { .. });
-        if is_preset && !in_presets_section {
-            in_presets_section = true;
-            body_lines.push(Line::raw(""));
-            body_lines.push(Line::from(vec![
-                Span::raw("  "),
-                Span::styled(
-                    t.modal_source_sec_presets,
-                    Style::default()
-                        .fg(secondary_color)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ]));
+        if let SourcePickerItem::Preset { info, .. } = item {
+            let is_seasonal = seasonal_holiday.is_some_and(|h| info.holiday == Some(h));
+            if is_seasonal && !in_seasonal_section {
+                in_seasonal_section = true;
+                if let Some(holiday) = seasonal_holiday {
+                    body_lines.push(Line::raw(""));
+                    body_lines.push(Line::from(vec![
+                        Span::raw("  "),
+                        Span::styled(
+                            format!("{}: {}", t.modal_source_sec_seasonal, t.holiday_name(holiday)),
+                            Style::default()
+                                .fg(primary_color)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    ]));
+                }
+            } else if !is_seasonal && !in_presets_section {
+                in_presets_section = true;
+                body_lines.push(Line::raw(""));
+                body_lines.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(
+                        t.modal_source_sec_presets,
+                        Style::default()
+                            .fg(secondary_color)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                ]));
+            }
         }
 
         let is_selected = idx == picker.selected_idx;
@@ -314,6 +346,14 @@ fn render_source_picker_modal(
 
                 // Track exact character columns used so the subtitle never overflows `inner_width`.
                 let mut used_cols = 3 + 8 + 1 + max_preset_name + 1 + origin_badge.chars().count();
+                if seasonal_holiday.is_some_and(|h| info.holiday == Some(h)) {
+                    spans.push(Span::styled(" ", with_bg(Style::default())));
+                    spans.push(Span::styled(
+                        t.preset_badge_holiday,
+                        with_bg(Style::default().fg(primary_color)),
+                    ));
+                    used_cols += 1 + t.preset_badge_holiday.chars().count();
+                }
                 if is_active {
                     spans.push(Span::styled(
                         t.modal_source_active_tag,
@@ -496,6 +536,19 @@ fn render_settings_modal(
         FontMode::Pixel => t.val_pixel_font,
         FontMode::Standard => t.val_standard_font,
     };
+    let holiday_val = match state.config.holiday_mode {
+        crate::core::HolidayMode::Auto => {
+            if let Some(id) =
+                crate::core::holiday::current_local_date().and_then(crate::core::holiday::holiday_for_date)
+            {
+                format!("{} ({})", t.settings_val_auto, t.holiday_name(id))
+            } else {
+                t.settings_val_auto.to_string()
+            }
+        }
+        crate::core::HolidayMode::Off => t.settings_val_off.to_string(),
+        crate::core::HolidayMode::Forced(id) => t.holiday_name(id).to_string(),
+    };
     let server_val = match state.config.display_server {
         DisplayServer::Wayland => "Wayland",
         DisplayServer::X11 => "X11",
@@ -512,13 +565,14 @@ fn render_settings_modal(
         t.settings_val_off
     };
 
-    let rows: [(&'static str, &'static str); 6] = [
-        (t.settings_row_language, lang_val),
-        (t.settings_row_font, font_val),
-        (t.settings_row_server, server_val),
-        (t.settings_row_backend, backend_val),
-        (t.settings_row_backups, backups_val),
-        (t.settings_row_auto_update, auto_update_val),
+    let rows: [(&'static str, std::borrow::Cow<'_, str>); 7] = [
+        (t.settings_row_language, std::borrow::Cow::Borrowed(lang_val)),
+        (t.settings_row_font, std::borrow::Cow::Borrowed(font_val)),
+        (t.settings_row_holiday, std::borrow::Cow::Owned(holiday_val)),
+        (t.settings_row_server, std::borrow::Cow::Borrowed(server_val)),
+        (t.settings_row_backend, std::borrow::Cow::Borrowed(backend_val)),
+        (t.settings_row_backups, std::borrow::Cow::Borrowed(backups_val)),
+        (t.settings_row_auto_update, std::borrow::Cow::Borrowed(auto_update_val)),
     ];
 
     let label_width = rows
@@ -528,7 +582,7 @@ fn render_settings_modal(
         .unwrap_or(18)
         .min(SPACES.len());
 
-    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(9);
+    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(10);
     let mut cursor_row: u16 = 0;
 
     for (idx, (label, value)) in rows.into_iter().enumerate() {
@@ -578,7 +632,7 @@ fn render_settings_modal(
         Style::default().fg(text_dim),
     )));
 
-    let is_wizard_selected = settings.selected_idx == 6;
+    let is_wizard_selected = settings.selected_idx == 7;
     if is_wizard_selected {
         cursor_row = body_lines.len() as u16;
     }
