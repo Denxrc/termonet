@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::AppPaths;
 use crate::core::presets::{is_preset_clear_keyword, validate_preset_name};
-use crate::core::{PaletteOptions, SchemeVariant};
+use crate::core::{HolidayMode, PaletteOptions, SchemeVariant};
 use crate::error::{Result, TermonetError};
 
 /// Supported interface languages.
@@ -196,7 +196,7 @@ pub enum WallpaperBackend {
 }
 
 /// Current configuration schema version.
-pub(super) const CONFIG_SCHEMA_VERSION: u32 = 4;
+pub(super) const CONFIG_SCHEMA_VERSION: u32 = 5;
 
 fn default_auto_update_rules() -> bool {
     true
@@ -211,6 +211,8 @@ pub struct AppConfig {
     pub tui_theme: TuiTheme,
     #[serde(default)]
     pub font_mode: FontMode,
+    #[serde(default)]
+    pub holiday_mode: HolidayMode,
     #[serde(default)]
     pub display_server: DisplayServer,
     #[serde(default)]
@@ -239,6 +241,7 @@ impl Default for AppConfig {
             language: Language::Ru,
             tui_theme: TuiTheme::Dark,
             font_mode: FontMode::Pixel,
+            holiday_mode: HolidayMode::Auto,
             display_server: DisplayServer::Wayland,
             wallpaper_backend: WallpaperBackend::Auto,
             primary_monitor: None,

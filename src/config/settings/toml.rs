@@ -21,6 +21,7 @@ impl AppConfig {
             FontMode::Pixel => "pixel",
             FontMode::Standard => "standard",
         };
+        let holiday_mode = self.holiday_mode.as_config_str();
         let server = match self.display_server {
             DisplayServer::Wayland => "wayland",
             DisplayServer::X11 => "x11",
@@ -104,6 +105,13 @@ tui_theme = "{theme}"
 #   "pixel"    - 5px bitmap pixel font rendered via Unicode half-blocks (█, ▀, ▄)
 #   "standard" - Compact single-line text header for smaller terminal windows
 font_mode = "{font}"
+
+# Holiday and seasonal TUI atmosphere mode (can also be overridden via TERMONET_HOLIDAY).
+# Allowed options:
+#   "auto"     - Automatically activate during built-in holiday windows (e.g. Dec 15 - Jan 15)
+#   "off"      - Disable all holiday TUI decorations and seasonal highlighting
+#   "new-year" - Always activate New Year seasonal decorations and preset highlights
+holiday_mode = "{holiday_mode}"
 
 # [Desktop Environment]
 # Display server protocol running on your system.

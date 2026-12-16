@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::HolidayId;
 
 #[test]
 fn test_config_serialization_roundtrip() {
@@ -14,6 +15,7 @@ fn test_commented_toml_roundtrip() {
         language: Language::En,
         tui_theme: TuiTheme::Dark,
         font_mode: FontMode::Pixel,
+        holiday_mode: HolidayMode::Auto,
         display_server: DisplayServer::Wayland,
         wallpaper_backend: WallpaperBackend::Swww,
         primary_monitor: Some("DP-1".to_string()),
@@ -97,7 +99,7 @@ enabled_programs = [
     assert!(!parsed.create_backups);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 4"));
+    assert!(upgraded.contains("Schema Version: 5"));
     assert!(upgraded.contains("create_backups = false"));
     assert!(upgraded.contains("auto_update_rules = true"));
     assert!(!upgraded.contains("alacritty"));
@@ -167,7 +169,7 @@ fn test_config_v3_defaults_have_empty_programs_and_auto_update_enabled() {
     assert!(config.enabled_programs.is_empty());
     assert!(config.auto_update_rules);
     let commented = config.to_commented_toml();
-    assert!(commented.contains("Schema Version: 4"));
+    assert!(commented.contains("Schema Version: 5"));
     assert!(commented.contains("auto_update_rules = true"));
 }
 
@@ -194,7 +196,7 @@ create_backups = true
     assert!(parsed.create_backups);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 4"));
+    assert!(upgraded.contains("Schema Version: 5"));
     assert!(upgraded.contains("auto_update_rules = true"));
     assert!(!AppConfig::needs_migration(&upgraded));
 
@@ -301,8 +303,11 @@ fn test_needs_migration_checks_only_header_and_preserves_minimal_config() {
     let minimal_with_legacy_text = "language = \"en\"\n# \"alacritty\" - Alacritty terminal note\n";
     assert!(!AppConfig::needs_migration(minimal_with_legacy_text));
 
+    let v5_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 5\n# ==============================================================================\nlanguage = \"en\"\n";
+    assert!(!AppConfig::needs_migration(v5_header));
+
     let v4_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 4\n# ==============================================================================\nlanguage = \"en\"\n";
-    assert!(!AppConfig::needs_migration(v4_header));
+    assert!(AppConfig::needs_migration(v4_header));
 
     let v3_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 3\n# ==============================================================================\nlanguage = \"en\"\n";
     assert!(AppConfig::needs_migration(v3_header));
@@ -343,7 +348,7 @@ create_backups = true
     assert_eq!(parsed.preset, None);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 4"));
+    assert!(upgraded.contains("Schema Version: 5"));
     assert!(upgraded.contains("# [Color Engine & Presets]"));
     assert!(upgraded.contains("scheme_variant = \"content\""));
     assert!(upgraded.contains("contrast_level = 0.0"));
@@ -461,6 +466,75 @@ fn test_load_migration_tolerates_read_only_config_file() {
         .expect("Config file exists");
     assert_eq!(cfg.language, Language::En);
     assert_eq!(cfg.tui_theme, TuiTheme::Light);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_holiday_mode_toml_roundtrip_and_invalid_value() {
+    for (raw, expected) in [
+        ("auto", HolidayMode::Auto),
+        ("off", HolidayMode::Off),
+        ("none", HolidayMode::Off),
+        ("new-year", HolidayMode::Forced(HolidayId::NewYear)),
+        ("NEW_YEAR", HolidayMode::Forced(HolidayId::NewYear)),
+    ] {
+        let cfg: AppConfig = ::toml::from_str(&format!("holiday_mode = \"{raw}\""))
+            .expect("holiday_mode must deserialize");
+        assert_eq!(cfg.holiday_mode, expected);
+    }
+
+    let forced = AppConfig {
+        holiday_mode: HolidayMode::Forced(HolidayId::NewYear),
+        ..Default::default()
+    };
+    let toml_text = forced.to_commented_toml();
+    assert!(toml_text.contains("holiday_mode = \"new-year\""));
+    let reparsed: AppConfig = ::toml::from_str(&toml_text).expect("round-trip TOML");
+    assert_eq!(reparsed.holiday_mode, HolidayMode::Forced(HolidayId::NewYear));
+
+    let err = ::toml::from_str::<AppConfig>("holiday_mode = \"halloween-party\"")
+        .expect_err("invalid holiday_mode must fail");
+    assert!(err.to_string().contains("unknown holiday_mode"));
+}
+
+#[test]
+fn test_v4_config_migrates_to_v5_preserving_settings_and_defaulting_holiday_mode() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_v4_to_v5_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let v4_toml = r#"# ==============================================================================
+# Termonet Configuration
+# Schema Version: 4
+# ==============================================================================
+language = "en"
+tui_theme = "light"
+font_mode = "standard"
+scheme_variant = "vibrant"
+contrast_level = 0.5
+preset = "nord"
+enabled_programs = ["kitty"]
+create_backups = true
+"#;
+    assert!(AppConfig::needs_migration(v4_toml));
+    std::fs::write(&cfg_path, v4_toml).unwrap();
+
+    let migrated = AppConfig::load_with_migration_from_path(&cfg_path)
+        .expect("load v4 config")
+        .expect("config exists");
+    assert_eq!(migrated.language, Language::En);
+    assert_eq!(migrated.tui_theme, TuiTheme::Light);
+    assert_eq!(migrated.scheme_variant, SchemeVariant::Vibrant);
+    assert_eq!(migrated.preset.as_deref(), Some("nord"));
+    assert_eq!(migrated.holiday_mode, HolidayMode::Auto);
+
+    let disk_text = std::fs::read_to_string(&cfg_path).unwrap();
+    assert!(disk_text.contains("# Schema Version: 5"));
+    assert!(disk_text.contains("holiday_mode = \"auto\""));
+    assert!(!AppConfig::needs_migration(&disk_text));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
