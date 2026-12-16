@@ -1,3 +1,4 @@
+use crate::core::HolidayId;
 use crate::i18n::get_translations;
 
 #[test]
@@ -10,4 +11,29 @@ fn test_ru_translations_contain_no_untranslated_scroll_or_hook_strings() {
     assert!(!ru.hook_desc_kitty.contains("Live terminal"));
     assert!(!ru.hook_desc_generic.contains("Reload service"));
     assert!(!ru.registry_hook_yellow_warning.is_empty());
+}
+
+#[test]
+fn test_holiday_translations_are_populated_and_single_width() {
+    let en = get_translations(crate::config::Language::En);
+    let ru = get_translations(crate::config::Language::Ru);
+
+    for t in [en, ru] {
+        for &id in HolidayId::ALL {
+            assert!(!t.holiday_name(id).is_empty());
+        }
+        assert!(!t.settings_row_holiday.is_empty());
+        assert!(!t.settings_val_auto.is_empty());
+        assert!(!t.modal_source_sec_seasonal.is_empty());
+        assert!(!t.preset_badge_holiday.is_empty());
+        assert!(t.preset_badge_holiday.is_ascii());
+    }
+
+    assert_ne!(
+        en.holiday_name(HolidayId::NewYear),
+        ru.holiday_name(HolidayId::NewYear)
+    );
+    assert_ne!(en.settings_row_holiday, ru.settings_row_holiday);
+    assert_ne!(en.settings_val_auto, ru.settings_val_auto);
+    assert_ne!(en.modal_source_sec_seasonal, ru.modal_source_sec_seasonal);
 }

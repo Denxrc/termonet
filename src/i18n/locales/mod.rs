@@ -3,6 +3,7 @@
 mod en;
 mod ru;
 
+use crate::core::HolidayId;
 pub use en::EN_TRANSLATIONS;
 pub use ru::RU_TRANSLATIONS;
 
@@ -33,6 +34,7 @@ pub struct Translations {
     pub theme_preview_surface_sample: &'static str,
     pub preset_badge_builtin: &'static str,
     pub preset_badge_local: &'static str,
+    pub preset_badge_holiday: &'static str,
 
     // Step 2: Preview & WCAG 2.1 contrast audit
     pub preview_code_title: &'static str,
@@ -68,6 +70,7 @@ pub struct Translations {
     // Modals: SourcePicker, VariantPicker, Settings, Help
     pub modal_source_title: &'static str,
     pub modal_source_sec_dynamic: &'static str,
+    pub modal_source_sec_seasonal: &'static str,
     pub modal_source_sec_presets: &'static str,
     pub modal_source_auto_wallpaper: &'static str,
     pub modal_source_manual_or_hex: &'static str,
@@ -90,13 +93,16 @@ pub struct Translations {
     pub modal_settings_hint: &'static str,
     pub settings_row_language: &'static str,
     pub settings_row_font: &'static str,
+    pub settings_row_holiday: &'static str,
     pub settings_row_server: &'static str,
     pub settings_row_backend: &'static str,
     pub settings_row_backups: &'static str,
     pub settings_row_auto_update: &'static str,
     pub settings_row_wizard: &'static str,
+    pub settings_val_auto: &'static str,
     pub settings_val_on: &'static str,
     pub settings_val_off: &'static str,
+    pub holiday_new_year: &'static str,
 
     pub modal_help_title: &'static str,
     pub modal_help_hint: &'static str,
@@ -305,4 +311,14 @@ pub struct Translations {
     pub hint_preview_toggle: &'static str,
     pub hint_hook: &'static str,
     pub hint_help: &'static str,
+}
+
+impl Translations {
+    /// Returns the localized display name for a built-in holiday.
+    #[must_use]
+    pub const fn holiday_name(&self, id: HolidayId) -> &'static str {
+        match id {
+            HolidayId::NewYear => self.holiday_new_year,
+        }
+    }
 }

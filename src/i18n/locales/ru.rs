@@ -26,6 +26,7 @@ pub const RU_TRANSLATIONS: Translations = Translations {
     theme_preview_surface_sample: "Пример читаемости текста на поверхности",
     preset_badge_builtin: "[встроенный]",
     preset_badge_local: "[локальный]",
+    preset_badge_holiday: "[*]",
 
     preview_code_title: " Превью терминала и UI ",
     preview_wcag_title: " Контраст WCAG 2.1 ",
@@ -58,6 +59,7 @@ pub const RU_TRANSLATIONS: Translations = Translations {
 
     modal_source_title: " Выбор источника темы ",
     modal_source_sec_dynamic: "Динамические источники",
+    modal_source_sec_seasonal: "Праздничные",
     modal_source_sec_presets: "Встроенные и локальные пресеты",
     modal_source_auto_wallpaper: "Автоопределение текущих обоев",
     modal_source_manual_or_hex: "Указать путь к обоям или HEX-цвет…",
@@ -80,13 +82,16 @@ pub const RU_TRANSLATIONS: Translations = Translations {
     modal_settings_hint: "[↑/↓] Навигация  [Enter/Space/←/→] Изменить  [Esc] Закрыть",
     settings_row_language: "Язык интерфейса",
     settings_row_font: "Шрифт шапки",
+    settings_row_holiday: "Праздничный режим",
     settings_row_server: "Графический сервер",
     settings_row_backend: "Бэкенд обоев",
     settings_row_backups: "Резервные копии (.bak)",
     settings_row_auto_update: "Автообновление правил",
     settings_row_wizard: "Запустить мастер начальной настройки…",
+    settings_val_auto: "Авто",
     settings_val_on: "Вкл",
     settings_val_off: "Выкл",
+    holiday_new_year: "Новый год",
 
     modal_help_title: " Горячие клавиши ",
     modal_help_hint: "[Esc / F1 / ? / q / Enter] Закрыть",

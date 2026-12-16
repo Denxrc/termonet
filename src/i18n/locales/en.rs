@@ -26,6 +26,7 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     theme_preview_surface_sample: "Surface & On-Surface readability sample",
     preset_badge_builtin: "[built-in]",
     preset_badge_local: "[local]",
+    preset_badge_holiday: "[*]",
 
     preview_code_title: " Terminal & UI Preview ",
     preview_wcag_title: " WCAG 2.1 Contrast ",
@@ -58,6 +59,7 @@ pub const EN_TRANSLATIONS: Translations = Translations {
 
     modal_source_title: " Select Theme Source ",
     modal_source_sec_dynamic: "Dynamic Sources",
+    modal_source_sec_seasonal: "Seasonal",
     modal_source_sec_presets: "Built-in & Custom Presets",
     modal_source_auto_wallpaper: "Auto-detect active wallpaper",
     modal_source_manual_or_hex: "Manual wallpaper path or HEX color…",
@@ -80,13 +82,16 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     modal_settings_hint: "[↑/↓] Navigate  [Enter/Space/←/→] Change  [Esc] Close",
     settings_row_language: "Language",
     settings_row_font: "Header Font",
+    settings_row_holiday: "Holiday Effects",
     settings_row_server: "Display Server",
     settings_row_backend: "Wallpaper Backend",
     settings_row_backups: "Config Backups (.bak)",
     settings_row_auto_update: "Auto-update Rules",
     settings_row_wizard: "Run Initial Setup Wizard…",
+    settings_val_auto: "Auto",
     settings_val_on: "On",
     settings_val_off: "Off",
+    holiday_new_year: "New Year",
 
     modal_help_title: " Keyboard Shortcuts ",
     modal_help_hint: "[Esc / F1 / ? / q / Enter] Close",
