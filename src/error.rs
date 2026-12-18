@@ -14,6 +14,11 @@ pub enum TermonetError {
     #[error("Image processing error: {0}")]
     Image(#[from] image::ImageError),
 
+    /// Video container demuxing or frame decoding error.
+    #[cfg(feature = "video")]
+    #[error("Video decoding error: {0}")]
+    Video(String),
+
     /// Deserialization error when parsing TOML configurations or rules.
     #[error("TOML deserialization error: {0}")]
     TomlDe(#[from] toml::de::Error),

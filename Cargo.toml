@@ -2,6 +2,7 @@
 name = "termonet"
 version = "2.2.0"
 edition = "2024"
+rust-version = "1.97"
 authors = ["Denxrc <postoy07052010@gmail.com>"]
 description = "Fast, dynamic Material You system theme and palette generator for Linux"
 license = "MIT"
@@ -11,10 +12,11 @@ keywords = ["material-you", "theme", "tui", "linux", "wayland"]
 categories = ["command-line-utilities"]
 
 [features]
-default = ["tui", "registry", "images", "wallpaper", "wayland", "x11", "de"]
+default = ["tui", "registry", "images", "video", "wallpaper", "wayland", "x11", "de"]
 tui = ["dep:ratatui", "dep:crossterm"]
 registry = ["dep:ureq", "dep:sha2"]
 images = ["dep:image", "material-colors/quantize"]
+video = ["images", "dep:matroska-demuxer", "dep:rust_h264", "dep:rusty_h265", "dep:rusty_vp9", "dep:rav1d"]
 wallpaper = ["images"]
 wayland = ["wallpaper"]
 x11 = ["wallpaper"]
@@ -26,8 +28,13 @@ directories = "6.0.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"], optional = true }
 libc = "0.2.191"
 material-colors = { version = "0.5.0", features = ["serde"] }
+matroska-demuxer = { version = "0.8.2", optional = true }
 minijinja = { version = "3.0.5", features = ["serde"] }
 ratatui = { version = "0.30.2", optional = true }
+rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"], optional = true }
+rust_h264 = { version = "0.6.1", optional = true }
+rusty_h265 = { version = "1.0.0", default-features = false, optional = true }
+rusty_vp9 = { version = "0.4.0", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = { version = "0.10.9", optional = true }

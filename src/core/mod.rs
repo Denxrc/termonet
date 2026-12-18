@@ -6,6 +6,8 @@ pub mod holiday;
 pub mod image;
 pub mod palette;
 pub mod presets;
+#[cfg(feature = "video")]
+pub mod video;
 
 pub use color::{MaterialScheme, RgbColor, TerminalPalette, WcagLevel};
 pub use holiday::{AtmosphereKind, CalendarDate, DateRange, HolidayId, HolidayMode, HolidaySpec};
