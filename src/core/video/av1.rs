@@ -23,7 +23,8 @@ use crate::core::video::yuv::{ChromaSubsampling, ColorMatrix, YuvFrameSpec, yuv_
 use crate::error::{Result, TermonetError};
 
 fn is_again_code(code: i32) -> bool {
-    code < 0 && IoError::from_raw_os_error(-code).kind() == ErrorKind::WouldBlock
+    code.checked_neg()
+        .is_some_and(|errno| IoError::from_raw_os_error(errno).kind() == ErrorKind::WouldBlock)
 }
 
 /// Safe RAII owner for a `Dav1dData` input buffer.

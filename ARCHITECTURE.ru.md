@@ -544,12 +544,12 @@ pub trait WallpaperProvider: Send + Sync {
 5. **`mpvpaper` (`src/wallpaper/wayland/mpvpaper.rs`)**:
    - Сканирует `/proc/[0-9]*/` (совпадение UID + fast-path по `/proc/<pid>/comm`, сортировка PID по возрастанию), парсит `cmdline` по правилам перестановки GNU `getopt_long` (`hdvfpsa:n:l:o:Z:` и длинные флаги в любом месте до `--`), раскрывает `*` / `ALL` / `all` и мультимониторные списки, разрешает относительные/`~` пути через `/proc/<pid>/cwd`.
    - Запрашивает `input-ipc-server` (из `-o` / `--mpv-options`) по JSON-IPC с `request_id: 1` (бюджет `150 мс` / `64 КиБ`, пропуск асинхронных `{"event":...}`), а для директорий и плейлистов (`.m3u`/`.m3u8`/`.pls`) сканирует `/proc/<pid>/fd` в порядке убывания дескрипторов (лимит `4096`). Отклоняет сетевые/виртуальные URI (`https://`, `ytdl://`, `-`).
-5. **GNOME (`src/wallpaper/de.rs`)**:
+6. **GNOME (`src/wallpaper/de.rs`)**:
    - Проверяет `picture-options != 'none'`, читает `color-scheme` через `gsettings`, в зависимости от темы запрашивает `picture-uri-dark` или `picture-uri` с взаимным откатом.
-6. **KDE Plasma (`src/wallpaper/de.rs`)**:
+7. **KDE Plasma (`src/wallpaper/de.rs`)**:
    - Парсит `$XDG_CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc` (или `~/.config/...`) через построчный автомат секций (`parse_kde_containments`), фильтруя панели и отключенные экраны (`lastScreen=-1`), а неактуальные ключи `usersWallpapers` игнорируются.
    - Если путь указывает на директорию пакета темы KDE, `resolve_kde_theme_package()` выбирает светлый/темный каталог (`contents/images/` или `contents/images_dark/`) и изображение максимального разрешения.
-7. **X11 (`feh` и `nitrogen`) (`src/wallpaper/provider/mod.rs`)**:
+8. **X11 (`feh` и `nitrogen`) (`src/wallpaper/provider/mod.rs`)**:
    - `feh`: shell-парсинг `~/.fehbg` с поддержкой кавычек, пробелов и комментариев.
    - `nitrogen`: парсинг `$XDG_CONFIG_HOME/nitrogen/bg-saved.cfg` (или `~/.config/nitrogen/bg-saved.cfg`).
 

@@ -302,19 +302,14 @@ fn query_mpv_ipc_path(socket_path: &Path) -> Option<String> {
     let _ = stream.flush();
 
     let deadline = Instant::now() + IPC_TOTAL_TIMEOUT;
-    let mut reader = BufReader::new(stream);
-    let mut total_read = 0usize;
+    let mut reader = BufReader::new(stream.take(MAX_IPC_RESPONSE_BYTES as u64));
     let mut line = String::new();
 
-    while Instant::now() < deadline && total_read < MAX_IPC_RESPONSE_BYTES {
+    while Instant::now() < deadline {
         line.clear();
         match reader.read_line(&mut line) {
             Ok(0) => break,
-            Ok(n) => {
-                total_read += n;
-                if total_read > MAX_IPC_RESPONSE_BYTES {
-                    break;
-                }
+            Ok(_) => {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -322,10 +317,14 @@ fn query_mpv_ipc_path(socket_path: &Path) -> Option<String> {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
                     && val.get("request_id").and_then(|id| id.as_i64()) == Some(1)
                 {
+                    if val.get("error").and_then(|e| e.as_str()) != Some("success") {
+                        return None;
+                    }
                     return val
                         .get("data")
                         .and_then(|d| d.as_str())
-                        .map(|s| s.to_string());
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.is_empty());
                 }
             }
             Err(err)
@@ -511,7 +510,11 @@ pub fn query_mpvpaper_diagnostic_from_proc(
 
         // 2. Direct target or directory/playlist -> `/proc/<pid>/fd` fallback
         if resolved_media.is_none() && !blocked_by_ipc_network {
-            let target_raw = parsed.target.as_deref().or(parsed.playlist.as_deref());
+            let target_raw = parsed
+                .target
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or(parsed.playlist.as_deref());
             if let Some(raw) = target_raw {
                 if is_network_or_virtual_uri(raw) {
                     notes.push(MpvpaperDiagnosticNote::NetworkUri(raw.to_string()).to_string());

@@ -562,7 +562,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
   - Expands `*` / `ALL` / `all` outputs to `"default"` and splits space-separated output names; resolves relative/`~` paths against `/proc/<pid>/cwd`.
   - Queries live `input-ipc-server` Unix sockets (from `-o` / `--mpv-options`) using `{"command":["get_property","path"],"request_id":1}\n` within a `150 ms` / `64 KiB` budget while skipping async `{"event":...}` lines, falling back to `/proc/<pid>/fd` (descending numeric fd scan, max `4096`) when target is a directory or `.m3u`/`.m3u8`/`.pls` playlist. Ignores network/virtual URIs (`https://`, `ytdl://`, `-`) cleanly.
 
-#### 5. GNOME Desktop Environment (`src/wallpaper/de.rs`)
+#### 6. GNOME Desktop Environment (`src/wallpaper/de.rs`)
 - **Query Strategy**:
   1. **Option Check**: Runs `gsettings get org.gnome.desktop.background picture-options`. If set to `'none'`, wallpaper rendering is disabled and an error is returned immediately.
   2. **Theme Detection**: Runs `gsettings get org.gnome.desktop.interface color-scheme` to detect if dark mode is active (`prefer-dark`).
@@ -571,7 +571,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
      - If light mode: queries `picture-uri` first; falls back to `picture-uri-dark`.
   4. Strips surrounding quotes, `file://` URI scheme, and percent-decodes URL paths.
 
-#### 6. KDE Plasma Desktop Environment (`src/wallpaper/de.rs`)
+#### 7. KDE Plasma Desktop Environment (`src/wallpaper/de.rs`)
 - **Query Strategy**:
   1. **Configuration Parsing**:
      - Inspects `$XDG_CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc` and `~/.config/plasma-org.kde.plasma.desktop-appletsrc`.
@@ -582,7 +582,7 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
      - Analyzes resolution filenames (e.g. `3840x2160.png`, `2560x1440.jpg`, `1920x1080.png`) and automatically picks the image with the highest pixel area.
   3. Validates that the resolved candidate is a regular file on disk and maps it to the respective monitor.
 
-#### 7. X11 Tools (`feh` and `nitrogen`) (`src/wallpaper/provider/mod.rs`)
+#### 8. X11 Tools (`feh` and `nitrogen`) (`src/wallpaper/provider/mod.rs`)
 - **`feh`**: Parses the shell script at `~/.fehbg` for `feh --bg-scale /path/to/image`.
 - **`nitrogen`**: Parses INI configuration at `~/.config/nitrogen/bg-saved.cfg` for `file=/path/to/image` under monitor headers (`[xin_0]`, `[xin_1]`).
 

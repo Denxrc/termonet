@@ -1,7 +1,7 @@
 //! Pure-Rust video container demuxing and first-frame decoding pipeline.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -28,13 +28,13 @@ pub mod yuv;
 /// Maximum compressed packet size read into memory (32 MiB).
 pub const MAX_VIDEO_PACKET_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum number of packets scanned to obtain the first video frame.
-pub const MAX_VIDEO_PACKETS_TO_FIRST_FRAME: usize = 256;
+pub const MAX_VIDEO_PACKETS_TO_FIRST_FRAME: usize = 128;
 
 const ANNEXB_START_CODE: [u8; 4] = [0x00, 0x00, 0x00, 0x01];
 const EBML_MAGIC: [u8; 4] = [0x1a, 0x45, 0xdf, 0xa3];
 
 enum DemuxedStream {
-    Mp4(Mp4Demuxer<File>),
+    Mp4(Mp4Demuxer<BufReader<File>>),
     Mkv(Box<MkvDemuxer<File>>),
 }
 
@@ -276,13 +276,58 @@ fn decode_first_h264(
     )))
 }
 
+fn extract_hevc_plane_bytes(
+    plane: &rusty_h265::Plane,
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    wide: bool,
+) -> Result<Vec<u8>> {
+    if plane.width == 0 || plane.height == 0 {
+        return Err(TermonetError::Video(
+            "HEVC decoded picture contains an empty plane".into(),
+        ));
+    }
+    let bps = if wide { 2usize } else { 1usize };
+    let cap = w
+        .checked_mul(h)
+        .and_then(|n| n.checked_mul(bps))
+        .ok_or_else(|| TermonetError::Video("HEVC plane buffer size overflow".into()))?;
+    let mut out = Vec::with_capacity(cap);
+    for dy in 0..h {
+        let y = (y0 + dy).min(plane.height - 1);
+        let row_start = y
+            .checked_mul(plane.stride)
+            .ok_or_else(|| TermonetError::Video("HEVC plane stride overflow".into()))?;
+        for dx in 0..w {
+            let x = (x0 + dx).min(plane.width - 1);
+            let val = *plane.data.get(row_start + x).ok_or_else(|| {
+                TermonetError::Video("HEVC decoded plane buffer shorter than stride".into())
+            })?;
+            if wide {
+                out.extend_from_slice(&val.to_le_bytes());
+            } else {
+                out.push(val as u8);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
     let width = u32::try_from(frame.width)
         .map_err(|_| TermonetError::Video("HEVC width overflow".into()))?;
     let height = u32::try_from(frame.height)
         .map_err(|_| TermonetError::Video("HEVC height overflow".into()))?;
+    if width == 0 || height == 0 {
+        return Err(TermonetError::Video(format!(
+            "Invalid HEVC frame dimensions: {width}x{height}"
+        )));
+    }
     let bit_depth = frame.bit_depth().max(frame.picture.bit_depth_chroma);
-    let bps = if bit_depth > 8 { 2usize } else { 1usize };
+    let wide = bit_depth > 8;
+    let bps = if wide { 2usize } else { 1usize };
 
     let subsampling = match frame.picture.chroma_format_idc {
         0 => ChromaSubsampling::Mono,
@@ -296,34 +341,41 @@ fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
         }
     };
 
-    let mut yuv_buf = Vec::new();
-    frame.write_yuv(&mut yuv_buf);
+    let (cx, cy, _, _) = frame.picture.crop;
+    let y_bytes = extract_hevc_plane_bytes(
+        &frame.picture.planes[0],
+        cx,
+        cy,
+        frame.width,
+        frame.height,
+        wide,
+    )?;
     let y_stride = frame.width * bps;
-    let y_len = y_stride * frame.height;
-    let y_slice = yuv_buf.get(..y_len).ok_or_else(|| {
-        TermonetError::Video("HEVC YUV output shorter than expected luma plane".into())
-    })?;
 
-    let (u_slice, v_slice, uv_stride) = if subsampling == ChromaSubsampling::Mono {
-        (&[][..], &[][..], 0usize)
+    let (u_bytes, v_bytes, uv_stride) = if subsampling == ChromaSubsampling::Mono {
+        (Vec::new(), Vec::new(), 0usize)
     } else {
-        let (cw, ch) = match subsampling {
-            ChromaSubsampling::Yuv420 => (frame.width / 2, frame.height / 2),
-            ChromaSubsampling::Yuv422 => (frame.width / 2, frame.height),
-            ChromaSubsampling::Yuv444 => (frame.width, frame.height),
+        let (sx, sy) = match subsampling {
+            ChromaSubsampling::Yuv420 => (1usize, 1usize),
+            ChromaSubsampling::Yuv422 => (1usize, 0usize),
+            ChromaSubsampling::Yuv444 => (0usize, 0usize),
             ChromaSubsampling::Mono => (0, 0),
         };
-        let uv_stride = cw * bps;
-        let uv_len = uv_stride * ch;
-        let u_end = y_len + uv_len;
-        let v_end = u_end + uv_len;
-        let u = yuv_buf.get(y_len..u_end).ok_or_else(|| {
-            TermonetError::Video("HEVC YUV output shorter than expected Cb plane".into())
-        })?;
-        let v = yuv_buf.get(u_end..v_end).ok_or_else(|| {
-            TermonetError::Video("HEVC YUV output shorter than expected Cr plane".into())
-        })?;
-        (u, v, uv_stride)
+        let cw = match subsampling {
+            ChromaSubsampling::Yuv420 | ChromaSubsampling::Yuv422 => frame.width.div_ceil(2),
+            ChromaSubsampling::Yuv444 => frame.width,
+            ChromaSubsampling::Mono => 0,
+        };
+        let ch = match subsampling {
+            ChromaSubsampling::Yuv420 => frame.height.div_ceil(2),
+            ChromaSubsampling::Yuv422 | ChromaSubsampling::Yuv444 => frame.height,
+            ChromaSubsampling::Mono => 0,
+        };
+        let u_plane =
+            extract_hevc_plane_bytes(&frame.picture.planes[1], cx >> sx, cy >> sy, cw, ch, wide)?;
+        let v_plane =
+            extract_hevc_plane_bytes(&frame.picture.planes[2], cx >> sx, cy >> sy, cw, ch, wide)?;
+        (u_plane, v_plane, cw * bps)
     };
 
     yuv_to_rgb_image(&YuvFrameSpec {
@@ -333,13 +385,13 @@ fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
         subsampling,
         full_range: false,
         matrix: ColorMatrix::Bt709,
-        y: y_slice,
-        u: u_slice,
-        v: v_slice,
+        y: &y_bytes,
+        u: &u_bytes,
+        v: &v_bytes,
         y_stride,
         u_stride: uv_stride,
         v_stride: uv_stride,
-        is_u16_le: bps == 2,
+        is_u16_le: wide,
     })
 }
 
@@ -448,37 +500,20 @@ fn vp9_frame_to_rgb(df: &rusty_vp9::DecodedFrame) -> Result<RgbImage> {
 }
 
 fn decode_first_vp9(stream: &mut DemuxedStream, path_label: &str) -> Result<RgbImage> {
-    let mut packets = Vec::new();
-    for _ in 0..MAX_VIDEO_PACKETS_TO_FIRST_FRAME {
+    let mut dec = Vp9Decoder::new();
+    for idx in 0..MAX_VIDEO_PACKETS_TO_FIRST_FRAME {
         let Some(pkt) = stream.next_packet()? else {
             break;
         };
         validate_vp9_packet_bounds(&pkt, path_label)?;
-        packets.push(pkt);
-        // Most single-frame/keyframe inputs decode on the very first keyframe packet;
-        // try decoding incrementally rather than buffering 256 packets eagerly.
         let attempt = catch_unwind(AssertUnwindSafe(|| {
-            let mut dec = Vp9Decoder::new();
-            for (idx, p) in packets.iter().enumerate() {
-                dec.push(p, Some(idx as i64))?;
-                match dec.next_frame() {
-                    Ok(frame) => return Ok(Some(frame)),
-                    Err(Vp9Error::Again) => continue,
-                    Err(err) => return Err(err),
-                }
-            }
-            dec.flush();
-            match dec.next_frame() {
-                Ok(frame) => Ok(Some(frame)),
-                Err(Vp9Error::Again | Vp9Error::Eof) => Ok(None),
-                Err(err) => Err(err),
-            }
+            dec.push(&pkt, Some(idx as i64))?;
+            dec.next_frame()
         }));
 
         match attempt {
-            Ok(Ok(Some(df))) => return vp9_frame_to_rgb(&df),
-            Ok(Ok(None)) => continue,
-            Ok(Err(_)) if packets.len() < MAX_VIDEO_PACKETS_TO_FIRST_FRAME => continue,
+            Ok(Ok(df)) => return vp9_frame_to_rgb(&df),
+            Ok(Err(Vp9Error::Again)) => continue,
             Ok(Err(err)) => {
                 return Err(TermonetError::Video(format!(
                     "VP9 decoder error in '{path_label}': {err}"
@@ -489,6 +524,25 @@ fn decode_first_vp9(stream: &mut DemuxedStream, path_label: &str) -> Result<RgbI
                     "VP9 decoder panicked on malformed input in '{path_label}'"
                 )));
             }
+        }
+    }
+
+    let flush_attempt = catch_unwind(AssertUnwindSafe(|| {
+        dec.flush();
+        dec.next_frame()
+    }));
+    match flush_attempt {
+        Ok(Ok(df)) => return vp9_frame_to_rgb(&df),
+        Ok(Err(Vp9Error::Again | Vp9Error::Eof)) => {}
+        Ok(Err(err)) => {
+            return Err(TermonetError::Video(format!(
+                "VP9 decoder flush error in '{path_label}': {err}"
+            )));
+        }
+        Err(_) => {
+            return Err(TermonetError::Video(format!(
+                "VP9 decoder panicked while flushing '{path_label}'"
+            )));
         }
     }
 
@@ -530,23 +584,21 @@ fn decode_first_av1(
 /// Demuxes a supported video file and decodes its first video frame.
 pub fn decode_first_video_frame(path: &Path) -> Result<DynamicImage> {
     let path_label = path.display().to_string();
-    let file_len = std::fs::metadata(path)?.len();
-    let mut header = [0u8; 4];
     let mut file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let mut header = [0u8; 4];
     let read_bytes = file.read(&mut header)?;
     if read_bytes < 4 {
         return Err(TermonetError::Video(format!(
             "Video file '{path_label}' is empty or truncated"
         )));
     }
-    drop(file);
+    file.seek(SeekFrom::Start(0))?;
 
     let mut stream = if header == EBML_MAGIC {
-        let f = File::open(path)?;
-        DemuxedStream::Mkv(Box::new(MkvDemuxer::open(f, path)?))
+        DemuxedStream::Mkv(Box::new(MkvDemuxer::open(file, path)?))
     } else {
-        let f = File::open(path)?;
-        DemuxedStream::Mp4(Mp4Demuxer::open(f, file_len, path)?)
+        DemuxedStream::Mp4(Mp4Demuxer::open(BufReader::new(file), file_len, path)?)
     };
 
     let (width, height) = stream.dimensions();
@@ -804,5 +856,33 @@ mod tests {
         assert!(hvcc_to_annexb_param_sets(&truncated_arrays).is_err());
         // Truncated NAL sample length
         assert!(hvcc_sample_to_annexb(&[0, 0, 0, 10, 1, 2], 4).is_err());
+    }
+
+    #[test]
+    fn test_hevc_odd_dimension_crop_uses_div_ceil_chroma() {
+        use rusty_h265::frame::{Picture, Plane};
+
+        let mut pic = Picture {
+            planes: [Plane::new(8, 8), Plane::new(4, 4), Plane::new(4, 4)],
+            bit_depth_luma: 8,
+            bit_depth_chroma: 8,
+            chroma_format_idc: 1,
+            crop: (0, 0, 3, 3),
+            poc: 0,
+            motion16: Vec::new(),
+            motion16_w: 0,
+        };
+        pic.planes[0].data.fill(180);
+        pic.planes[1].data.fill(128);
+        pic.planes[2].data.fill(128);
+        let frame = HevcFrame {
+            picture: std::sync::Arc::new(pic),
+            poc: 0,
+            pts: None,
+            width: 3,
+            height: 3,
+        };
+        let img = hevc_frame_to_rgb(&frame).expect("odd 3x3 HEVC frame should convert");
+        assert_eq!(img.dimensions(), (3, 3));
     }
 }

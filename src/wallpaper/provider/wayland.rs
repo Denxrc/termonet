@@ -1,4 +1,4 @@
-//! Wayland daemon `WallpaperProvider` implementations (`awww`/`swww`, `hyprpaper`, `wpaperd`, `swaybg`).
+//! Wayland daemon `WallpaperProvider` implementations (`awww`/`swww`, `hyprpaper`, `wpaperd`, `swaybg`, `mpvpaper`).
 
 use std::io::Write;
 use std::os::unix::net::UnixStream;

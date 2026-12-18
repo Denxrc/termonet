@@ -765,5 +765,52 @@ fn test_mpvpaper_ipc_request_id_skips_async_events_and_handles_timeout() {
     );
     assert_eq!(res2.outputs.get("eDP-1"), Some(&wall));
     let _ = slow_srv.join();
+
+    // Test non-success error payload and >64 KiB unterminated flood are rejected safely
+    let err_sock = temp_dir.join("err.sock");
+    let err_listener = UnixListener::bind(&err_sock).unwrap();
+    let err_srv = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = err_listener.accept() {
+            let mut buf = [0u8; 256];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"{\"request_id\":1,\"error\":\"property unavailable\"}\n");
+        }
+    });
+    let flood_sock = temp_dir.join("flood.sock");
+    let flood_listener = UnixListener::bind(&flood_sock).unwrap();
+    let flood_srv = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = flood_listener.accept() {
+            let mut buf = [0u8; 256];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(&vec![b'x'; 80 * 1024]);
+        }
+    });
+    let p402 = temp_dir.join("402");
+    let p403 = temp_dir.join("403");
+    std::fs::create_dir_all(&p402).unwrap();
+    std::fs::create_dir_all(&p403).unwrap();
+    std::os::unix::fs::symlink(&cwd, p402.join("cwd")).unwrap();
+    std::os::unix::fs::symlink(&cwd, p403.join("cwd")).unwrap();
+    std::fs::write(p402.join("comm"), b"mpvpaper\n").unwrap();
+    std::fs::write(p403.join("comm"), b"mpvpaper\n").unwrap();
+    let mut cmd402 = b"/usr/bin/mpvpaper\0-o\0".to_vec();
+    cmd402.extend_from_slice(format!("input-ipc-server={}", err_sock.display()).as_bytes());
+    cmd402.extend_from_slice(b"\0DP-2\0./work\0");
+    std::fs::write(p402.join("cmdline"), cmd402).unwrap();
+    let mut cmd403 = b"/usr/bin/mpvpaper\0-o\0".to_vec();
+    cmd403.extend_from_slice(format!("input-ipc-server={}", flood_sock.display()).as_bytes());
+    cmd403.extend_from_slice(b"\0DP-3\0./work\0");
+    std::fs::write(p403.join("cmdline"), cmd403).unwrap();
+
+    // Neither non-success reply nor >64 KiB flood should resolve a bogus path
+    assert!(query_mpvpaper_from_proc(&temp_dir).is_ok()); // only eDP-1 / DP-1 / 401 had local target
+    assert!(
+        query_mpvpaper_diagnostic_from_proc(&temp_dir)
+            .0
+            .is_some_and(|m| !m.outputs.contains_key("DP-2") && !m.outputs.contains_key("DP-3"))
+    );
+
+    let _ = err_srv.join();
+    let _ = flood_srv.join();
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

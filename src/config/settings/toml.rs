@@ -143,9 +143,9 @@ wallpaper_backend = "{backend}"
 # Uncomment to specify a dedicated display (e.g. "eDP-1", "DP-1", "HDMI-A-1").
 {primary_mon_line}
 
-# Manual path to a wallpaper image file.
+# Manual path to a wallpaper image or video file.
 # Used when wallpaper_backend = "manual", or as fallback when auto-detection is unavailable.
-# Supports PNG, JPG, GIF (first frame extracted), and WebP.
+# Supports PNG, JPG, GIF (first frame extracted), WebP, and video containers (MP4, M4V, MOV, MKV, WebM).
 {manual_path_line}
 
 # [Color Engine & Presets]

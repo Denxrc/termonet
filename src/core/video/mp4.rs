@@ -488,7 +488,11 @@ fn parse_stsd(data: &[u8], trak: &mut ParsedTrak) {
     while pos + 8 <= body.len() {
         let child_len =
             u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
-        if child_len < 8 || pos + child_len > body.len() {
+        if child_len < 8
+            || pos
+                .checked_add(child_len)
+                .is_none_or(|end| end > body.len())
+        {
             break;
         }
         let child_cc = [body[pos + 4], body[pos + 5], body[pos + 6], body[pos + 7]];
