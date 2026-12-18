@@ -73,8 +73,12 @@ jobs:
             flags: --no-default-features --features tui
           - label: images
             flags: --no-default-features --features images
+          - label: video
+            flags: --no-default-features --features video
           - label: wayland
             flags: --no-default-features --features wayland
+          - label: wayland-video
+            flags: --no-default-features --features "wayland,video"
           - label: x11
             flags: --no-default-features --features x11
           - label: de

@@ -78,15 +78,16 @@ src/
 │   ├── mod.rs                # Публичные реэкспорты конфигурации
 │   ├── paths.rs              # AppPaths: XDG-директории (presets/, repos/, registry_cache/, installed.toml) и ~
 │   ├── paths_tests.rs        # Модульные тесты XDG-путей и разворота `~`
-│   ├── settings/             # Схема AppConfig (v5), validate(), миграции v1..v4 -> v5 и детектор темной темы
+│   ├── settings/             # Схема AppConfig (v6), validate(), миграции v1..v5 -> v6 и детектор темной темы
 │   │   ├── mod.rs            # Типы настроек, validate(), детектор темной темы, save/load
-│   │   ├── toml.rs           # Комментированный TOML-сериализатор Schema v5
+│   │   ├── toml.rs           # Комментированный TOML-сериализатор Schema v6
 │   │   └── tests.rs          # Модульные тесты схемы настроек и миграций
 │   ├── state.rs              # Персистентный кэш AppStateCache (~/.local/state/termonet/state.toml; CacheSource::Preset и last_seed_candidates)
 │   └── state_tests.rs        # Модульные тесты кэша состояния
 ├── core/                     # Чистый домен: типы цветов, квантование, палитры и пресеты (компилируется всегда)
-│   ├── mod.rs                # Реэкспорты ядра (подмодуль `image` за флагом `images`)
-│   ├── image.rs              # [feature = "images"] Загрузка картинок, извлечение 1-го кадра GIF/WebP, сжатие
+│   ├── mod.rs                # Реэкспорты ядра (подмодуль `image` за `images`, `video` за `video`)
+│   ├── image.rs              # [feature = "images"] Загрузка картинок, 1-й кадр GIF/WebP, делегирование видео, сжатие
+│   ├── video/                # [feature = "video"] Pure-Rust демуксеры MP4/MKV/WebM и декодеры H.264/HEVC/VP9/AV1
 │   ├── image_tests.rs        # [feature = "images"] Тесты загрузки и сжатия изображений
 │   ├── color.rs              # RgbColor (zero-alloc HEX, безусловный WCAG 2.1 luminance/contrast; `From<RgbColor> for ratatui::style::Color` на `tui`), WcagLevel, MaterialScheme, TerminalPalette
 │   ├── color_tests.rs        # Тесты цветовых пространств и контрастности WCAG 2.1
@@ -115,7 +116,7 @@ src/
 │   ├── path.rs               # Percent-декодирование, удаление file:// и валидация файлов на диске
 │   ├── path_tests.rs         # Тесты санитизации и декодирования URI путей обоев
 │   ├── provider/             # Трейт WallpaperProvider, провайдеры (`wayland.rs`, `de.rs`, `x11.rs`) и `tests.rs`
-│   ├── wayland/              # [feature = "wayland"] Демоны Wayland (`awww.rs`, `hyprpaper.rs`, `swaybg.rs`, `wpaperd.rs`, `tests.rs`)
+│   ├── wayland/              # [feature = "wayland"] Демоны Wayland (`awww.rs`, `hyprpaper.rs`, `mpvpaper.rs`, `swaybg.rs`, `wpaperd.rs`, `tests.rs`)
 │   ├── de.rs                 # [feature = "de"] Окружения рабочего стола: GNOME (gsettings) и KDE Plasma (appletsrc)
 │   └── de_tests.rs           # Тесты парсинга конфигов GNOME и KDE Plasma
 ├── template/                 # Рендеринг MiniJinja, бэкапы и инъекция правил (компилируется всегда)
@@ -163,8 +164,8 @@ src/
 | `src/config/state.rs` | Кэширование обоев/цвета/пресета, параметров движка, темы, отпечатка правил, `last_seed_candidates` и `last_registry_sync_at` | `struct AppStateCache` (`last_seed_candidates`, `cached_seed_candidates()`), `enum CacheSource` (`Wallpaper`, `Color`, `Preset`), `is_up_to_date_with_options()`, `save()` |
 | `src/config/mod.rs` | Реэкспорты модуля конфигурации (`AppPaths`, `AppConfig`, enum-ы) | Реэкспорты модуля |
 | `src/config/paths.rs` | Канонические директории XDG (`~/.config/termonet/`, `~/.local/state/termonet/`) и `~` | `struct AppPaths`, `presets_dir()`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
-| `src/config/settings/mod.rs` | Схема настроек (`v5`), `validate()`, миграции v1..v4 -> v5, `holiday_mode`, `auto_update_rules`, детектор темной темы | `struct AppConfig` (`holiday_mode`, `scheme_variant`, `contrast_level`, `preset`, ...), `Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend` |
-| `src/config/settings/toml.rs` | Сериализатор комментированного `config.toml` (Schema v5) | `to_commented_toml()` |
+| `src/config/settings/mod.rs` | Схема настроек (`v6`), `validate()`, миграции v1..v5 -> v6, `holiday_mode`, `auto_update_rules`, детектор темной темы | `struct AppConfig` (`holiday_mode`, `scheme_variant`, `contrast_level`, `preset`, ...), `Language`, `TuiTheme`, `FontMode`, `DisplayServer`, `WallpaperBackend` |
+| `src/config/settings/toml.rs` | Сериализатор комментированного `config.toml` (Schema v6) | `to_commented_toml()` |
 | `src/core/mod.rs` | Реэкспорты доменного ядра (`GeneratedPalette`, `HolidayId`, `HolidayMode`, `PaletteOptions`, `SchemeVariant`, `MaterialScheme`, `RgbColor`, `presets`) | Реэкспорты модуля |
 | `src/core/holiday.rs` | Безусловный декларативный реестр праздников (`HOLIDAY_SPECS`), кросс-годовой `DateRange`, `libc::localtime_r`, `TERMONET_HOLIDAY` | `enum HolidayId`, `enum HolidayMode`, `struct HolidaySpec`, `resolve_active_holiday()`, `active_holiday()` |
 | `src/core/image.rs` | Загрузка изображений, извлечение первого кадра GIF/WebP, сжатие | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
@@ -180,7 +181,7 @@ src/
 | `src/wallpaper/monitor.rs` | Хранение путей по мониторам, дедупликация и выбор главного экрана | `struct MonitorWallpapers`, `resolve_primary()` |
 | `src/wallpaper/path.rs` | Percent-декодирование, удаление `file://`, очистка тегов геометрии, проверка файла на диске | `clean_wallpaper_path()`, `sanitize_wallpaper_path()`, `percent_decode()` |
 | `src/wallpaper/provider/mod.rs` | Абстрактный интерфейс провайдеров обоев и диагностический отчет (`tests.rs` рядом) | `trait WallpaperProvider`, `struct ProviderDiagnostic`, `run_all_diagnostics()` |
-| `src/wallpaper/wayland/mod.rs` | Интеграции `awww`/`swww`, `hyprpaper` (UNIX-сокет + конфиг), `swaybg`, `wpaperd` | `query_awww_or_swww()`, `query_hyprpaper()`, `query_swaybg()`, `query_wpaperd()` |
+| `src/wallpaper/wayland/mod.rs` | Интеграции `awww`/`swww`, `hyprpaper` (UNIX-сокет + конфиг), `mpvpaper`, `swaybg`, `wpaperd` | `query_awww_or_swww()`, `query_hyprpaper()`, `query_mpvpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Интеграции GNOME (`gsettings`) и KDE Plasma (парсер `appletsrc` и пакетов тем) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Реэкспорты модуля шаблонов | Реэкспорты модуля |
 | `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `PaletteContextObject` в `views.rs` с `is_dark`/`mode`, `tests.rs`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string()` |
@@ -207,14 +208,15 @@ src/
 
 ### 2.1 Feature-флаги Cargo и границы условной компиляции
 
-Начиная с `v1.7.0`, Termonet предоставляет 7 compile-time feature-флагов Cargo в `Cargo.toml` (все включены по умолчанию):
+Начиная с `v1.7.0` (расширено до 8 флагов с `video`), Termonet предоставляет 8 compile-time feature-флагов Cargo в `Cargo.toml` (все включены по умолчанию):
 
 ```toml
 [features]
-default = ["tui", "registry", "images", "wallpaper", "wayland", "x11", "de"]
+default = ["tui", "registry", "images", "video", "wallpaper", "wayland", "x11", "de"]
 tui = ["dep:ratatui", "dep:crossterm"]
 registry = ["dep:ureq", "dep:sha2"]
 images = ["dep:image", "material-colors/quantize"]
+video = ["images", "dep:matroska-demuxer", "dep:rust_h264", "dep:rusty_h265", "dep:rusty_vp9", "dep:rav1d"]
 wallpaper = ["images"]
 wayland = ["wallpaper"]
 x11 = ["wallpaper"]
@@ -226,7 +228,8 @@ flowchart LR
     W["wayland"] --> WP["wallpaper"]
     X["x11"] --> WP
     D["de"] --> WP
-    WP --> IM["images (`dep:image`, `material-colors/quantize`)"]
+    VD["video (`matroska-demuxer`, `rust_h264`, `rusty_h265`, `rusty_vp9`, `rav1d`)"] --> IM["images (`dep:image`, `material-colors/quantize`)"]
+    WP --> IM
     T["tui (`dep:ratatui`, `dep:crossterm`)"]
     R["registry (`dep:ureq`, `dep:sha2`)"]
 ```
@@ -235,7 +238,7 @@ flowchart LR
 
 | Подсистема | Условие компиляции | Поведение при отключении |
 | :--- | :--- | :--- |
-| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, `extract_seed_candidates` и `GeneratedPalette::from_image_*` закрыты флагом `images`; `From<RgbColor> for ratatui::style::Color` — флагом `tui`. | `RgbColor::from_hex()`, `RgbColor::{relative_luminance, contrast_ratio, wcag_level}`, `WcagLevel`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme` и `TerminalPalette` доступны всегда. |
+| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, `extract_seed_candidates` и `GeneratedPalette::from_image_*` закрыты флагом `images`; `core::video` и `TermonetError::Video` — флагом `video` (`images`). `From<RgbColor> for ratatui::style::Color` — флагом `tui`. | Видеофайлы возвращают понятную ошибку `TermonetError::Config` с требованием `'video'`, если включён только `images`. `RgbColor`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme` и `TerminalPalette` доступны всегда. |
 | **`wallpaper`** (`src/wallpaper/`) | Весь модуль в `src/lib.rs` закрыт флагом `wallpaper`; `wayland/` — `wayland`; `de.rs` — `de`; `FehProvider`/`NitrogenProvider` — `x11`. | `get_wallpaper_monitors()` возвращает `disabled_backend_error()` с именем отсутствующего флага; `query_auto_monitors()` корректно сообщает об ошибке, если не включён ни один из `wayland`/`x11`/`de`. |
 | **`registry`** (`src/registry/`) | Модуль в `src/lib.rs` открывается при `any(feature = "registry", feature = "tui")`; `client`, `RegistryService`, `sha256_hex` и CLI-команды реестра требуют `registry`. | Когда включён `tui` без `registry`, компилируются только `registry::types::{CatalogEntry, CatalogStatus}`, позволяя `AppState` отображать локальные программы без `ureq` и `sha2`. |
 | **`tui`** (`src/tui/`) | Весь модуль в `src/lib.rs` закрыт флагом `tui`; внутри `tui` операции реестра привязаны к `registry`, декодирование картинок — к `images`, опрос демонов — к `wallpaper`. | Запуск `termonet` без `-a`/`--toggle-theme`/`--theme` возвращает `tui_disabled_error()` (`TermonetError::Config`). Внутри `tui` отключённые опции выводят локализованный статус вместо ошибки сборки. |
@@ -390,20 +393,21 @@ flowchart TD
         Par --> W1["Поток 1: awww / swww query"]
         Par --> W2["Поток 2: hyprpaper сокет IPC"]
         Par --> W3["Поток 3: swaybg скан /proc"]
-        Par --> W4["Поток 4: wpaperctl CLI и симлинки"]
-        Par --> W5["Поток 5: GNOME gsettings (если GNOME)"]
-        Par --> W6["Поток 6: KDE Plasma appletsrc (если KDE)"]
+        Par --> W3B["Поток 4: mpvpaper /proc + IPC/fd"]
+        Par --> W4["Поток 5: wpaperctl CLI и симлинки"]
+        Par --> W5["Поток 6: GNOME gsettings (если GNOME)"]
+        Par --> W6["Поток 7: KDE Plasma appletsrc (если KDE)"]
     end
     
-    W1 & W2 & W3 & W4 & W5 & W6 --> Join["Сбор результатов потоков"]
+    W1 & W2 & W3 & W3B & W4 & W5 & W6 --> Join["Сбор результатов потоков"]
     
     Join --> Prio{"Приоритет под текущую сессию"}
     
-    Prio -- "GNOME" --> O_Gnome["Порядок: gnome -> awww -> hypr -> swaybg -> wpaperd -> kde"]
-    Prio -- "KDE" --> O_Kde["Порядок: kde -> awww -> hypr -> swaybg -> wpaperd -> gnome"]
-    Prio -- "Hyprland" --> O_Hypr["Порядок: awww -> hypr -> swaybg -> wpaperd"]
-    Prio -- "Sway" --> O_Sway["Порядок: awww -> swaybg -> wpaperd -> hypr"]
-    Prio -- "Прочее" --> O_Gen["Порядок: awww -> hypr -> swaybg -> wpaperd -> gnome -> kde"]
+    Prio -- "GNOME" --> O_Gnome["Порядок: gnome -> awww -> hypr -> swaybg -> wpaperd -> mpvpaper -> kde"]
+    Prio -- "KDE" --> O_Kde["Порядок: kde -> awww -> hypr -> swaybg -> wpaperd -> mpvpaper -> gnome"]
+    Prio -- "Hyprland" --> O_Hypr["Порядок: awww -> hypr -> swaybg -> wpaperd -> mpvpaper"]
+    Prio -- "Sway" --> O_Sway["Порядок: awww -> swaybg -> wpaperd -> hypr -> mpvpaper"]
+    Prio -- "Прочее" --> O_Gen["Порядок: awww -> hypr -> swaybg -> wpaperd -> mpvpaper -> gnome -> kde"]
     
     O_Gnome & O_Kde & O_Hypr & O_Sway & O_Gen --> Eval{"Первый валидный кандидат с файлом на диске?"}
     
@@ -537,6 +541,9 @@ pub trait WallpaperProvider: Send + Sync {
    - Сканирует `/proc/[0-9]*/cmdline` процессов текущего UID, извлекает пары `-o`/`--output` и `-i`/`--image` (с учетом разделителей `\0` и нескольких запущенных процессов).
 4. **`wpaperd` (`src/wallpaper/wayland/mod.rs`)**:
    - Запускает `wpaperctl all-wallpapers`, при откате читает симлинки из `$XDG_STATE_HOME/wpaperd/wallpapers` (`~/.local/state/wpaperd/wallpapers`) и `~/.cache/wpaperd`.
+5. **`mpvpaper` (`src/wallpaper/wayland/mpvpaper.rs`)**:
+   - Сканирует `/proc/[0-9]*/` (совпадение UID + fast-path по `/proc/<pid>/comm`, сортировка PID по возрастанию), парсит `cmdline` по правилам перестановки GNU `getopt_long` (`hdvfpsa:n:l:o:Z:` и длинные флаги в любом месте до `--`), раскрывает `*` / `ALL` / `all` и мультимониторные списки, разрешает относительные/`~` пути через `/proc/<pid>/cwd`.
+   - Запрашивает `input-ipc-server` (из `-o` / `--mpv-options`) по JSON-IPC с `request_id: 1` (бюджет `150 мс` / `64 КиБ`, пропуск асинхронных `{"event":...}`), а для директорий и плейлистов (`.m3u`/`.m3u8`/`.pls`) сканирует `/proc/<pid>/fd` в порядке убывания дескрипторов (лимит `4096`). Отклоняет сетевые/виртуальные URI (`https://`, `ytdl://`, `-`).
 5. **GNOME (`src/wallpaper/de.rs`)**:
    - Проверяет `picture-options != 'none'`, читает `color-scheme` через `gsettings`, в зависимости от темы запрашивает `picture-uri-dark` или `picture-uri` с взаимным откатом.
 6. **KDE Plasma (`src/wallpaper/de.rs`)**:
@@ -600,7 +607,7 @@ flowchart TD
 | Назначение | Стандартный путь | Описание |
 | :--- | :--- | :--- |
 | **Директория конфигов** | `~/.config/termonet/` | Базовый каталог (`$XDG_CONFIG_HOME/termonet`) |
-| **Файл конфигурации** | `~/.config/termonet/config.toml` | Основные настройки пользователя (Schema v5) |
+| **Файл конфигурации** | `~/.config/termonet/config.toml` | Основные настройки пользователя (Schema v6) |
 | **Пресеты** | `~/.config/termonet/presets/` | Локальные двухрежимные TOML-пресеты (`AppPaths::presets_dir()`) |
 | **Репозитории** | `~/.config/termonet/repos/` | Источники шаблонов (`official.toml` + свои `*.toml`) |
 | **Шаблоны** | `~/.config/termonet/templates/` | Установленные и свои шаблоны MiniJinja (`*.tmpl`) |
@@ -614,10 +621,10 @@ flowchart TD
 
 ### 5.2 Версионирование схемы конфигурации и миграции
 
-Конфигурация в `src/config/settings/mod.rs` (генерация TOML — в `toml.rs`) использует схему версии `CONFIG_SCHEMA_VERSION = 5`:
+Конфигурация в `src/config/settings/mod.rs` (генерация TOML — в `toml.rs`) использует схему версии `CONFIG_SCHEMA_VERSION = 6`:
 * `AppConfig` хранит поля: `language`, `tui_theme`, `font_mode`, `holiday_mode` (`"auto"` по умолчанию, `"off"`, `"new-year"`; переопределяется переменной `TERMONET_HOLIDAY`), `display_server`, `wallpaper_backend`, `primary_monitor`, `enabled_programs` (по умолчанию `[]`), `manual_wallpaper_path`, `create_backups`, `auto_update_rules` (по умолчанию `true`, раз в 7 дней), `scheme_variant` (по умолчанию `Content`), `contrast_level` (`-1.0..=1.0`, по умолчанию `0.0`) и `preset` (`Option<String>`, по умолчанию `None`).
 * `AppConfig::validate()` при загрузке проверяет `contrast_level` в `[-1.0, 1.0]` (нормализуя `-0.0` в `0.0`) и валидирует/нормализует `preset` (пустая строка или `"none"`/`"off"` -> `None`; некорректные/traversal ID отклоняются через `TermonetError::Config`).
-* Устаревшие автогенерированные конфиги (`Schema Version: N` при `N < 5`, включая миграцию v1..v4 -> v5) автоматически обновляются до Schema v5 с сохранением существующих настроек и `enabled_programs`.
+* Устаревшие автогенерированные конфиги (`Schema Version: N` при `N < 6`, включая миграцию v1..v5 -> v6) автоматически обновляются до Schema v6 с сохранением существующих настроек и `enabled_programs`.
 * Все строковые значения в `to_commented_toml()` экранируются через `toml::Value::String(...).to_string()`, исключая поломку TOML при кавычках или обратных слешах в путях.
 * Минимальные пользовательские конфиги без автогенерированного заголовка `Termonet Configuration` не перезаписываются принудительно (`needs_migration()` возвращает `false`).
 * **Инвариант стабильности схемы при разных feature-флагах**: `AppConfig` и все перечисления (`Language`, `TuiTheme`, `FontMode`, `HolidayMode`, `DisplayServer`, `WallpaperBackend`, `SchemeVariant`) компилируются **безусловно** независимо от флагов Cargo. Любой `config.toml` (например, с `wallpaper_backend = "swww"`, `"kde"` или `"feh"`) обязан корректно парситься и сохраняться даже при `--no-default-features`. Фильтрация на этапе компиляции происходит только в `DisplayServer::supported_backends(&self)` через `cfg!(feature = ...)` (для UI/мастера) и в `is_system_dark()` (опрос `gsettings`/`dbus-send` только под `#[cfg(all(feature = "de", target_os = "linux"))]`, иначе возвращается `true`).

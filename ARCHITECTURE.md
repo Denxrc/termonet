@@ -76,11 +76,12 @@ src/
 ├── config/                   # XDG filesystem paths and application configuration (always compiled)
 │   ├── mod.rs                # Public config re-exports
 │   ├── paths.rs              # AppPaths: XDG dirs (presets/, repos/, registry_cache/, installed.toml) and ~ expansion
-│   ├── settings/             # AppConfig schema (v5), validate(), v1..v4 -> v5 migrations (`mod.rs`), commented TOML (`toml.rs`)
+│   ├── settings/             # AppConfig schema (v6), validate(), v1..v5 -> v6 migrations (`mod.rs`), commented TOML (`toml.rs`)
 │   └── state.rs              # AppStateCache persistence (~/.local/state/termonet/state.toml; CacheSource::Preset, engine options & last_seed_candidates)
 ├── core/                     # Pure domain: color types, quantization, palette math, and presets (always compiled)
-│   ├── mod.rs                # Core module re-exports (gates `image` on `images`)
-│   ├── image.rs              # [feature = "images"] Image loading, animated GIF/WebP frame-0, downscaling
+│   ├── mod.rs                # Core module re-exports (gates `image` on `images`, `video` on `video`)
+│   ├── image.rs              # [feature = "images"] Image loading, animated GIF/WebP frame-0, video delegation, downscaling
+│   ├── video/                # [feature = "video"] Pure-Rust ISO-BMFF/MKV demuxing & H.264/H.265/VP9/AV1 frame-0 decoding
 │   ├── color.rs              # RgbColor (zero-alloc hex, unconditional WCAG 2.1 luminance/contrast; `From<RgbColor> for ratatui::style::Color` on `tui`), WcagLevel, MaterialScheme, TerminalPalette
 │   ├── holiday.rs            # Unconditional declarative HOLIDAY_SPECS registry, cross-year DateRange, libc::localtime_r, HolidayMode & TERMONET_HOLIDAY resolver
 │   ├── palette.rs            # SchemeVariant (9), PaletteOptions, GeneratedPalette (`from_seed_color*` always; `extract_seed_candidates` & `from_image_path_with_candidates` on `images`)
@@ -99,7 +100,7 @@ src/
 │   ├── monitor.rs            # MonitorWallpapers and multi-monitor resolution policies
 │   ├── path.rs               # Percent-decoding, URL stripping, and disk file validation
 │   ├── provider/             # WallpaperProvider trait (`mod.rs`), `wayland.rs`, `de.rs`, `x11.rs`
-│   ├── wayland/              # [feature = "wayland"] Wayland daemons (`mod.rs`, `awww.rs`, `hyprpaper.rs`, `swaybg.rs`, `wpaperd.rs`)
+│   ├── wayland/              # [feature = "wayland"] Wayland daemons (`mod.rs`, `awww.rs`, `hyprpaper.rs`, `mpvpaper.rs`, `swaybg.rs`, `wpaperd.rs`)
 │   └── de.rs                 # [feature = "de"] Desktop environments: GNOME (gsettings) and KDE Plasma (appletsrc)
 ├── template/                 # MiniJinja template rendering, backups, and rule injection (always compiled)
 │   ├── mod.rs                # Template module re-exports
@@ -158,7 +159,7 @@ src/
 | `src/wallpaper/monitor.rs` | Multi-monitor output storage and deduplication / primary monitor arbitration | `struct MonitorWallpapers`, `resolve_primary()` |
 | `src/wallpaper/path.rs` | Percent-decoding, URL stripping, geometry/crop flag cleaning, filesystem verification | `clean_wallpaper_path()`, `sanitize_wallpaper_path()`, `percent_decode()` |
 | `src/wallpaper/provider/mod.rs` | Abstract wallpaper daemon interface (`wayland.rs`, `de.rs`, `x11.rs` providers) | `trait WallpaperProvider`, `struct ProviderDiagnostic`, `run_all_diagnostics()` |
-| `src/wallpaper/wayland/mod.rs` | Wayland backend coordinator (`awww.rs`, `hyprpaper.rs`, `swaybg.rs`, `wpaperd.rs`) | `query_awww_or_swww()`, `query_hyprpaper()`, `query_swaybg()`, `query_wpaperd()` |
+| `src/wallpaper/wayland/mod.rs` | Wayland backend coordinator (`awww.rs`, `hyprpaper.rs`, `mpvpaper.rs`, `swaybg.rs`, `wpaperd.rs`) | `query_awww_or_swww()`, `query_hyprpaper()`, `query_mpvpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Implementations for GNOME (`gsettings`) and KDE Plasma (appletsrc config parser & theme resolution) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Template module re-exports | Module re-exports |
 | `src/template/engine/mod.rs` | MiniJinja engine (`mod.rs`), color formatting `filters.rs`, and `PaletteContextObject` (`views.rs`: `is_dark`/`mode`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string()` |
@@ -185,14 +186,15 @@ src/
 
 ### 2.1 Cargo Feature Flags & Conditional Compilation Boundaries
 
-Starting with `v1.7.0`, Termonet exposes 7 compile-time Cargo feature flags in `Cargo.toml`, all enabled by default:
+Starting with `v1.7.0` (expanded to 8 flags with `video`), Termonet exposes 8 compile-time Cargo feature flags in `Cargo.toml`, all enabled by default:
 
 ```toml
 [features]
-default = ["tui", "registry", "images", "wallpaper", "wayland", "x11", "de"]
+default = ["tui", "registry", "images", "video", "wallpaper", "wayland", "x11", "de"]
 tui = ["dep:ratatui", "dep:crossterm"]
 registry = ["dep:ureq", "dep:sha2"]
 images = ["dep:image", "material-colors/quantize"]
+video = ["images", "dep:matroska-demuxer", "dep:rust_h264", "dep:rusty_h265", "dep:rusty_vp9", "dep:rav1d"]
 wallpaper = ["images"]
 wayland = ["wallpaper"]
 x11 = ["wallpaper"]
@@ -204,7 +206,8 @@ flowchart LR
     W["wayland"] --> WP["wallpaper"]
     X["x11"] --> WP
     D["de"] --> WP
-    WP --> IM["images (`dep:image`, `material-colors/quantize`)"]
+    VD["video (`matroska-demuxer`, `rust_h264`, `rusty_h265`, `rusty_vp9`, `rav1d`)"] --> IM["images (`dep:image`, `material-colors/quantize`)"]
+    WP --> IM
     T["tui (`dep:ratatui`, `dep:crossterm`)"]
     R["registry (`dep:ureq`, `dep:sha2`)"]
 ```
@@ -213,7 +216,7 @@ flowchart LR
 
 | Subsystem | Compile-Time Gate | Behavior When Disabled |
 | :--- | :--- | :--- |
-| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, `extract_seed_candidates`, and `GeneratedPalette::from_image_*` are gated on `images`; `From<RgbColor> for ratatui::style::Color` is gated on `tui`. | `RgbColor::from_hex()`, `RgbColor::{relative_luminance, contrast_ratio, wcag_level}`, `WcagLevel`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme`, and `TerminalPalette` remain always available. |
+| **`core`** (`src/core/`) | `core::image`, `TermonetError::Image`, `extract_seed_candidates`, and `GeneratedPalette::from_image_*` are gated on `images`; `core::video` and `TermonetError::Video` are gated on `video` (`images`). `From<RgbColor> for ratatui::style::Color` is gated on `tui`. | Video paths return a clear `TermonetError::Config` requesting `'video'` when only `images` is active. `RgbColor`, `SchemeVariant`, `PaletteOptions`, `GeneratedPalette::from_seed_color_with_options()`, `presets`, `MaterialScheme`, and `TerminalPalette` remain always available. |
 | **`wallpaper`** (`src/wallpaper/`) | Whole module in `src/lib.rs` is gated on `wallpaper`; `wayland/` on `wayland`; `de.rs` on `de`; `FehProvider`/`NitrogenProvider` on `x11`. | `get_wallpaper_monitors()` returns `disabled_backend_error()` naming the missing feature when a gated backend is requested; `query_auto_monitors()` fails cleanly if none of `wayland`/`x11`/`de` are compiled. |
 | **`registry`** (`src/registry/`) | Module in `src/lib.rs` is gated on `any(feature = "registry", feature = "tui")`; `client`, `RegistryService`, `sha256_hex`, and CLI subcommands require `registry`. | When only `tui` is enabled without `registry`, `registry::types::{CatalogEntry, CatalogStatus}` compile so `AppState` renders local/installed programs without pulling `ureq` or `sha2`. |
 | **`tui`** (`src/tui/`) | Whole module in `src/lib.rs` is gated on `tui`; inside `tui`, registry actions/catalog sync are gated on `registry`, image decoding on `images`, and daemon probing on `wallpaper`. | Running `termonet` without `-a`/`--toggle-theme`/`--theme` returns `tui_disabled_error()` (`TermonetError::Config`). Inside `tui`, missing optional features surface localized status errors instead of failing to compile. |
@@ -368,20 +371,21 @@ flowchart TD
         Par --> W1["Thread 1: awww / swww query"]
         Par --> W2["Thread 2: hyprpaper socket IPC"]
         Par --> W3["Thread 3: swaybg /proc scan"]
-        Par --> W4["Thread 4: wpaperctl CLI & state symlinks"]
-        Par --> W5["Thread 5: GNOME gsettings (if GNOME)"]
-        Par --> W6["Thread 6: KDE Plasma appletsrc (if KDE)"]
+        Par --> W3B["Thread 4: mpvpaper /proc + IPC/fd"]
+        Par --> W4["Thread 5: wpaperctl CLI & state symlinks"]
+        Par --> W5["Thread 6: GNOME gsettings (if GNOME)"]
+        Par --> W6["Thread 7: KDE Plasma appletsrc (if KDE)"]
     end
     
-    W1 & W2 & W3 & W4 & W5 & W6 --> Join["Join Thread Results"]
+    W1 & W2 & W3 & W3B & W4 & W5 & W6 --> Join["Join Thread Results"]
     
     Join --> Prio{"Apply Context-Aware Priority Ordering"}
     
-    Prio -- "GNOME Session" --> O_Gnome["Check order: [gnome, awww, hypr, swaybg, wpaperd, kde]"]
-    Prio -- "KDE Session" --> O_Kde["Check order: [kde, awww, hypr, swaybg, wpaperd, gnome]"]
-    Prio -- "Hyprland Session" --> O_Hypr["Check order: [awww, hypr, swaybg, wpaperd]"]
-    Prio -- "Sway Session" --> O_Sway["Check order: [awww, swaybg, wpaperd, hypr]"]
-    Prio -- "Generic / Other" --> O_Gen["Check order: [awww, hypr, swaybg, wpaperd, gnome, kde]"]
+    Prio -- "GNOME Session" --> O_Gnome["Check order: [gnome, awww, hypr, swaybg, wpaperd, mpvpaper, kde]"]
+    Prio -- "KDE Session" --> O_Kde["Check order: [kde, awww, hypr, swaybg, wpaperd, mpvpaper, gnome]"]
+    Prio -- "Hyprland Session" --> O_Hypr["Check order: [awww, hypr, swaybg, wpaperd, mpvpaper]"]
+    Prio -- "Sway Session" --> O_Sway["Check order: [awww, swaybg, wpaperd, hypr, mpvpaper]"]
+    Prio -- "Generic / Other" --> O_Gen["Check order: [awww, hypr, swaybg, wpaperd, mpvpaper, gnome, kde]"]
     
     O_Gnome & O_Kde & O_Hypr & O_Sway & O_Gen --> Eval{"First valid candidate with existing file?"}
     
@@ -552,6 +556,12 @@ The provider registry is exposed via `all_providers() -> Vec<Box<dyn WallpaperPr
   - Invokes CLI tool `wpaperctl all-wallpapers` and parses output formatted as `<monitor>: <path>`.
   - Fallback: Inspects state directory symlinks in `$XDG_STATE_HOME/wpaperd/wallpapers`, `~/.local/state/wpaperd/wallpapers`, and `~/.cache/wpaperd` to resolve active monitor wallpaper paths.
 
+#### 5. `mpvpaper` Daemon (`src/wallpaper/wayland/mpvpaper.rs`)
+- **Query Strategy**:
+  - Scans `/proc/[0-9]*/` (UID match + 16-byte `/proc/<pid>/comm` check, ascending PID order) and parses `cmdline` with GNU `getopt_long` permutation (`hdvfpsa:n:l:o:Z:` and long flags anywhere before `--`).
+  - Expands `*` / `ALL` / `all` outputs to `"default"` and splits space-separated output names; resolves relative/`~` paths against `/proc/<pid>/cwd`.
+  - Queries live `input-ipc-server` Unix sockets (from `-o` / `--mpv-options`) using `{"command":["get_property","path"],"request_id":1}\n` within a `150 ms` / `64 KiB` budget while skipping async `{"event":...}` lines, falling back to `/proc/<pid>/fd` (descending numeric fd scan, max `4096`) when target is a directory or `.m3u`/`.m3u8`/`.pls` playlist. Ignores network/virtual URIs (`https://`, `ytdl://`, `-`) cleanly.
+
 #### 5. GNOME Desktop Environment (`src/wallpaper/de.rs`)
 - **Query Strategy**:
   1. **Option Check**: Runs `gsettings get org.gnome.desktop.background picture-options`. If set to `'none'`, wallpaper rendering is disabled and an error is returned immediately.
@@ -681,7 +691,7 @@ Termonet adheres strictly to the FreeDesktop XDG Base Directory Specification vi
 | Directory / File | Standard Linux Location | Purpose |
 | :--- | :--- | :--- |
 | **Config Directory** | `~/.config/termonet/` | Base directory for user configuration and overrides |
-| **Config File** | `~/.config/termonet/config.toml` | Main user configuration (Schema v5) |
+| **Config File** | `~/.config/termonet/config.toml` | Main user configuration (Schema v6) |
 | **Presets Directory** | `~/.config/termonet/presets/` | Custom local dual-mode TOML color presets (`AppPaths::presets_dir()`) |
 | **Repos Directory** | `~/.config/termonet/repos/` | Repository source definitions (`official.toml` + custom `*.toml`) |
 | **Templates Directory** | `~/.config/termonet/templates/` | Installed or custom MiniJinja templates (`*.tmpl`) |
@@ -701,7 +711,7 @@ Paths starting with `~/` or bare `~` are expanded against the user's `$HOME` env
 Configuration persistence is managed in `src/config/settings/mod.rs` (with TOML rendering in `toml.rs`) under schema version:
 
 ```rust
-const CONFIG_SCHEMA_VERSION: u32 = 5;
+const CONFIG_SCHEMA_VERSION: u32 = 6;
 ```
 
 #### Configuration Structure (`AppConfig`):
@@ -726,7 +736,7 @@ pub struct AppConfig {
 
 #### Validation & Automatic Migration:
 - `AppConfig::validate()` runs on `load_from_path()` to enforce `contrast_level` in `-1.0..=1.0` (normalizing `-0.0` to `0.0`) and validate/normalize `preset` (empty strings or `"none"`/`"off"` normalize to `None`; invalid/traversal IDs return `TermonetError::Config`).
-- When an outdated Termonet header schema (`Schema Version: N` with `N < 5`, covering v1..v4 -> v5) or missing configuration file is encountered, Termonet automatically upgrades to Schema v5 while preserving existing `enabled_programs` and settings (defaulting `holiday_mode` to `"auto"`).
+- When an outdated Termonet header schema (`Schema Version: N` with `N < 6`, covering v1..v5 -> v6) or missing configuration file is encountered, Termonet automatically upgrades to Schema v6 while preserving existing `enabled_programs` and settings (defaulting `holiday_mode` to `"auto"`).
 - Minimal custom user configs without the `# Termonet Configuration` header are left untouched (`needs_migration()` returns `false`).
 
 #### Schema Stability Invariant Across Feature Flags:

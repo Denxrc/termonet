@@ -25,7 +25,7 @@
 
 **Termonet** extracts dominant colors from your active desktop wallpaper (or a direct HEX seed), derives harmonized **Material You (Material 3)** light/dark schemes alongside 16-color ANSI terminal palettes, and injects them safely into your application dotfiles without altering custom settings. It runs with zero root privileges and zero Python/Node runtime dependencies, exposing both an interactive `ratatui` dashboard and a sub-5ms headless CLI.
 
-> **Status (`v2.2.0`)**: Interactive 4-workspace **TUI v2** (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview source/variant pickers, top-5 seed candidates, WCAG 2.1 contrast audit, compact system settings modal & first-run onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), Material 3 scheme variants & contrast tuning (`--variant`, `--contrast`), built-in & custom dual-mode presets (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Status (`v2.2.0`)**: Interactive 4-workspace **TUI v2** (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview source/variant pickers, top-5 seed candidates, WCAG 2.1 contrast audit, compact system settings modal & first-run onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, `mpvpaper`, GNOME, KDE Plasma, `feh`, `nitrogen`), pure-Rust first-frame video decoding (`MP4`, `M4V`, `MOV`, `MKV`, `WebM` across `H.264`, `H.265/HEVC`, `VP9`, `AV1`), Material 3 scheme variants & contrast tuning (`--variant`, `--contrast`), built-in & custom dual-mode presets (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -54,15 +54,16 @@ cargo build --release --locked
 install -Dm755 target/release/termonet ~/.local/bin/termonet
 ```
 
-All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v5 compatibility):
+All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v6 compatibility):
 
 | Feature | Default | Transitive / Optional Dependencies | Enabled Capabilities |
 | :--- | :---: | :--- | :--- |
 | `tui` | Yes | `ratatui`, `crossterm` (+ `registry::types` catalog structs) | Interactive 4-step TUI, onboarding wizard (`-i`/`--wizard`), TUI controls |
 | `registry` | Yes | `ureq`, `sha2` | External HTTPS template registry (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`, `--reset-rules`, `--sync-repos`, `-y`/`--yes`) & weekly auto-update |
 | `images` | Yes | `image`, `material-colors/quantize` | Raster decoding (`PNG`, `JPG`, `GIF`, `WebP`), Celebi quantization, `-w/--wallpaper`, `[WALLPAPER_PATH]`, and `manual` backend |
+| `video` | Yes | `images`, `matroska-demuxer`, `rust_h264`, `rusty_h265`, `rusty_vp9`, `rav1d` | Pure-Rust first-frame video decoding (`MP4`, `M4V`, `MOV`, `MKV`, `WebM` — `H.264`, `H.265/HEVC`, `VP9`, `AV1`) with zero external binaries (`ffmpeg`/`mpv`) |
 | `wallpaper` | Yes | `images` | Active wallpaper monitoring framework (`WallpaperProvider`, `MonitorWallpapers`, `auto` detection, `--debug-wallpaper`) |
-| `wayland` | Yes | `wallpaper` | Wayland wallpaper backends (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`) |
+| `wayland` | Yes | `wallpaper` | Wayland wallpaper backends (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, `mpvpaper`) |
 | `x11` | Yes | `wallpaper` | X11 wallpaper backends (`feh`, `nitrogen`) |
 | `de` | Yes | `wallpaper` | Desktop environment wallpaper & dark-mode probing (GNOME `gsettings`/portal, KDE Plasma `appletsrc`) |
 
@@ -85,7 +86,7 @@ cargo build --release --locked --no-default-features --features "tui,wayland"
 ### First Launch
 
 ```bash
-termonet --version       # termonet 2.2.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
+termonet --version       # termonet 2.2.0 (+tui +registry +images +video +wallpaper +wayland +x11 +de)
 termonet                 # Launch interactive TUI (opens onboarding wizard on first run)
 termonet --apply         # Headless: apply theme from active wallpaper and exit
 termonet --toggle-theme  # Instantly toggle dark/light theme (< 5 ms from cache)
@@ -102,7 +103,9 @@ cargo clippy --all-targets --no-default-features --features tui -- -D warnings
 cargo test --locked
 cargo test --locked --no-default-features
 cargo test --locked --no-default-features --features "tui,images"
+cargo test --locked --no-default-features --features video
 cargo test --locked --no-default-features --features wayland
+cargo test --locked --no-default-features --features "wayland,video"
 ```
 
 </details>
@@ -118,10 +121,10 @@ cargo test --locked --no-default-features --features wayland
 | **Fast Image Pipeline** | In-memory 128×128 downscaling (`image`), frame-0 GIF/WebP extraction, Celebi quantization, and stack-allocated HEX/RGB serialization. |
 | **External Apps Registry** | Zero built-in templates in the binary; official [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `repos/*.toml` with `ureq`/`rustls`, SHA-256 verification, in-memory pre-validation, and weekly auto-updates. |
 | **Responsive TUI v2 & Atmosphere** | `ratatui` 4-workspace dashboard (`Theme`, `Preview`, `Apps`, `Apply`) with `BorderType::Rounded` Material cards, extensible seasonal/holiday header atmosphere (`Dec 15 – Jan 15` New Year snowfall & garland with zero idle CPU when inactive, `TERMONET_HOLIDAY` override), live-preview `Source`/`Variant` pickers (`Esc` lossless rollback, seasonal section highlight), top-5 wallpaper seed candidate cycling, terminal/code/UI mockup + WCAG 2.1 contrast audit (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), unified Apps + Details card (`x` hook toggle), compact `s`/`F2` System Settings modal vs First-Run Wizard, `?` Help overlay, and `EN`/`RU` localization. |
-| **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing across Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma, and X11 (`feh`, `nitrogen`). |
+| **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing across Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg` `/proc`, `mpvpaper` `/proc` + IPC/`fd`), GNOME, KDE Plasma, X11 (`feh`, `nitrogen`), and universal relative/`~` path resolution. |
 | **Non-Destructive Templates** | Embedded MiniJinja engine with `[[files]]` multi-file rules, isolated marker blocks (`>>> termonet colors >>>`), structured `ini`/`json` (comment-preserving JSONC via `serde_json`)/`marker_block` `[[patches]]`, legacy Pywal replacement, and `.original` master backups. |
 | **Symlink-Safe & Idempotent** | `safe_write()` resolves symlinks, preserves POSIX permissions, skips no-op writes, and `state.toml` fingerprints prevent idle reloads (`< 5 ms` on `--toggle-theme`). |
-| **Modular Feature Flags** | 7 compile-time Cargo flags (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v5 invariant across all builds (color engine, holiday registry & presets work even with `--no-default-features`). |
+| **Modular Feature Flags** | 8 compile-time Cargo flags (`tui`, `registry`, `images`, `video`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v6 invariant across all builds (color engine, holiday registry & presets work even with `--no-default-features`). |
 
 ---
 
@@ -154,13 +157,13 @@ Wallpaper Daemon / -w PATH / -c #HEX / --preset NAME
 
 ```text
 termonet/
-├── Cargo.toml                  # Package manifest (Edition 2024, 7 Cargo features, LTO, strip = true, panic = "abort")
+├── Cargo.toml                  # Package manifest (Edition 2024, MSRV 1.97, 8 Cargo features, LTO, strip = true, panic = "abort")
 └── src/
     ├── main.rs                 # Entry point, CLI/registry/TUI dispatch, weekly update check
     ├── lib.rs & error.rs       # Crate root, feature-gated module exports, and typed TermonetError (thiserror)
     ├── cli/                    # Strict CLI parser, help/version formatting, headless apply & registry commands
-    ├── config/                 # XDG paths (presets/, repos/), Schema v5 config.toml, system dark detector, state.toml
-    ├── core/                   # Image preprocessing (feature "images"), holiday registry, RgbColor, 9-variant/contrast MD3 + ANSI 16, 13 built-in & local presets
+    ├── config/                 # XDG paths (presets/, repos/), Schema v6 config.toml, system dark detector, state.toml
+    ├── core/                   # Image/video preprocessing ("images", "video"), holiday registry, RgbColor, MD3 + ANSI 16, 13 presets
     ├── registry/               # Remote registry client (feature "registry"; types shared with "tui")
     ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends (features "wallpaper", "wayland", "x11", "de")
     ├── template/               # MiniJinja (SemiStrict), symlink-safe safe_write(), path/hook safety policies, marker & INI/JSON patching
@@ -359,7 +362,7 @@ systemctl --user enable --now termonet.timer
 
 ## ▸ Configuration, Repositories & Custom Templates
 
-Termonet stores its commented configuration at `~/.config/termonet/config.toml` (Schema v5; missing keys use defaults, and minimal user configs without the generated header are preserved untouched), custom color presets in `~/.config/termonet/presets/*.toml`, repository sources in `~/.config/termonet/repos/*.toml`, and registry state/cache in `~/.local/state/termonet/installed.toml` and `~/.local/state/termonet/registry_cache/`:
+Termonet stores its commented configuration at `~/.config/termonet/config.toml` (Schema v6; missing keys use defaults, and minimal user configs without the generated header are preserved untouched), custom color presets in `~/.config/termonet/presets/*.toml`, repository sources in `~/.config/termonet/repos/*.toml`, and registry state/cache in `~/.local/state/termonet/installed.toml` and `~/.local/state/termonet/registry_cache/`:
 
 ```toml
 language = "en"              # "ru" | "en"
@@ -367,7 +370,7 @@ tui_theme = "dark"           # "dark" | "light" | "system"
 font_mode = "pixel"          # "pixel" | "standard"
 holiday_mode = "auto"        # "auto" | "off" | "new-year" (override via TERMONET_HOLIDAY)
 display_server = "wayland"   # "wayland" | "x11"
-wallpaper_backend = "auto"   # "auto", "awww", "swww", "hyprpaper", "wpaperd", "swaybg", "gnome", "kde", "feh", "nitrogen", "manual"
+wallpaper_backend = "auto"   # "auto", "awww", "swww", "hyprpaper", "wpaperd", "swaybg", "mpvpaper", "gnome", "kde", "feh", "nitrogen", "manual"
 scheme_variant = "content"   # "content" | "tonal-spot" | "vibrant" | "expressive" | "fidelity" | "monochrome" | "neutral" | "rainbow" | "fruit-salad"
 contrast_level = 0.0         # -1.0..=1.0
 # preset = "catppuccin"      # Optional static preset (overrides dynamic wallpaper/seed generation)
@@ -377,13 +380,13 @@ create_backups = false
 ```
 
 <details>
-<summary>Full commented config.toml reference (Schema v5), custom presets & repositories</summary>
+<summary>Full commented config.toml reference (Schema v6), custom presets & repositories</summary>
 
 ```toml
 # ==============================================================================
 # Termonet Configuration
 # Path: ~/.config/termonet/config.toml
-# Schema Version: 5
+# Schema Version: 6
 # ==============================================================================
 
 language = "en"

@@ -25,7 +25,7 @@
 
 **Termonet** извлекает доминантные цвета из активных обоев рабочего стола (или заданного HEX-цвета), рассчитывает гармонизированные светлую и тёмную схемы **Material You (Material 3)** вместе с 16-цветной ANSI-палитрой терминала и аккуратно внедряет их в конфиги приложений без повреждения пользовательских настроек. Утилита работает без root-прав и интерпретаторов вроде Python или Node.js, объединяя интерактивный TUI на `ratatui` и автономный CLI со скоростью отклика < 5 мс.
 
-> **Статус (`v2.2.0`)**: Интерактивный 4-вкладочный **TUI v2** (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) с live-preview пикерами источника и варианта, выбором из топ-5 seed-кандидатов, аудитом контраста WCAG 2.1, компактной модалкой системных настроек и мастером первого запуска, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, GNOME, KDE Plasma, `feh`, `nitrogen`), настройка вариантов и контрастности Material 3 (`--variant`, `--contrast`), встроенные и пользовательские двухрежимные пресеты (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+> **Статус (`v2.2.0`)**: Интерактивный 4-вкладочный **TUI v2** (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) с live-preview пикерами источника и варианта, выбором из топ-5 seed-кандидатов, аудитом контраста WCAG 2.1, компактной модалкой системных настроек и мастером первого запуска, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, `mpvpaper`, GNOME, KDE Plasma, `feh`, `nitrogen`), встроенное pure-Rust декодирование первого кадра видео (`MP4`, `M4V`, `MOV`, `MKV`, `WebM` — `H.264`, `H.265/HEVC`, `VP9`, `AV1`), настройка вариантов и контрастности Material 3 (`--variant`, `--contrast`), встроенные и пользовательские двухрежимные пресеты (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 ---
 
@@ -33,7 +33,7 @@
 
 ### Готовый статический бинарник
 
-Скачайте готовый статический архив для Linux (`x86_64` или `aarch64`, без привязки к версии `glibc`, собран со всеми 7 флагами по умолчанию), проверьте `SHA256SUMS.txt` и установите бинарник в `~/.local/bin`:
+Скачайте готовый статический архив для Linux (`x86_64` или `aarch64`, без привязки к версии `glibc`, собран со всеми 8 флагами по умолчанию), проверьте `SHA256SUMS.txt` и установите бинарник в `~/.local/bin`:
 
 ```bash
 VERSION="v2.2.0" ARCH="$(uname -m)"
@@ -54,15 +54,16 @@ cargo build --release --locked
 install -Dm755 target/release/termonet ~/.local/bin/termonet
 ```
 
-Все опциональные подсистемы можно включать и отключать при компиляции через Cargo `[features]` (без нарушения совместимости `config.toml` Schema v5):
+Все опциональные подсистемы можно включать и отключать при компиляции через Cargo `[features]` (без нарушения совместимости `config.toml` Schema v6):
 
 | Флаг | По умолчанию | Транзитивные / опциональные зависимости | Включаемая функциональность |
 | :--- | :---: | :--- | :--- |
 | `tui` | Да | `ratatui`, `crossterm` (+ структуры каталога `registry::types`) | Интерактивный 4-шаговый TUI, мастер настройки (`-i`/`--wizard`), управление в TUI |
 | `registry` | Да | `ureq`, `sha2` | Внешний HTTPS-реестр шаблонов (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`, `--reset-rules`, `--sync-repos`, `-y`/`--yes`) и автообновление раз в 7 дней |
 | `images` | Да | `image`, `material-colors/quantize` | Декодирование растра (`PNG`, `JPG`, `GIF`, `WebP`), квантование Celebi, `-w/--wallpaper`, `[WALLPAPER_PATH]` и бэкенд `manual` |
+| `video` | Да | `images`, `matroska-demuxer`, `rust_h264`, `rusty_h265`, `rusty_vp9`, `rav1d` | Pure-Rust декодирование первого кадра видео (`MP4`, `M4V`, `MOV`, `MKV`, `WebM` — `H.264`, `H.265/HEVC`, `VP9`, `AV1`) без внешних бинарников (`ffmpeg`/`mpv`) |
 | `wallpaper` | Да | `images` | Фреймворк мониторинга активных обоев (`WallpaperProvider`, `MonitorWallpapers`, режим `auto`, `--debug-wallpaper`) |
-| `wayland` | Да | `wallpaper` | Бэкенды обоев Wayland (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`) |
+| `wayland` | Да | `wallpaper` | Бэкенды обоев Wayland (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, `mpvpaper`) |
 | `x11` | Да | `wallpaper` | Бэкенды обоев X11 (`feh`, `nitrogen`) |
 | `de` | Да | `wallpaper` | Опрос обоев и тёмной темы DE (GNOME `gsettings`/портал, KDE Plasma `appletsrc`) |
 
@@ -85,7 +86,7 @@ cargo build --release --locked --no-default-features --features "tui,wayland"
 ### Первый запуск
 
 ```bash
-termonet --version       # termonet 2.2.0 (+tui +registry +images +wallpaper +wayland +x11 +de)
+termonet --version       # termonet 2.2.0 (+tui +registry +images +video +wallpaper +wayland +x11 +de)
 termonet                 # Запуск интерактивного TUI (при первом запуске откроется мастер настройки)
 termonet --apply         # Автономно применить тему из активных обоев и выйти
 termonet --toggle-theme  # Мгновенно переключить тёмную/светлую тему (< 5 мс из кэша)
@@ -102,7 +103,9 @@ cargo clippy --all-targets --no-default-features --features tui -- -D warnings
 cargo test --locked
 cargo test --locked --no-default-features
 cargo test --locked --no-default-features --features "tui,images"
+cargo test --locked --no-default-features --features video
 cargo test --locked --no-default-features --features wayland
+cargo test --locked --no-default-features --features "wayland,video"
 ```
 
 </details>
@@ -118,10 +121,10 @@ cargo test --locked --no-default-features --features wayland
 | **Быстрая обработка** | Сжатие в памяти до 128×128 (`image`), извлечение первого кадра GIF/WebP, квантование Celebi и zero-alloc сериализация HEX/RGB. |
 | **Внешний реестр шаблонов** | Чистый бинарник без вшитых конфигов; официальный [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `repos/*.toml` поверх `ureq`/`rustls`, проверка SHA-256 и еженедельное автообновление. |
 | **Адаптивный TUI v2 и атмосфера** | 4-вкладочный интерфейс на `ratatui` (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) со скруглёнными карточками `BorderType::Rounded`, расширяемой праздничной атмосферой шапки (`15 дек – 15 янв` новогодний снег и гирлянда с нулевой нагрузкой CPU вне сезона, переопределение через `TERMONET_HOLIDAY`), live-preview пикерами `Source`/`Variant` (откат по `Esc`, сезонная секция пресетов), перебором топ-5 seed-кандидатов обоев, мокапом терминала/кода/UI + аудитом контраста WCAG 2.1 (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), карточкой деталей приложений (`x` для хука), компактными настройками `s`/`F2` и мастером первого запуска, справкой `?` и локализацией `RU`/`EN`. |
-| **Поиск обоев везде** | Параллельный опрос (`std::thread::scope`) для Wayland (`awww`, `swww`, `hyprpaper` сокет/конфиг, `wpaperd`, `swaybg` `/proc`), GNOME, KDE Plasma и X11 (`feh`, `nitrogen`). |
+| **Поиск обоев везде** | Параллельный опрос (`std::thread::scope`) для Wayland (`awww`, `swww`, `hyprpaper` сокет/конфиг, `wpaperd`, `swaybg` `/proc`, `mpvpaper` `/proc` + IPC/`fd`), GNOME, KDE Plasma, X11 (`feh`, `nitrogen`) и универсальное разрешение относительных/`~` путей. |
 | **Безопасные шаблоны** | Встроенный MiniJinja с многофайловыми правилами `[[files]]`, изолированными маркерами (`>>> termonet colors >>>`), структурными патчами `ini`/`json` (JSONC с сохранением комментариев через `serde_json`)/`marker_block` в `[[patches]]`, заменой импортов Pywal и вечным бэкапом `.original`. |
 | **Симлинки и кэш состояния** | `safe_write()` сохраняет симлинки и права доступа, пропускает лишние перезаписи, а `state.toml` исключает холостые срабатывания (`< 5 мс` на `--toggle-theme`). |
-| **Модульные feature-флаги** | 7 compile-time флагов Cargo (`tui`, `registry`, `images`, `wallpaper`, `wayland`, `x11`, `de`), отображаемых в `--version` (`+`/`-`) при сохранении инварианта схемы `config.toml` v5 во всех сборках (движок палитр, реестр праздников и пресеты работают даже при `--no-default-features`). |
+| **Модульные feature-флаги** | 8 compile-time флагов Cargo (`tui`, `registry`, `images`, `video`, `wallpaper`, `wayland`, `x11`, `de`), отображаемых в `--version` (`+`/`-`) при сохранении инварианта схемы `config.toml` v6 во всех сборках (движок палитр, реестр праздников и пресеты работают даже при `--no-default-features`). |
 
 ---
 
@@ -154,13 +157,13 @@ cargo test --locked --no-default-features --features wayland
 
 ```text
 termonet/
-├── Cargo.toml                  # Манифест (Edition 2024, 7 feature-флагов Cargo, Thin LTO, strip = true, panic = "abort")
+├── Cargo.toml                  # Манифест (Edition 2024, MSRV 1.97, 8 feature-флагов Cargo, Thin LTO, strip = true, panic = "abort")
 └── src/
     ├── main.rs                 # Точка входа, маршрутизация CLI/реестра/TUI и недельная проверка обновлений
     ├── lib.rs & error.rs       # Корень крейта, feature-gated экспорты модулей и TermonetError (thiserror)
     ├── cli/                    # Строгий парсер CLI, справка/--version, headless-режим и команды реестра
-    ├── config/                 # Пути XDG (presets/, repos/), config.toml (Schema v5), детектор темы, state.toml
-    ├── core/                   # Обработка картинок (флаг "images"), реестр праздников, RgbColor, 9 вариантов/контраст MD3 + ANSI 16, 13 пресетов
+    ├── config/                 # Пути XDG (presets/, repos/), config.toml (Schema v6), детектор темы, state.toml
+    ├── core/                   # Обработка фото/видео ("images", "video"), реестр праздников, RgbColor, MD3 + ANSI 16, 13 пресетов
     ├── registry/               # Клиент реестра (флаг "registry"; типы каталога доступны также для "tui")
     ├── wallpaper/              # Трейт WallpaperProvider, бэкенды Wayland/DE/X11 (флаги "wallpaper", "wayland", "x11", "de")
     ├── template/               # Движок MiniJinja (SemiStrict), safe_write(), политика путей/хуков, маркеры и INI/JSON-патчинг
@@ -359,7 +362,7 @@ systemctl --user enable --now termonet.timer
 
 ## ▸ Конфигурация, репозитории и свои шаблоны
 
-Конфигурация с подробными комментариями хранится в `~/.config/termonet/config.toml` (схема v5; пропущенные ключи подставляются по умолчанию, а минимальные конфиги без автозаголовка не перезаписываются), пользовательские пресеты — в `~/.config/termonet/presets/*.toml`, источники шаблонов — в `~/.config/termonet/repos/*.toml`, а манифест установленных программ и кэш индексов — в `~/.local/state/termonet/installed.toml` и `~/.local/state/termonet/registry_cache/`:
+Конфигурация с подробными комментариями хранится в `~/.config/termonet/config.toml` (схема v6; пропущенные ключи подставляются по умолчанию, а минимальные конфиги без автозаголовка не перезаписываются), пользовательские пресеты — в `~/.config/termonet/presets/*.toml`, источники шаблонов — в `~/.config/termonet/repos/*.toml`, а манифест установленных программ и кэш индексов — в `~/.local/state/termonet/installed.toml` и `~/.local/state/termonet/registry_cache/`:
 
 ```toml
 language = "ru"              # "ru" | "en"
@@ -367,7 +370,7 @@ tui_theme = "dark"           # "dark" | "light" | "system"
 font_mode = "pixel"          # "pixel" | "standard"
 holiday_mode = "auto"        # "auto" | "off" | "new-year" (переопределение: TERMONET_HOLIDAY)
 display_server = "wayland"   # "wayland" | "x11"
-wallpaper_backend = "auto"   # "auto", "awww", "swww", "hyprpaper", "wpaperd", "swaybg", "gnome", "kde", "feh", "nitrogen", "manual"
+wallpaper_backend = "auto"   # "auto", "awww", "swww", "hyprpaper", "wpaperd", "swaybg", "mpvpaper", "gnome", "kde", "feh", "nitrogen", "manual"
 scheme_variant = "content"   # "content" | "tonal-spot" | "vibrant" | "expressive" | "fidelity" | "monochrome" | "neutral" | "rainbow" | "fruit-salad"
 contrast_level = 0.0         # -1.0..=1.0
 # preset = "catppuccin"      # Опциональный статический пресет (перекрывает динамическую генерацию)
@@ -377,13 +380,13 @@ create_backups = false
 ```
 
 <details>
-<summary>Полная комментированная схема config.toml (Schema v5), свои пресеты и репозитории</summary>
+<summary>Полная комментированная схема config.toml (Schema v6), свои пресеты и репозитории</summary>
 
 ```toml
 # ==============================================================================
 # Termonet Configuration
 # Путь: ~/.config/termonet/config.toml
-# Schema Version: 5
+# Schema Version: 6
 # ==============================================================================
 
 language = "ru"

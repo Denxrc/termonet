@@ -58,7 +58,9 @@ cargo test --locked --all-features --quiet
 run_matrix_case "no-default-features" --no-default-features
 run_matrix_case "tui-only" --no-default-features --features tui
 run_matrix_case "images" --no-default-features --features images
+run_matrix_case "video" --no-default-features --features video
 run_matrix_case "wayland" --no-default-features --features wayland
+run_matrix_case "wayland,video" --no-default-features --features wayland,video
 run_matrix_case "x11" --no-default-features --features x11
 run_matrix_case "de" --no-default-features --features de
 run_matrix_case "tui,images" --no-default-features --features tui,images
