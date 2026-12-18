@@ -19,6 +19,15 @@ pub enum VideoCodec {
     Av1 { config_obus: Vec<u8> },
 }
 
+/// Extracts raw `configOBUs` bytes from an ISO-BMFF / Matroska `av1C` codec record.
+pub(crate) fn extract_av1_config_obus(av1c: &[u8]) -> Vec<u8> {
+    if av1c.len() >= 4 && (av1c[0] & 0x80) != 0 {
+        av1c[4..].to_vec()
+    } else {
+        av1c.to_vec()
+    }
+}
+
 /// Demuxed metadata and initial sample locator for an ISO-BMFF video track.
 #[derive(Debug, Clone)]
 pub struct Mp4VideoTrack {
@@ -116,7 +125,9 @@ impl<R: Read + Seek> Mp4Demuxer<R> {
         }
 
         let codec = selected.codec.take().ok_or_else(|| {
-            TermonetError::Video(format!("Missing video codec metadata in MP4 '{path_label}'"))
+            TermonetError::Video(format!(
+                "Missing video codec metadata in MP4 '{path_label}'"
+            ))
         })?;
 
         let mut samples = resolve_stbl_samples(&selected)?;
@@ -203,9 +214,7 @@ fn read_box_header<R: Read + Seek>(
         return Ok(None);
     }
     if pos > container_end || container_end - pos < 8 {
-        return Err(TermonetError::Video(
-            "Truncated ISO-BMFF box header".into(),
-        ));
+        return Err(TermonetError::Video("Truncated ISO-BMFF box header".into()));
     }
 
     reader.seek(SeekFrom::Start(pos))?;
@@ -477,8 +486,8 @@ fn parse_stsd(data: &[u8], trak: &mut ParsedTrak) {
     let mut av1c = None;
     let mut pos = 78usize;
     while pos + 8 <= body.len() {
-        let child_len = u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]])
-            as usize;
+        let child_len =
+            u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
         if child_len < 8 || pos + child_len > body.len() {
             break;
         }
@@ -487,7 +496,7 @@ fn parse_stsd(data: &[u8], trak: &mut ParsedTrak) {
         match &child_cc {
             b"avcC" => avcc = Some(child_payload.to_vec()),
             b"hvcC" => hvcc = Some(child_payload.to_vec()),
-            b"av1C" => av1c = Some(child_payload.get(4..).unwrap_or(&[]).to_vec()),
+            b"av1C" => av1c = Some(extract_av1_config_obus(child_payload)),
             _ => {}
         }
         pos += child_len;
@@ -789,9 +798,9 @@ fn parse_traf<R: Read + Seek>(
                 cur += 4;
             }
             out.push((running_offset, sz));
-            running_offset = running_offset
-                .checked_add(u64::from(sz))
-                .ok_or_else(|| TermonetError::Video("Fragmented MP4 sample offset overflow".into()))?;
+            running_offset = running_offset.checked_add(u64::from(sz)).ok_or_else(|| {
+                TermonetError::Video("Fragmented MP4 sample offset overflow".into())
+            })?;
         }
     }
 

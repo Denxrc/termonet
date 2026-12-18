@@ -1,7 +1,11 @@
 //! Image loading, animation frame extraction, and in-memory downscaling.
 
 use crate::error::Result;
+#[cfg(not(feature = "video"))]
+use crate::error::TermonetError;
 use image::{DynamicImage, ImageReader, Limits};
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 
 /// Target dimension for palette extraction downscaling (128x128).
@@ -15,25 +19,79 @@ pub(crate) const MAX_IMAGE_DIMENSION: u32 = 16_384;
 /// Maximum allowed memory allocation while decoding an image (256 MiB).
 pub(crate) const MAX_IMAGE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Loads an image file, extracts the first frame if animated (GIF, WebP),
+const STATIC_ISOBMFF_BRANDS: [&[u8; 4]; 6] = [b"avif", b"avis", b"heic", b"heix", b"mif1", b"msf1"];
+const STATIC_OTHER_EXTENSIONS: &[&str] =
+    &["avif", "heic", "heif", "jxl", "bmp", "ico", "tiff", "tif"];
+const EBML_MAGIC: [u8; 4] = [0x1a, 0x45, 0xdf, 0xa3];
+
+/// Detects whether `path` refers to a supported video wallpaper by extension first,
+/// falling back to magic bytes for unknown/empty extensions while excluding static AVIF/HEIC.
+#[must_use]
+pub fn is_video_path_or_header(path: &Path) -> bool {
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        let lower = ext.to_ascii_lowercase();
+        if SUPPORTED_VIDEO_EXTENSIONS.contains(&lower.as_str()) {
+            return true;
+        }
+        if SUPPORTED_RASTER_EXTENSIONS.contains(&lower.as_str())
+            || STATIC_OTHER_EXTENSIONS.contains(&lower.as_str())
+        {
+            return false;
+        }
+    }
+
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 12];
+    let Ok(read_bytes) = file.read(&mut buf) else {
+        return false;
+    };
+    if read_bytes >= 4 && buf[..4] == EBML_MAGIC {
+        return true;
+    }
+    if read_bytes >= 12 && &buf[4..8] == b"ftyp" {
+        return !STATIC_ISOBMFF_BRANDS
+            .iter()
+            .any(|brand| &buf[8..12] == *brand);
+    }
+    false
+}
+
+/// Loads an image file, extracts the first frame if animated (GIF, WebP) or video,
 /// enforces decoding memory/dimension limits, and resizes it proportionally to fit 128x128.
 ///
 /// # Arguments
-/// * `path` - Filesystem path to the wallpaper image.
+/// * `path` - Filesystem path to the wallpaper image or video.
 ///
 /// # Errors
-/// Returns `TermonetError::Image` or `TermonetError::Io` on reading or decoding failure.
+/// Returns `TermonetError::Image`, `TermonetError::Video`, `TermonetError::Config`, or `TermonetError::Io`
+/// on reading, feature-gate, or decoding failure.
 pub fn load_and_preprocess_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage> {
     let path_ref = path.as_ref();
-    let mut reader = ImageReader::open(path_ref)?.with_guessed_format()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
-    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
-    limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
-    reader.limits(limits);
+    let image = if is_video_path_or_header(path_ref) {
+        #[cfg(feature = "video")]
+        {
+            crate::core::video::decode_first_video_frame(path_ref)?
+        }
+        #[cfg(not(feature = "video"))]
+        {
+            return Err(TermonetError::Config(format!(
+                "Video wallpaper '{}' requires compiling Termonet with the 'video' feature enabled",
+                path_ref.display()
+            )));
+        }
+    } else {
+        let mut reader = ImageReader::open(path_ref)?.with_guessed_format()?;
+        let mut limits = Limits::default();
+        limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+        limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+        limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
+        reader.limits(limits);
 
-    // Decoding via ImageReader extracts the first frame for GIF / WebP animations
-    let image = reader.decode()?;
+        // Decoding via ImageReader extracts the first frame for GIF / WebP animations
+        reader.decode()?
+    };
 
     // Resize image preserving aspect ratio for accurate pixel weighting during MCU quantization.
     let resized = image.thumbnail(EXTRACTION_SIZE, EXTRACTION_SIZE);

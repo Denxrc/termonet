@@ -39,7 +39,13 @@ pub struct YuvFrameSpec<'a> {
     pub is_u16_le: bool,
 }
 
-fn read_sample(plane: &[u8], row: usize, col: usize, stride: usize, spec: &YuvFrameSpec<'_>) -> Result<i32> {
+fn read_sample(
+    plane: &[u8],
+    row: usize,
+    col: usize,
+    stride: usize,
+    spec: &YuvFrameSpec<'_>,
+) -> Result<i32> {
     let shift = spec.bit_depth.saturating_sub(8);
     if spec.is_u16_le {
         let byte_idx = row

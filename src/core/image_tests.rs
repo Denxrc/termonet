@@ -75,3 +75,69 @@ fn test_to_material_pixels_filters_transparent_rgba_with_fallback() {
         vec![material_colors::color::Rgb::new(10, 20, 30); 2]
     );
 }
+
+#[test]
+fn test_is_video_path_or_header_excludes_static_avif_heic_and_raster() {
+    let dir = std::env::temp_dir().join(format!("termonet_img_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+
+    for ext in ["png", "avif", "heic", "webp"] {
+        let p = dir.join(format!("sample.{ext}"));
+        std::fs::write(&p, b"not-even-used").unwrap();
+        assert!(
+            !is_video_path_or_header(&p),
+            "Extension .{ext} must not be routed to video decoder"
+        );
+    }
+
+    for ext in ["mp4", "mkv", "webm"] {
+        let p = dir.join(format!("sample.{ext}"));
+        assert!(
+            is_video_path_or_header(&p),
+            "Extension .{ext} should be detected as video"
+        );
+    }
+
+    // Extensionless files with static ISO-BMFF brands must return false.
+    for brand in [b"avif", b"avis", b"heic", b"heix", b"mif1", b"msf1"] {
+        let p = dir.join(format!("static_{}", std::str::from_utf8(brand).unwrap()));
+        let mut bytes = vec![0, 0, 0, 20];
+        bytes.extend_from_slice(b"ftyp");
+        bytes.extend_from_slice(brand);
+        bytes.extend_from_slice(&[0; 8]);
+        std::fs::write(&p, bytes).unwrap();
+        assert!(
+            !is_video_path_or_header(&p),
+            "Static ISO-BMFF brand {:?} must be excluded from video",
+            brand
+        );
+    }
+
+    // Extensionless MP4 (`ftypisom`) and MKV (EBML `\x1A\x45\xDF\xA3`) must return true.
+    let mp4_noext = dir.join("video_mp4");
+    std::fs::write(&mp4_noext, b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00").unwrap();
+    assert!(is_video_path_or_header(&mp4_noext));
+
+    let mkv_noext = dir.join("video_mkv");
+    std::fs::write(&mkv_noext, b"\x1A\x45\xDF\xA3\x9F\x42\x86\x81\x01").unwrap();
+    assert!(is_video_path_or_header(&mkv_noext));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(all(feature = "images", not(feature = "video")))]
+#[test]
+fn test_video_file_returns_clear_feature_disabled_error_without_video_feature() {
+    let dir = std::env::temp_dir().join(format!("termonet_img_feat_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let mp4 = dir.join("clip.mp4");
+    std::fs::write(&mp4, b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00").unwrap();
+    let err = load_and_preprocess_image(&mp4).unwrap_err();
+    let _ = std::fs::remove_dir_all(&dir);
+    let msg = err.to_string().to_lowercase();
+    assert!(
+        msg.contains("video") && msg.contains("feature"),
+        "Expected clear feature error when 'video' feature is disabled, got: {msg}"
+    );
+}
