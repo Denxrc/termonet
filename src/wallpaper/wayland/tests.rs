@@ -484,3 +484,33 @@ fn test_parse_awww_short_format_preserves_comma_in_filename_and_cache_cap() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn test_swaybg_relative_path_resolved_against_proc_cwd() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_swaybg_cwd_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let proc_pid = temp_dir.join("100");
+    let cwd_dir = temp_dir.join("work/sub");
+    std::fs::create_dir_all(&proc_pid).unwrap();
+    std::fs::create_dir_all(&cwd_dir).unwrap();
+
+    let wall = cwd_dir.join("wall.png");
+    std::fs::write(&wall, b"png").unwrap();
+
+    std::os::unix::fs::symlink(&cwd_dir, proc_pid.join("cwd")).unwrap();
+    std::fs::write(proc_pid.join("comm"), b"swaybg\n").unwrap();
+    std::fs::write(
+        proc_pid.join("cmdline"),
+        b"/usr/bin/swaybg\0-o\0DP-1\0-i\0./wall.png\0",
+    )
+    .unwrap();
+
+    let res = query_swaybg_from_proc(&temp_dir).unwrap();
+    assert_eq!(res.outputs.get("DP-1"), Some(&wall));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

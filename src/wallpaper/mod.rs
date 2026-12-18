@@ -10,7 +10,10 @@ pub mod wayland;
 
 pub use monitor::MonitorWallpapers;
 pub use path::{
-    clean_wallpaper_path, percent_decode, sanitize_wallpaper_path, validate_wallpaper_path,
+    SUPPORTED_PLAYLIST_EXTENSIONS, SUPPORTED_RASTER_EXTENSIONS, SUPPORTED_VIDEO_EXTENSIONS,
+    clean_wallpaper_path, is_playlist_extension, is_supported_wallpaper_extension, percent_decode,
+    resolve_wallpaper_path_with_base, sanitize_wallpaper_path, sanitize_wallpaper_path_with_base,
+    validate_wallpaper_path,
 };
 pub use provider::{WallpaperProvider, all_providers};
 
@@ -79,7 +82,7 @@ pub fn get_wallpaper_monitors(
                     "Manual wallpaper path not specified in configuration".into(),
                 )
             })?;
-            let p = AppPaths::expand_tilde(path);
+            let p = AppPaths::resolve_user_path(path);
             if p.exists() {
                 Ok(MonitorWallpapers::single(p))
             } else {

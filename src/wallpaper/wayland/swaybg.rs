@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, TermonetError};
 use crate::wallpaper::monitor::MonitorWallpapers;
-use crate::wallpaper::path::sanitize_wallpaper_path;
+use crate::wallpaper::path::sanitize_wallpaper_path_with_base;
 
 use super::retain_existing;
 
@@ -88,7 +88,8 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
 
         let exec = args[0].trim();
         if exec == "swaybg" || exec.ends_with("/swaybg") {
-            let proc_outputs = parse_swaybg_args(&args[1..]);
+            let proc_cwd = std::fs::read_link(proc_dir.join("cwd")).ok();
+            let proc_outputs = parse_swaybg_args_with_base(&args[1..], proc_cwd.as_deref());
             for (mon, path) in proc_outputs {
                 outputs.insert(mon, path);
             }
@@ -105,11 +106,20 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
     }
 }
 
-/// Parses CLI arguments passed to `swaybg`.
+/// Parses CLI arguments passed to `swaybg` without a process working-directory base.
 /// Handles `-o <output> -i <path>`, `-i <path> -o <output>`, `--output=<output> --image=<path>`,
 /// and `-i <path>`. Ignores color arguments (`-c`, `--color`, `--color=...`).
 #[must_use]
 pub fn parse_swaybg_args(args: &[String]) -> HashMap<String, PathBuf> {
+    parse_swaybg_args_with_base(args, None)
+}
+
+/// Parses CLI arguments passed to `swaybg`, resolving relative image paths against `base_dir`.
+#[must_use]
+pub fn parse_swaybg_args_with_base(
+    args: &[String],
+    base_dir: Option<&Path>,
+) -> HashMap<String, PathBuf> {
     let mut outputs = HashMap::new();
     let mut current_output: Option<String> = None;
     let mut retro_candidate: Option<PathBuf> = None;
@@ -144,7 +154,7 @@ pub fn parse_swaybg_args(args: &[String]) -> HashMap<String, PathBuf> {
                 i += 1;
             }
         } else if let Some(val) = args[i].strip_prefix("--image=") {
-            if let Some(img_path) = sanitize_wallpaper_path(val) {
+            if let Some(img_path) = sanitize_wallpaper_path_with_base(val, base_dir) {
                 if current_output.is_some() {
                     retro_candidate = None;
                     retro_target_output = None;
@@ -158,7 +168,7 @@ pub fn parse_swaybg_args(args: &[String]) -> HashMap<String, PathBuf> {
             }
         } else if arg == "-i" || arg == "--image" {
             if i + 1 < args.len() {
-                if let Some(img_path) = sanitize_wallpaper_path(&args[i + 1]) {
+                if let Some(img_path) = sanitize_wallpaper_path_with_base(&args[i + 1], base_dir) {
                     if current_output.is_some() {
                         retro_candidate = None;
                         retro_target_output = None;

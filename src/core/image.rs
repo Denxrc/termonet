@@ -6,10 +6,14 @@ use std::path::Path;
 
 /// Target dimension for palette extraction downscaling (128x128).
 pub const EXTRACTION_SIZE: u32 = 128;
+/// Supported static/animated raster image file extensions.
+pub const SUPPORTED_RASTER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+/// Supported video wallpaper container file extensions.
+pub const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "mkv", "webm"];
 /// Maximum allowed decoded image width/height in pixels.
-const MAX_IMAGE_DIMENSION: u32 = 16_384;
+pub(crate) const MAX_IMAGE_DIMENSION: u32 = 16_384;
 /// Maximum allowed memory allocation while decoding an image (256 MiB).
-const MAX_IMAGE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Loads an image file, extracts the first frame if animated (GIF, WebP),
 /// enforces decoding memory/dimension limits, and resizes it proportionally to fit 128x128.

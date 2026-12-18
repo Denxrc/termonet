@@ -147,3 +147,41 @@ fn test_percent_decode_preserves_non_utf8_unix_bytes() {
         Some(expected)
     );
 }
+
+#[test]
+fn test_sanitize_wallpaper_path_with_base_relative() {
+    let base = Path::new("/home/user/wallpapers");
+    assert_eq!(
+        sanitize_wallpaper_path_with_base("clip.mp4", Some(base)),
+        Some(PathBuf::from("/home/user/wallpapers/clip.mp4"))
+    );
+    assert_eq!(
+        sanitize_wallpaper_path_with_base("./sub/../sub/wall.mkv", Some(base)),
+        Some(PathBuf::from("/home/user/wallpapers/sub/wall.mkv"))
+    );
+    assert_eq!(
+        sanitize_wallpaper_path_with_base("file://relative/a.png", Some(base)),
+        Some(PathBuf::from("/home/user/wallpapers/relative/a.png"))
+    );
+    assert_eq!(
+        sanitize_wallpaper_path_with_base("color:#112233", Some(base)),
+        None
+    );
+}
+
+#[test]
+fn test_supported_wallpaper_and_playlist_extensions() {
+    assert!(is_supported_wallpaper_extension(Path::new("wall.png")));
+    assert!(is_supported_wallpaper_extension(Path::new("wall.JPG")));
+    assert!(is_supported_wallpaper_extension(Path::new("loop.mp4")));
+    assert!(is_supported_wallpaper_extension(Path::new("loop.WEBM")));
+    assert!(is_supported_wallpaper_extension(Path::new("loop.mkv")));
+    assert!(is_supported_wallpaper_extension(Path::new("loop.mov")));
+    assert!(!is_supported_wallpaper_extension(Path::new("notes.txt")));
+
+    assert!(is_playlist_extension(Path::new("list.m3u")));
+    assert!(is_playlist_extension(Path::new("list.M3U8")));
+    assert!(is_playlist_extension(Path::new("list.pls")));
+    assert!(is_playlist_extension(Path::new("list.txt")));
+    assert!(!is_playlist_extension(Path::new("loop.mp4")));
+}

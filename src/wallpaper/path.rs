@@ -1,7 +1,30 @@
 //! Unified path sanitization, percent-decoding, and filesystem validation.
 
 use crate::config::paths::AppPaths;
+pub use crate::core::image::{SUPPORTED_RASTER_EXTENSIONS, SUPPORTED_VIDEO_EXTENSIONS};
 use std::path::{Path, PathBuf};
+
+/// Supported playlist extensions whose active item may be inspected via `/proc/<pid>/fd`.
+pub const SUPPORTED_PLAYLIST_EXTENSIONS: &[&str] = &["m3u", "m3u8", "pls", "xspf", "asx", "txt"];
+
+fn has_extension_in(path: &Path, allowed: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| allowed.iter().any(|cand| ext.eq_ignore_ascii_case(cand)))
+}
+
+/// Returns `true` if `path` has a supported raster or video wallpaper extension.
+#[must_use]
+pub fn is_supported_wallpaper_extension(path: &Path) -> bool {
+    has_extension_in(path, SUPPORTED_RASTER_EXTENSIONS)
+        || has_extension_in(path, SUPPORTED_VIDEO_EXTENSIONS)
+}
+
+/// Returns `true` if `path` has a recognized playlist extension.
+#[must_use]
+pub fn is_playlist_extension(path: &Path) -> bool {
+    has_extension_in(path, SUPPORTED_PLAYLIST_EXTENSIONS)
+}
 
 /// Decodes percent-encoded URI bytes (`%20` -> `0x20`) without UTF-8 lossy replacement.
 #[must_use]
@@ -86,9 +109,9 @@ pub fn expand_env_and_tilde(input: &str) -> PathBuf {
 /// 3. Safely strips `file://` scheme prefix.
 /// 4. Strips trailing geometry or filter tags like `(scale: 1.0)`.
 /// 5. Applies URL percent-decoding (`%20` -> space, UTF-8 sequences).
-/// 6. Expands `~` and environment variables (`$HOME`).
+/// 6. Expands `~` and environment variables (`$HOME`), and resolves relative paths against `base_dir` if given.
 #[must_use]
-pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
+pub fn sanitize_wallpaper_path_with_base(raw: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
     let mut trimmed = raw.trim().trim_matches(|c| c == '\'' || c == '"');
     if trimmed.is_empty() {
         return None;
@@ -178,9 +201,19 @@ pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
                     }
                     buf.extend_from_slice(rel_trimmed);
                 }
-                return Some(PathBuf::from(OsString::from_vec(buf)));
+                return Some(AppPaths::normalize_lexical(&PathBuf::from(
+                    OsString::from_vec(buf),
+                )));
             }
-            return Some(PathBuf::from(OsString::from_vec(slice.to_vec())));
+            let raw_path = PathBuf::from(OsString::from_vec(slice.to_vec()));
+            let resolved = if raw_path.is_relative()
+                && let Some(base) = base_dir
+            {
+                base.join(raw_path)
+            } else {
+                raw_path
+            };
+            return Some(AppPaths::normalize_lexical(&resolved));
         }
         #[cfg(not(unix))]
         {
@@ -189,7 +222,15 @@ pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
             if clean.is_empty() {
                 return None;
             }
-            return Some(expand_env_and_tilde(clean));
+            let expanded = expand_env_and_tilde(clean);
+            let joined = if expanded.is_relative()
+                && let Some(base) = base_dir
+            {
+                base.join(expanded)
+            } else {
+                expanded
+            };
+            return Some(AppPaths::normalize_lexical(&joined));
         }
     };
 
@@ -225,7 +266,29 @@ pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
         return None;
     }
 
-    Some(expand_env_and_tilde(clean))
+    let expanded = expand_env_and_tilde(clean);
+    if let Some(base) = base_dir {
+        let resolved = if expanded.is_relative() {
+            base.join(expanded)
+        } else {
+            expanded
+        };
+        Some(AppPaths::normalize_lexical(&resolved))
+    } else {
+        Some(expanded)
+    }
+}
+
+/// Sanitizes an input string to extract a candidate wallpaper file path without resolving relative paths.
+#[must_use]
+pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
+    sanitize_wallpaper_path_with_base(raw, None)
+}
+
+/// Sanitizes an input path and resolves relative paths against `base_dir` (normalizing `.`/`..`).
+#[must_use]
+pub fn resolve_wallpaper_path_with_base(raw: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
+    sanitize_wallpaper_path_with_base(raw, base_dir)
 }
 
 /// Validates whether a given path physically exists on disk and is a regular file.

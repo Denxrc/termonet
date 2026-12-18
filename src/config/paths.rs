@@ -108,6 +108,52 @@ impl AppPaths {
         }
         PathBuf::from(path)
     }
+
+    /// Lexically normalizes `.` and `..` components without requiring the path to exist on disk.
+    #[must_use]
+    pub fn normalize_lexical(path: &Path) -> PathBuf {
+        let mut stack: Vec<Component<'_>> = Vec::new();
+        for comp in path.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => match stack.last() {
+                    Some(Component::Normal(_)) => {
+                        stack.pop();
+                    }
+                    Some(Component::RootDir) => {}
+                    _ => stack.push(comp),
+                },
+                Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                    stack.push(comp);
+                }
+            }
+        }
+        if stack.is_empty() {
+            return PathBuf::from(".");
+        }
+        stack.into_iter().collect()
+    }
+
+    /// Expands `~`, resolves relative paths against `base_dir` if provided, and normalizes lexically.
+    #[must_use]
+    pub fn resolve_from_base(path: &str, base_dir: Option<&Path>) -> PathBuf {
+        let expanded = Self::expand_tilde(path);
+        let joined = if expanded.is_relative()
+            && let Some(base) = base_dir
+        {
+            base.join(&expanded)
+        } else {
+            expanded
+        };
+        Self::normalize_lexical(&joined)
+    }
+
+    /// Expands `~` and resolves relative user paths against the current working directory.
+    #[must_use]
+    pub fn resolve_user_path(path: &str) -> PathBuf {
+        let cwd = std::env::current_dir().ok();
+        Self::resolve_from_base(path, cwd.as_deref())
+    }
 }
 
 #[cfg(test)]

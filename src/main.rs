@@ -28,7 +28,7 @@ use termonet::tui::{AppState, run_tui};
 #[cfg(feature = "tui")]
 fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> Option<PathBuf> {
     if let Some(cli_p) = cli_wallpaper {
-        let p = termonet::config::paths::AppPaths::expand_tilde(cli_p);
+        let p = termonet::config::paths::AppPaths::resolve_user_path(cli_p);
         if p.exists() {
             return Some(p);
         }
@@ -79,7 +79,7 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
             .config
             .manual_wallpaper_path
             .as_ref()
-            .map(|p| termonet::config::paths::AppPaths::expand_tilde(p))
+            .map(|p| termonet::config::paths::AppPaths::resolve_user_path(p))
             .filter(|p| p.exists())
     })
 }

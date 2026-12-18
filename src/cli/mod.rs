@@ -71,7 +71,7 @@ fn resolve_configured_wallpaper(
                         "Manual wallpaper path not specified in configuration".into(),
                     )
                 })?;
-                let expanded = crate::config::paths::AppPaths::expand_tilde(raw);
+                let expanded = crate::config::paths::AppPaths::resolve_user_path(raw);
                 if expanded.exists() {
                     Ok(expanded)
                 } else {
@@ -510,7 +510,7 @@ pub fn run_cli_mode_with_options(
         #[cfg(feature = "images")]
         {
             let wp: PathBuf = if let Some(ref manual) = args.wallpaper {
-                let p = crate::config::paths::AppPaths::expand_tilde(manual);
+                let p = crate::config::paths::AppPaths::resolve_user_path(manual);
                 if !p.exists() {
                     return Err(crate::error::TermonetError::WallpaperNotFound(format!(
                         "Specified wallpaper not found: {}",

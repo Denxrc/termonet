@@ -48,11 +48,17 @@ impl AppState {
         let explicit_hex =
             trimmed.starts_with('#') || trimmed.starts_with("0x") || trimmed.starts_with("0X");
 
+        let user_cwd = std::env::current_dir().ok();
         #[cfg(feature = "wallpaper")]
-        let resolved_candidate = crate::wallpaper::clean_wallpaper_path(trimmed)
-            .unwrap_or_else(|| crate::config::paths::AppPaths::expand_tilde(trimmed));
+        let resolved_candidate =
+            crate::wallpaper::resolve_wallpaper_path_with_base(trimmed, user_cwd.as_deref())
+                .filter(|p| crate::wallpaper::validate_wallpaper_path(p))
+                .unwrap_or_else(|| {
+                    crate::config::paths::AppPaths::resolve_from_base(trimmed, user_cwd.as_deref())
+                });
         #[cfg(not(feature = "wallpaper"))]
-        let resolved_candidate = crate::config::paths::AppPaths::expand_tilde(trimmed);
+        let resolved_candidate =
+            crate::config::paths::AppPaths::resolve_from_base(trimmed, user_cwd.as_deref());
 
         // 1. Check if input is a HEX color (unless an explicit existing file matches a bare hex name)
         if (explicit_hex || !resolved_candidate.is_file())
@@ -230,7 +236,7 @@ impl AppState {
                         "No manual wallpaper path configured".into(),
                     )
                 })?;
-            let candidate = crate::config::paths::AppPaths::expand_tilde(raw);
+            let candidate = crate::config::paths::AppPaths::resolve_user_path(raw);
             if !candidate.exists() {
                 return Err(crate::error::TermonetError::WallpaperNotFound(format!(
                     "{}: {}",

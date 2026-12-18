@@ -491,6 +491,37 @@ fn test_tui_manual_hex_input_generates_palette() {
 }
 
 #[test]
+fn test_manual_relative_wallpaper_resolves_and_saves_absolute() {
+    let cwd = std::env::current_dir().unwrap();
+    let rel_dir = std::path::PathBuf::from("target/termonet_rel_wall_test");
+    std::fs::create_dir_all(&rel_dir).unwrap();
+    let img_rel = rel_dir.join(format!("wall_{}.png", std::process::id()));
+    let img_abs = crate::config::paths::AppPaths::normalize_lexical(&cwd.join(&img_rel));
+    let mut img = image::RgbImage::new(4, 4);
+    for px in img.pixels_mut() {
+        *px = image::Rgb([0x22, 0x88, 0xcc]);
+    }
+    img.save(&img_abs).unwrap();
+
+    let mut state = AppState::new_wizard(AppConfig::default());
+    let input = format!("./{}", img_rel.display());
+    let ok = state.apply_manual_wallpaper(&input);
+    let _ = std::fs::remove_file(&img_abs);
+    let _ = std::fs::remove_dir(&rel_dir);
+
+    assert!(ok, "Relative wallpaper path should resolve and decode");
+    let expected = img_abs.display().to_string();
+    assert_eq!(state.wallpaper_path.as_deref(), Some(expected.as_str()));
+    assert_eq!(
+        state
+            .wizard_state
+            .as_ref()
+            .and_then(|w| w.config.manual_wallpaper_path.as_deref()),
+        Some(expected.as_str())
+    );
+}
+
+#[test]
 fn test_render_wizard_monitors_substep() {
     let backend = TestBackend::new(100, 30);
     let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
