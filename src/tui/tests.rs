@@ -490,6 +490,7 @@ fn test_tui_manual_hex_input_generates_palette() {
     );
 }
 
+#[cfg(feature = "images")]
 #[test]
 fn test_manual_relative_wallpaper_resolves_and_saves_absolute() {
     let cwd = std::env::current_dir().unwrap();
@@ -4220,10 +4221,7 @@ fn test_tui_mpvpaper_backend_labels_and_wayland_list() {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        let expected = match step {
-            WizardStep::Environment => cfg!(feature = "wayland"),
-            _ => true,
-        };
+        let expected = cfg!(feature = "wayland") || step != WizardStep::Environment;
         assert_eq!(
             rendered.contains("mpvpaper"),
             expected,
