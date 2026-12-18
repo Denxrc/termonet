@@ -433,6 +433,7 @@ fn test_format_version_string_lists_all_seven_flags() {
         ("tui", cfg!(feature = "tui")),
         ("registry", cfg!(feature = "registry")),
         ("images", cfg!(feature = "images")),
+        ("video", cfg!(feature = "video")),
         ("wallpaper", cfg!(feature = "wallpaper")),
         ("wayland", cfg!(feature = "wayland")),
         ("x11", cfg!(feature = "x11")),
@@ -455,6 +456,10 @@ fn test_help_output_matches_enabled_features() {
     assert_eq!(help.contains("--list-rules"), cfg!(feature = "registry"));
     assert_eq!(help.contains("--install"), cfg!(feature = "registry"));
     assert_eq!(help.contains("--wallpaper"), cfg!(feature = "images"));
+    assert_eq!(
+        help.contains("MP4/MKV/WebM"),
+        cfg!(all(feature = "images", feature = "video"))
+    );
     assert_eq!(
         help.contains("--debug-wallpaper"),
         cfg!(feature = "wallpaper")

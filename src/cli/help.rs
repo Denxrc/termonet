@@ -6,6 +6,7 @@ pub fn format_version_string() -> String {
         ("tui", cfg!(feature = "tui")),
         ("registry", cfg!(feature = "registry")),
         ("images", cfg!(feature = "images")),
+        ("video", cfg!(feature = "video")),
         ("wallpaper", cfg!(feature = "wallpaper")),
         ("wayland", cfg!(feature = "wayland")),
         ("x11", cfg!(feature = "x11")),
@@ -122,9 +123,12 @@ pub fn format_help_string() -> String {
     lines.push(String::new());
     lines.push("General Options:".to_string());
     #[cfg(feature = "images")]
-    lines.push(
-        "  -w, --wallpaper <PATH>   Path to wallpaper image (PNG, JPG, GIF, WebP)".to_string(),
-    );
+    lines.push(if cfg!(feature = "video") {
+        "  -w, --wallpaper <PATH>   Path to wallpaper image/video (PNG, JPG, GIF, WebP, MP4/MKV/WebM/MOV/M4V)"
+            .to_string()
+    } else {
+        "  -w, --wallpaper <PATH>   Path to wallpaper image (PNG, JPG, GIF, WebP)".to_string()
+    });
     #[cfg(feature = "tui")]
     lines.push("  -i, --wizard, --init     Launch first-run configuration wizard".to_string());
     lines.push(

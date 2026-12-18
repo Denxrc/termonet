@@ -33,6 +33,7 @@ impl AppConfig {
             WallpaperBackend::Awww => "awww",
             WallpaperBackend::Wpaperd => "wpaperd",
             WallpaperBackend::Swaybg => "swaybg",
+            WallpaperBackend::Mpvpaper => "mpvpaper",
             WallpaperBackend::Gnome => "gnome",
             WallpaperBackend::Kde => "kde",
             WallpaperBackend::Feh => "feh",
@@ -129,6 +130,7 @@ display_server = "{server}"
 #   "hyprpaper" - Hyprland native IPC wallpaper utility
 #   "wpaperd"   - Wayland wallpaper daemon (via wpaperctl CLI and symlinks)
 #   "swaybg"    - Sway / wlroots wallpaper background process
+#   "mpvpaper"  - mpvpaper Wayland video/animated wallpaper player
 #   "gnome"     - GNOME desktop (gsettings org.gnome.desktop.background)
 #   "kde"       - KDE Plasma desktop (plasma-org.kde.plasma.desktop-appletsrc)
 #   "feh"       - X11 ~/.fehbg script parsing

@@ -16,6 +16,7 @@ pub(super) fn backend_short_label(backend: WallpaperBackend, t: &Translations) -
         WallpaperBackend::Awww => "awww",
         WallpaperBackend::Wpaperd => "wpaperd",
         WallpaperBackend::Swaybg => "swaybg",
+        WallpaperBackend::Mpvpaper => "mpvpaper",
         WallpaperBackend::Gnome => "GNOME",
         WallpaperBackend::Kde => "KDE Plasma",
         WallpaperBackend::Feh => "feh",

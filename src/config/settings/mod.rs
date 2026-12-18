@@ -142,6 +142,8 @@ const WAYLAND_BACKENDS: &[WallpaperBackend] = &[
     WallpaperBackend::Wpaperd,
     #[cfg(feature = "wayland")]
     WallpaperBackend::Swaybg,
+    #[cfg(feature = "wayland")]
+    WallpaperBackend::Mpvpaper,
     #[cfg(feature = "de")]
     WallpaperBackend::Gnome,
     #[cfg(feature = "de")]
@@ -188,6 +190,7 @@ pub enum WallpaperBackend {
     Hyprpaper,
     Wpaperd,
     Swaybg,
+    Mpvpaper,
     Gnome,
     Kde,
     Feh,
@@ -196,7 +199,7 @@ pub enum WallpaperBackend {
 }
 
 /// Current configuration schema version.
-pub(super) const CONFIG_SCHEMA_VERSION: u32 = 5;
+pub(super) const CONFIG_SCHEMA_VERSION: u32 = 6;
 
 fn default_auto_update_rules() -> bool {
     true

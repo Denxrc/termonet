@@ -37,3 +37,19 @@ fn test_holiday_translations_are_populated_and_single_width() {
     assert_ne!(en.settings_val_auto, ru.settings_val_auto);
     assert_ne!(en.modal_source_sec_seasonal, ru.modal_source_sec_seasonal);
 }
+
+#[test]
+fn test_mpvpaper_and_video_wallpaper_translations_fit_modals() {
+    let en = get_translations(crate::config::Language::En);
+    let ru = get_translations(crate::config::Language::Ru);
+
+    for t in [en, ru] {
+        assert!(!t.wizard_backend_mpvpaper.is_empty());
+        assert!(t.wizard_backend_mpvpaper.contains("mpvpaper"));
+        assert!(t.wallpaper_input_prompt.contains("MP4"));
+        assert!(t.wallpaper_input_prompt.chars().count() <= 80);
+        assert!(t.wizard_backend_mpvpaper.chars().count() <= 72);
+    }
+    assert_ne!(en.wizard_backend_mpvpaper, ru.wizard_backend_mpvpaper);
+    assert_ne!(en.wallpaper_input_prompt, ru.wallpaper_input_prompt);
+}

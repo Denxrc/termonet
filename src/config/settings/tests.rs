@@ -99,7 +99,7 @@ enabled_programs = [
     assert!(!parsed.create_backups);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 5"));
+    assert!(upgraded.contains("Schema Version: 6"));
     assert!(upgraded.contains("create_backups = false"));
     assert!(upgraded.contains("auto_update_rules = true"));
     assert!(!upgraded.contains("alacritty"));
@@ -169,7 +169,7 @@ fn test_config_v3_defaults_have_empty_programs_and_auto_update_enabled() {
     assert!(config.enabled_programs.is_empty());
     assert!(config.auto_update_rules);
     let commented = config.to_commented_toml();
-    assert!(commented.contains("Schema Version: 5"));
+    assert!(commented.contains("Schema Version: 6"));
     assert!(commented.contains("auto_update_rules = true"));
 }
 
@@ -196,7 +196,7 @@ create_backups = true
     assert!(parsed.create_backups);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 5"));
+    assert!(upgraded.contains("Schema Version: 6"));
     assert!(upgraded.contains("auto_update_rules = true"));
     assert!(!AppConfig::needs_migration(&upgraded));
 
@@ -214,6 +214,7 @@ create_backups = true
 fn test_config_parses_all_backends_under_any_features() {
     for (backend_str, expected) in [
         ("swww", WallpaperBackend::Swww),
+        ("mpvpaper", WallpaperBackend::Mpvpaper),
         ("kde", WallpaperBackend::Kde),
         ("feh", WallpaperBackend::Feh),
         ("auto", WallpaperBackend::Auto),
@@ -236,6 +237,10 @@ fn test_supported_backends_matches_compiled_features() {
     let backends = DisplayServer::Wayland.supported_backends();
     assert_eq!(
         backends.contains(&WallpaperBackend::Swww),
+        cfg!(feature = "wayland")
+    );
+    assert_eq!(
+        backends.contains(&WallpaperBackend::Mpvpaper),
         cfg!(feature = "wayland")
     );
     assert_eq!(
@@ -286,6 +291,7 @@ fn test_supported_backends_matches_compiled_features() {
         WallpaperBackend::Awww,
         WallpaperBackend::Wpaperd,
         WallpaperBackend::Swaybg,
+        WallpaperBackend::Mpvpaper,
     ] {
         assert!(
             !x11_backends.contains(&wayland_only),
@@ -303,8 +309,11 @@ fn test_needs_migration_checks_only_header_and_preserves_minimal_config() {
     let minimal_with_legacy_text = "language = \"en\"\n# \"alacritty\" - Alacritty terminal note\n";
     assert!(!AppConfig::needs_migration(minimal_with_legacy_text));
 
+    let v6_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 6\n# ==============================================================================\nlanguage = \"en\"\n";
+    assert!(!AppConfig::needs_migration(v6_header));
+
     let v5_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 5\n# ==============================================================================\nlanguage = \"en\"\n";
-    assert!(!AppConfig::needs_migration(v5_header));
+    assert!(AppConfig::needs_migration(v5_header));
 
     let v4_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 4\n# ==============================================================================\nlanguage = \"en\"\n";
     assert!(AppConfig::needs_migration(v4_header));
@@ -348,7 +357,7 @@ create_backups = true
     assert_eq!(parsed.preset, None);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 5"));
+    assert!(upgraded.contains("Schema Version: 6"));
     assert!(upgraded.contains("# [Color Engine & Presets]"));
     assert!(upgraded.contains("scheme_variant = \"content\""));
     assert!(upgraded.contains("contrast_level = 0.0"));
@@ -535,8 +544,42 @@ create_backups = true
     assert_eq!(migrated.holiday_mode, HolidayMode::Auto);
 
     let disk_text = std::fs::read_to_string(&cfg_path).unwrap();
-    assert!(disk_text.contains("# Schema Version: 5"));
+    assert!(disk_text.contains("# Schema Version: 6"));
     assert!(disk_text.contains("holiday_mode = \"auto\""));
+    assert!(!AppConfig::needs_migration(&disk_text));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_v5_config_migrates_to_v6_and_supports_mpvpaper_roundtrip() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_v5_to_v6_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let v5_toml = r#"# ==============================================================================
+# Termonet Configuration
+# Schema Version: 5
+# ==============================================================================
+language = "ru"
+display_server = "wayland"
+wallpaper_backend = "mpvpaper"
+holiday_mode = "auto"
+"#;
+    assert!(AppConfig::needs_migration(v5_toml));
+    std::fs::write(&cfg_path, v5_toml).unwrap();
+
+    let migrated = AppConfig::load_with_migration_from_path(&cfg_path)
+        .expect("load v5 config")
+        .expect("config exists");
+    assert_eq!(migrated.language, Language::Ru);
+    assert_eq!(migrated.wallpaper_backend, WallpaperBackend::Mpvpaper);
+
+    let disk_text = std::fs::read_to_string(&cfg_path).unwrap();
+    assert!(disk_text.contains("# Schema Version: 6"));
+    assert!(disk_text.contains("wallpaper_backend = \"mpvpaper\""));
     assert!(!AppConfig::needs_migration(&disk_text));
 
     let _ = std::fs::remove_dir_all(&temp_dir);

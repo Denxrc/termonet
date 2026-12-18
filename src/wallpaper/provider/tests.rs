@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn test_all_providers_matches_compiled_features() {
     let providers = all_providers();
-    let expected_count = if cfg!(feature = "wayland") { 4 } else { 0 }
+    let expected_count = if cfg!(feature = "wayland") { 5 } else { 0 }
         + if cfg!(feature = "de") { 2 } else { 0 }
         + if cfg!(feature = "x11") { 2 } else { 0 };
     assert_eq!(providers.len(), expected_count);
@@ -20,7 +20,7 @@ fn test_all_providers_matches_compiled_features() {
 #[test]
 fn test_all_providers_have_unique_ids() {
     let providers = all_providers();
-    let expected_count = if cfg!(feature = "wayland") { 4 } else { 0 }
+    let expected_count = if cfg!(feature = "wayland") { 5 } else { 0 }
         + if cfg!(feature = "de") { 2 } else { 0 }
         + if cfg!(feature = "x11") { 2 } else { 0 };
     assert_eq!(providers.len(), expected_count);
@@ -39,6 +39,7 @@ fn test_run_all_diagnostics_produces_report() {
         assert!(report.contains("awww / swww"));
         assert!(report.contains("hyprpaper"));
         assert!(report.contains("swaybg"));
+        assert!(report.contains("mpvpaper"));
     }
     #[cfg(all(not(feature = "wayland"), not(feature = "de"), not(feature = "x11")))]
     {

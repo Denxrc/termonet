@@ -20,7 +20,9 @@ mod x11;
 #[cfg(feature = "de")]
 pub use de::{GnomeProvider, KdeProvider};
 #[cfg(feature = "wayland")]
-pub use wayland::{AwwwProvider, HyprpaperProvider, SwaybgProvider, WpaperdProvider};
+pub use wayland::{
+    AwwwProvider, HyprpaperProvider, MpvpaperProvider, SwaybgProvider, WpaperdProvider,
+};
 #[cfg(feature = "x11")]
 pub use x11::{FehProvider, NitrogenProvider, parse_fehbg_content, parse_nitrogen_cfg};
 
@@ -100,6 +102,7 @@ pub fn all_providers() -> Vec<Box<dyn WallpaperProvider>> {
         providers.push(Box::new(HyprpaperProvider));
         providers.push(Box::new(WpaperdProvider));
         providers.push(Box::new(SwaybgProvider));
+        providers.push(Box::new(MpvpaperProvider));
     }
     #[cfg(feature = "de")]
     {

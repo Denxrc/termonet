@@ -55,6 +55,7 @@ fn test_stress_daemon_offline_queries() {
         WallpaperBackend::Awww,
         WallpaperBackend::Wpaperd,
         WallpaperBackend::Swaybg,
+        WallpaperBackend::Mpvpaper,
         WallpaperBackend::Gnome,
         WallpaperBackend::Kde,
         WallpaperBackend::Feh,

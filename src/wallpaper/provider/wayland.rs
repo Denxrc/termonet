@@ -349,3 +349,65 @@ impl WallpaperProvider for SwaybgProvider {
         }
     }
 }
+
+/// Provider for `mpvpaper`.
+pub struct MpvpaperProvider;
+
+impl WallpaperProvider for MpvpaperProvider {
+    fn id(&self) -> &'static str {
+        "mpvpaper"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "mpvpaper"
+    }
+
+    fn is_available(&self) -> bool {
+        which("mpvpaper") || crate::wallpaper::wayland::query_mpvpaper().is_ok()
+    }
+
+    fn query(&self) -> Result<MonitorWallpapers> {
+        crate::wallpaper::wayland::query_mpvpaper()
+    }
+
+    fn query_diagnostic(&self) -> ProviderDiagnostic {
+        let mut raw = None;
+        let mut resolved = None;
+        let mut error = None;
+
+        let (found, diag_notes) = crate::wallpaper::wayland::query_mpvpaper_diagnostic_from_proc(
+            std::path::Path::new("/proc"),
+        );
+        match found {
+            Some(monitors) => {
+                let mut summary = format!(
+                    "Scanned /proc + IPC/fd: detected {} active monitor target(s)",
+                    monitors.outputs.len()
+                );
+                if !diag_notes.is_empty() {
+                    summary.push_str(&format!(" ({})", diag_notes.join("; ")));
+                }
+                raw = Some(summary);
+                resolved = Some(monitors.outputs);
+            }
+            None => {
+                let msg = if diag_notes.is_empty() {
+                    "No active mpvpaper process found in proc".to_string()
+                } else {
+                    diag_notes.join("; ")
+                };
+                error = Some(msg);
+            }
+        }
+
+        let available = which("mpvpaper") || resolved.is_some();
+        ProviderDiagnostic {
+            provider_id: self.id(),
+            display_name: self.display_name(),
+            available,
+            raw_output: raw,
+            resolved_monitors: resolved,
+            error,
+        }
+    }
+}

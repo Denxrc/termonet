@@ -432,7 +432,7 @@ fn test_wizard_dynamic_backend_options() {
     let expected_wayland = 2 + DisplayServer::Wayland.supported_backends().len();
     assert_eq!(wizard.max_options(), expected_wayland);
     #[cfg(all(feature = "wayland", feature = "x11", feature = "de"))]
-    assert_eq!(wizard.max_options(), 11);
+    assert_eq!(wizard.max_options(), 12);
 
     // Switch to X11
     wizard.config.display_server = DisplayServer::X11;
@@ -4186,4 +4186,50 @@ fn test_source_picker_seasonal_grouping_badge_rollback_and_local_override() {
     assert_eq!(plain_ids, expected_sorted);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_tui_mpvpaper_backend_labels_and_wayland_list() {
+    let wayland = DisplayServer::Wayland.supported_backends();
+    assert_eq!(
+        wayland.contains(&WallpaperBackend::Mpvpaper),
+        cfg!(feature = "wayland")
+    );
+
+    let mut config = AppConfig {
+        display_server: DisplayServer::Wayland,
+        wallpaper_backend: WallpaperBackend::Mpvpaper,
+        ..Default::default()
+    };
+    let mut state = AppState::new_wizard(config.clone());
+
+    let backend = TestBackend::new(100, 30);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+
+    for step in [WizardStep::Environment, WizardStep::Finish] {
+        if let Some(ref mut w) = state.wizard_state {
+            w.step = step;
+        }
+        terminal
+            .draw(|f| views::render_wizard(f, f.area(), &state))
+            .expect("render wizard step");
+        let rendered: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        let expected = match step {
+            WizardStep::Environment => cfg!(feature = "wayland"),
+            _ => true,
+        };
+        assert_eq!(
+            rendered.contains("mpvpaper"),
+            expected,
+            "Unexpected 'mpvpaper' visibility on wizard step {step:?}"
+        );
+    }
+    config.wallpaper_backend = WallpaperBackend::Auto;
+    let _ = config;
 }

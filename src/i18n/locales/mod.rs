@@ -254,6 +254,7 @@ pub struct Translations {
     pub wizard_backend_awww: &'static str,
     pub wizard_backend_wpaperd: &'static str,
     pub wizard_backend_swaybg: &'static str,
+    pub wizard_backend_mpvpaper: &'static str,
     pub wizard_backend_gnome: &'static str,
     pub wizard_backend_kde: &'static str,
     pub wizard_backend_feh: &'static str,

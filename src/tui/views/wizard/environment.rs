@@ -71,6 +71,7 @@ pub(super) fn render_step_environment(
             WallpaperBackend::Awww => t.wizard_backend_awww,
             WallpaperBackend::Wpaperd => t.wizard_backend_wpaperd,
             WallpaperBackend::Swaybg => t.wizard_backend_swaybg,
+            WallpaperBackend::Mpvpaper => t.wizard_backend_mpvpaper,
             WallpaperBackend::Gnome => t.wizard_backend_gnome,
             WallpaperBackend::Kde => t.wizard_backend_kde,
             WallpaperBackend::Feh => t.wizard_backend_feh,

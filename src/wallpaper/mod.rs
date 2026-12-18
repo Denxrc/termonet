@@ -53,6 +53,7 @@ pub fn get_current_wallpaper(
             WallpaperBackend::Awww | WallpaperBackend::Swww => "awww/swww",
             WallpaperBackend::Hyprpaper => "hyprpaper",
             WallpaperBackend::Swaybg => "swaybg",
+            WallpaperBackend::Mpvpaper => "mpvpaper",
             WallpaperBackend::Wpaperd => "wpaperd",
             WallpaperBackend::Gnome => "GNOME",
             WallpaperBackend::Kde => "KDE Plasma",
@@ -121,6 +122,16 @@ pub fn get_wallpaper_monitors(
             #[cfg(not(feature = "wayland"))]
             {
                 Err(disabled_backend_error("swaybg", "wayland"))
+            }
+        }
+        WallpaperBackend::Mpvpaper => {
+            #[cfg(feature = "wayland")]
+            {
+                wayland::query_mpvpaper()
+            }
+            #[cfg(not(feature = "wayland"))]
+            {
+                Err(disabled_backend_error("mpvpaper", "wayland"))
             }
         }
         WallpaperBackend::Wpaperd => {
@@ -215,7 +226,7 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
             // Also probe runtime sockets/state dirs when WAYLAND_DISPLAY / XDG_SESSION_TYPE
             // are absent (e.g. systemd user timers or cron jobs).
             #[cfg(feature = "wayland")]
-            let (can_awww, can_wpaperd, can_swaybg) = {
+            let (can_awww, can_wpaperd, can_swaybg, can_mpvpaper) = {
                 let runtime_dir = runtime_dir_or_fallback();
                 let has_awww_runtime = runtime_dir.join("awww.sock").exists()
                     || runtime_dir.join("swww.sock").exists()
@@ -229,12 +240,15 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     });
                 let headless_wayland_fallback =
                     !is_gnome && !is_kde && non_empty_env_path("DISPLAY").is_none();
+                let can_proc_wayland =
+                    wayland_session || is_sway || is_hyprland || headless_wayland_fallback;
                 (
                     has_awww_runtime
                         || (wayland_session
                             && (provider::which("awww") || provider::which("swww"))),
                     has_wpaperd_dir || (wayland_session && provider::which("wpaperctl")),
-                    wayland_session || is_sway || is_hyprland || headless_wayland_fallback,
+                    can_proc_wayland,
+                    can_proc_wayland,
                 )
             };
 
@@ -254,6 +268,12 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                 #[cfg(feature = "wayland")]
                 let h_swaybg = if can_swaybg {
                     Some(s.spawn(wayland::query_swaybg))
+                } else {
+                    None
+                };
+                #[cfg(feature = "wayland")]
+                let h_mpvpaper = if can_mpvpaper {
+                    Some(s.spawn(wayland::query_mpvpaper))
                 } else {
                     None
                 };
@@ -307,6 +327,16 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     })
                     .unwrap_or_else(|| unavailable_err("swaybg"));
                 #[cfg(feature = "wayland")]
+                let res_mpvpaper = h_mpvpaper
+                    .map(|h| {
+                        h.join().unwrap_or_else(|_| {
+                            Err(TermonetError::WallpaperNotFound(
+                                "mpvpaper thread panicked".into(),
+                            ))
+                        })
+                    })
+                    .unwrap_or_else(|| unavailable_err("mpvpaper"));
+                #[cfg(feature = "wayland")]
                 let res_wpaperd = h_wpaperd
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
@@ -350,25 +380,43 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     #[cfg(feature = "de")]
                     order.push(res_gnome);
                     #[cfg(feature = "wayland")]
-                    order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd]);
+                    order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd, res_mpvpaper]);
                     #[cfg(feature = "de")]
                     order.push(res_kde);
                 } else if is_kde {
                     #[cfg(feature = "de")]
                     order.push(res_kde);
                     #[cfg(feature = "wayland")]
-                    order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd]);
+                    order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd, res_mpvpaper]);
                     #[cfg(feature = "de")]
                     order.push(res_gnome);
                 } else {
                     #[cfg(feature = "wayland")]
                     {
                         if is_hyprland {
-                            order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd]);
+                            order.extend([
+                                res_awww,
+                                res_hypr,
+                                res_swaybg,
+                                res_wpaperd,
+                                res_mpvpaper,
+                            ]);
                         } else if is_sway {
-                            order.extend([res_awww, res_swaybg, res_wpaperd, res_hypr]);
+                            order.extend([
+                                res_awww,
+                                res_swaybg,
+                                res_wpaperd,
+                                res_hypr,
+                                res_mpvpaper,
+                            ]);
                         } else {
-                            order.extend([res_awww, res_hypr, res_swaybg, res_wpaperd]);
+                            order.extend([
+                                res_awww,
+                                res_hypr,
+                                res_swaybg,
+                                res_wpaperd,
+                                res_mpvpaper,
+                            ]);
                             #[cfg(feature = "de")]
                             order.extend([res_gnome, res_kde]);
                         }
