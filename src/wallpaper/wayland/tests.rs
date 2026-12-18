@@ -488,10 +488,8 @@ fn test_parse_awww_short_format_preserves_comma_in_filename_and_cache_cap() {
 #[cfg(unix)]
 #[test]
 fn test_swaybg_relative_path_resolved_against_proc_cwd() {
-    let temp_dir = std::env::temp_dir().join(format!(
-        "termonet_test_swaybg_cwd_{}",
-        std::process::id()
-    ));
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_swaybg_cwd_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let proc_pid = temp_dir.join("100");
     let cwd_dir = temp_dir.join("work/sub");
@@ -512,5 +510,260 @@ fn test_swaybg_relative_path_resolved_against_proc_cwd() {
     let res = query_swaybg_from_proc(&temp_dir).unwrap();
     assert_eq!(res.outputs.get("DP-1"), Some(&wall));
 
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_mpvpaper_getopt_long_flags_before_between_and_after_positionals() {
+    let args: Vec<String> = vec![
+        "-fp",
+        "DP-1",
+        "--layer=bottom",
+        "-fso",
+        "no-audio input-ipc-server=/tmp/mpv.sock",
+        "/tmp/wall.mp4",
+        "-oval",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let parsed = parse_mpvpaper_args(&args);
+    assert!(!parsed.is_help_only);
+    assert_eq!(parsed.monitors, vec!["DP-1"]);
+    assert_eq!(parsed.target.as_deref(), Some("/tmp/wall.mp4"));
+    assert_eq!(parsed.ipc_socket.as_deref(), Some("/tmp/mpv.sock"));
+
+    // `--` terminator treats following `-something` as positional path/output
+    let term_args: Vec<String> = vec!["-f", "--", "HDMI-A-1", "-odd-name.mp4"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let term_parsed = parse_mpvpaper_args(&term_args);
+    assert_eq!(term_parsed.monitors, vec!["HDMI-A-1"]);
+    assert_eq!(term_parsed.target.as_deref(), Some("-odd-name.mp4"));
+
+    // Help / display output flags
+    for help_flag in ["-h", "-d", "--help", "--help-output"] {
+        let help_args = vec![help_flag.to_string(), "DP-1".into(), "/tmp/a.mp4".into()];
+        assert!(parse_mpvpaper_args(&help_args).is_help_only);
+    }
+}
+
+#[test]
+fn test_mpvpaper_monitor_expansion() {
+    for wildcard in ["*", "ALL", "all"] {
+        let args = vec![wildcard.to_string(), "/tmp/wall.mp4".into()];
+        let parsed = parse_mpvpaper_args(&args);
+        assert_eq!(parsed.monitors, vec!["default"]);
+    }
+
+    let multi = vec!["DP-1 HDMI-A-1".to_string(), "/tmp/wall.mp4".into()];
+    let parsed_multi = parse_mpvpaper_args(&multi);
+    assert_eq!(parsed_multi.monitors, vec!["DP-1", "HDMI-A-1"]);
+}
+
+#[test]
+fn test_mpvpaper_mpv_options_playlist_and_ipc_extraction() {
+    let raw = r#"--loop --playlist="/home/user/my list.m3u" input-ipc-server='/tmp/mpv socket.sock' no-audio"#;
+    let (playlist, ipc) = parse_mpv_options(raw);
+    assert_eq!(playlist.as_deref(), Some("/home/user/my list.m3u"));
+    assert_eq!(ipc.as_deref(), Some("/tmp/mpv socket.sock"));
+
+    let escaped = r#"--playlist=/tmp/my\ list.m3u --input-ipc-server /tmp/ipc.sock"#;
+    let (pl2, ipc2) = parse_mpv_options(escaped);
+    assert_eq!(pl2.as_deref(), Some("/tmp/my list.m3u"));
+    assert_eq!(ipc2.as_deref(), Some("/tmp/ipc.sock"));
+}
+
+#[test]
+fn test_mpvpaper_network_uri_filtering() {
+    for remote in [
+        "https://example.com/wall.mp4",
+        "http://localhost/video.mkv",
+        "ytdl://dQw4w9WgXcQ",
+        "rtsp://cam.local/stream",
+        "-",
+    ] {
+        assert!(is_network_or_virtual_uri(remote), "Should filter {remote}");
+    }
+    assert!(!is_network_or_virtual_uri("file:///home/user/wall.mp4"));
+    assert!(!is_network_or_virtual_uri("/home/user/wall.mp4"));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_mpvpaper_proc_relative_path_and_ascending_pid_override() {
+    use std::os::unix::fs::MetadataExt;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_mpvpaper_proc_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let cwd1 = temp_dir.join("cwd1");
+    let cwd2 = temp_dir.join("cwd2");
+    std::fs::create_dir_all(&cwd1).unwrap();
+    std::fs::create_dir_all(&cwd2).unwrap();
+
+    let wall1 = cwd1.join("old.mp4");
+    let wall2 = cwd2.join("new.mkv");
+    std::fs::write(&wall1, b"mp4").unwrap();
+    std::fs::write(&wall2, b"mkv").unwrap();
+
+    let p100 = temp_dir.join("100");
+    let p200 = temp_dir.join("200");
+    std::fs::create_dir_all(&p100).unwrap();
+    std::fs::create_dir_all(&p200).unwrap();
+    std::os::unix::fs::symlink(&cwd1, p100.join("cwd")).unwrap();
+    std::os::unix::fs::symlink(&cwd2, p200.join("cwd")).unwrap();
+
+    std::fs::write(p100.join("comm"), b"mpvpaper\n").unwrap();
+    std::fs::write(p200.join("comm"), b"mpvpaper\n").unwrap();
+    std::fs::write(
+        p100.join("cmdline"),
+        b"/usr/bin/mpvpaper\0DP-1\0./old.mp4\0-f\0",
+    )
+    .unwrap();
+    std::fs::write(
+        p200.join("cmdline"),
+        b"/usr/bin/mpvpaper\0DP-1\0./new.mkv\0",
+    )
+    .unwrap();
+
+    // Sanity check UID matches /proc/self or falls back cleanly in mock
+    let _ = std::fs::metadata("/proc/self").map(|m| m.uid());
+    let res = query_mpvpaper_from_proc(&temp_dir).unwrap();
+    assert_eq!(res.outputs.get("DP-1"), Some(&wall2));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_mpvpaper_proc_fd_directory_and_playlist_resolution() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_mpvpaper_fd_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let wall_dir = temp_dir.join("walls");
+    let other_dir = temp_dir.join("other");
+    let proc_pid = temp_dir.join("300");
+    let fd_dir = proc_pid.join("fd");
+    std::fs::create_dir_all(&wall_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
+    std::fs::create_dir_all(&fd_dir).unwrap();
+
+    let preferred = wall_dir.join("chosen.webm");
+    let fallback_txt = wall_dir.join("notes.txt");
+    let deleted_target = wall_dir.join("deleted_video.mp4 (deleted)");
+    let other_media = other_dir.join("other.mp4");
+    std::fs::write(&preferred, b"webm").unwrap();
+    std::fs::write(&fallback_txt, b"txt").unwrap();
+    std::fs::write(&deleted_target, b"gone").unwrap();
+    std::fs::write(&other_media, b"mp4").unwrap();
+
+    std::os::unix::fs::symlink(&temp_dir, proc_pid.join("cwd")).unwrap();
+    std::fs::write(proc_pid.join("comm"), b"mpvpaper\n").unwrap();
+    std::fs::write(proc_pid.join("cmdline"), b"/usr/bin/mpvpaper\0*\0./walls\0").unwrap();
+
+    std::os::unix::fs::symlink("socket:[12345]", fd_dir.join("3")).unwrap();
+    std::os::unix::fs::symlink(&fallback_txt, fd_dir.join("4")).unwrap();
+    std::os::unix::fs::symlink(&other_media, fd_dir.join("5")).unwrap();
+    std::os::unix::fs::symlink(&preferred, fd_dir.join("6")).unwrap();
+    std::os::unix::fs::symlink(&deleted_target, fd_dir.join("9")).unwrap();
+
+    let res = query_mpvpaper_from_proc(&temp_dir).unwrap();
+    assert_eq!(res.outputs.get("default"), Some(&preferred));
+
+    // Also verify playlist target resolves via /proc/<pid>/fd when IPC isn't active
+    let playlist = temp_dir.join("list.m3u");
+    std::fs::write(&playlist, b"#EXTM3U\n").unwrap();
+    let p301 = temp_dir.join("301");
+    let fd301 = p301.join("fd");
+    std::fs::create_dir_all(&fd301).unwrap();
+    std::os::unix::fs::symlink(&temp_dir, p301.join("cwd")).unwrap();
+    std::fs::write(p301.join("comm"), b"mpvpaper\n").unwrap();
+    std::fs::write(
+        p301.join("cmdline"),
+        b"/usr/bin/mpvpaper\0HDMI-A-1\0./list.m3u\0",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&other_media, fd301.join("7")).unwrap();
+
+    let res2 = query_mpvpaper_from_proc(&temp_dir).unwrap();
+    assert_eq!(res2.outputs.get("HDMI-A-1"), Some(&other_media));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_mpvpaper_ipc_request_id_skips_async_events_and_handles_timeout() {
+    use std::os::unix::net::UnixListener;
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_mpvpaper_ipc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let cwd = temp_dir.join("work");
+    let proc_dir = temp_dir.join("400");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&proc_dir).unwrap();
+
+    let wall = cwd.join("wall.mp4");
+    std::fs::write(&wall, b"mp4").unwrap();
+    std::os::unix::fs::symlink(&cwd, proc_dir.join("cwd")).unwrap();
+
+    let sock_path = temp_dir.join("mpv.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+    let srv = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 256];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"{\"event\":\"property-change\",\"name\":\"time-pos\"}\n\
+                  {\"data\":\"wall.mp4\",\"request_id\":1,\"error\":\"success\"}\n",
+            );
+        }
+    });
+
+    std::fs::write(proc_dir.join("comm"), b"mpvpaper\n").unwrap();
+    let opt = format!("input-ipc-server={}", sock_path.display());
+    let mut cmdline = b"/usr/bin/mpvpaper\0-o\0".to_vec();
+    cmdline.extend_from_slice(opt.as_bytes());
+    cmdline.extend_from_slice(b"\0DP-1\0./work\0");
+    std::fs::write(proc_dir.join("cmdline"), cmdline).unwrap();
+
+    let res = query_mpvpaper_from_proc(&temp_dir).unwrap();
+    assert_eq!(res.outputs.get("DP-1"), Some(&wall));
+    let _ = srv.join();
+
+    // Test unresponsive socket hits bounded timeout and falls back cleanly without hanging.
+    let slow_sock = temp_dir.join("slow.sock");
+    let slow_listener = UnixListener::bind(&slow_sock).unwrap();
+    let slow_srv = std::thread::spawn(move || {
+        if let Ok((stream, _)) = slow_listener.accept() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            drop(stream);
+        }
+    });
+
+    let p401 = temp_dir.join("401");
+    std::fs::create_dir_all(&p401).unwrap();
+    std::os::unix::fs::symlink(&cwd, p401.join("cwd")).unwrap();
+    std::fs::write(p401.join("comm"), b"mpvpaper\n").unwrap();
+    let opt2 = format!("input-ipc-server={}", slow_sock.display());
+    let mut cmd2 = b"/usr/bin/mpvpaper\0-o\0".to_vec();
+    cmd2.extend_from_slice(opt2.as_bytes());
+    cmd2.extend_from_slice(b"\0eDP-1\0wall.mp4\0");
+    std::fs::write(p401.join("cmdline"), cmd2).unwrap();
+
+    let started = std::time::Instant::now();
+    let res2 = query_mpvpaper_from_proc(&temp_dir).unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "IPC timeout took too long: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(res2.outputs.get("eDP-1"), Some(&wall));
+    let _ = slow_srv.join();
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
