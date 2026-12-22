@@ -10,7 +10,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/release-v2.3.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
-[![Rust](https://img.shields.io/badge/rust-edition_2024-orange?logo=rust&logoColor=white)](Cargo.toml)
+[![Rust](https://img.shields.io/badge/rust-1.97%2B-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![XERJ Corpus Hub автор](https://hub.xerj.org/contributors/Denxrc/badge.svg)](https://hub.xerj.org/contributors/Denxrc)
@@ -25,7 +25,7 @@
 
 **Termonet** извлекает доминантные цвета из активных обоев рабочего стола (или заданного HEX-цвета), рассчитывает гармонизированные светлую и тёмную схемы **Material You (Material 3)** вместе с 16-цветной ANSI-палитрой терминала и аккуратно внедряет их в конфиги приложений без повреждения пользовательских настроек. Утилита работает без root-прав и интерпретаторов вроде Python или Node.js, объединяя интерактивный TUI на `ratatui` и автономный CLI со скоростью отклика < 5 мс.
 
-> **Статус (`v2.3.0`)**: Интерактивный 4-вкладочный **TUI v2** (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) с live-preview пикерами источника и варианта, выбором из топ-5 seed-кандидатов, аудитом контраста WCAG 2.1, компактной модалкой системных настроек и мастером первого запуска, внешний реестр шаблонов ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `~/.config/termonet/repos/*.toml`), мультимониторное определение обоев (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, `mpvpaper`, GNOME, KDE Plasma, `feh`, `nitrogen`), встроенное pure-Rust декодирование первого кадра видео (`MP4`, `M4V`, `MOV`, `MKV`, `WebM` — `H.264`, `H.265/HEVC`, `VP9`, `AV1`), настройка вариантов и контрастности Material 3 (`--variant`, `--contrast`), встроенные и пользовательские двухрежимные пресеты (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), шаблонизатор MiniJinja, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`) и модульные compile-time feature-флаги Cargo (вплоть до минимального headless CLI) готовы к работе. Готовые статические сборки для Linux (`x86_64` и `aarch64`) публикуются в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+**Требования**: Linux (Wayland или X11), Rust 1.97+ (edition 2024), без root-прав и без внешних рантайм-зависимостей (Python/Node/ffmpeg не требуются).
 
 ---
 

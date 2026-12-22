@@ -73,30 +73,30 @@ src/
 │   ├── parser.rs             # Строгий парсер CLI-флагов, проверка feature-флагов и валидация режима
 │   ├── help.rs               # Форматирование справочных текстов `--help` / `--version` (EN/RU)
 │   ├── registry_cmd.rs       # [feature = "registry"] CLI-команды реестра (--install, --update-rules и др.)
-│   └── tests.rs              # Модульные тесты парсера и headless-режима CLI
+│   └── mod_test.rs           # Модульные тесты парсера и headless-режима CLI
 ├── config/                   # Пути XDG и конфигурация приложения (компилируется всегда)
 │   ├── mod.rs                # Публичные реэкспорты конфигурации
 │   ├── paths.rs              # AppPaths: XDG-директории (presets/, repos/, registry_cache/, installed.toml) и ~
-│   ├── paths_tests.rs        # Модульные тесты XDG-путей и разворота `~`
+│   ├── paths_test.rs         # Модульные тесты XDG-путей и разворота `~`
 │   ├── settings/             # Схема AppConfig (v6), validate(), миграции v1..v5 -> v6 и детектор темной темы
 │   │   ├── mod.rs            # Типы настроек, validate(), детектор темной темы, save/load
 │   │   ├── toml.rs           # Комментированный TOML-сериализатор Schema v6
-│   │   └── tests.rs          # Модульные тесты схемы настроек и миграций
+│   │   └── mod_test.rs       # Модульные тесты схемы настроек и миграций
 │   ├── state.rs              # Персистентный кэш AppStateCache (~/.local/state/termonet/state.toml; CacheSource::Preset и last_seed_candidates)
-│   └── state_tests.rs        # Модульные тесты кэша состояния
+│   └── state_test.rs         # Модульные тесты кэша состояния
 ├── core/                     # Чистый домен: типы цветов, квантование, палитры и пресеты (компилируется всегда)
 │   ├── mod.rs                # Реэкспорты ядра (подмодуль `image` за `images`, `video` за `video`)
 │   ├── image.rs              # [feature = "images"] Загрузка картинок, 1-й кадр GIF/WebP, делегирование видео, сжатие
 │   ├── video/                # [feature = "video"] Pure-Rust демуксеры MP4/MKV/WebM и декодеры H.264/HEVC/VP9/AV1
-│   ├── image_tests.rs        # [feature = "images"] Тесты загрузки и сжатия изображений
+│   ├── image_test.rs         # [feature = "images"] Тесты загрузки и сжатия изображений
 │   ├── color.rs              # RgbColor (zero-alloc HEX, безусловный WCAG 2.1 luminance/contrast; `From<RgbColor> for ratatui::style::Color` на `tui`), WcagLevel, MaterialScheme, TerminalPalette
-│   ├── color_tests.rs        # Тесты цветовых пространств и контрастности WCAG 2.1
+│   ├── color_test.rs         # Тесты цветовых пространств и контрастности WCAG 2.1
 │   ├── holiday.rs            # Безусловный декларативный реестр HOLIDAY_SPECS, кросс-годовой DateRange, libc::localtime_r, HolidayMode и TERMONET_HOLIDAY
-│   ├── holiday_tests.rs      # Тесты календарных окон, границ дат, переопределений env и сериализации HolidayMode
+│   ├── holiday_test.rs       # Тесты календарных окон, границ дат, переопределений env и сериализации HolidayMode
 │   ├── palette.rs            # SchemeVariant (9), PaletteOptions, GeneratedPalette (`from_seed_color*` всегда; `extract_seed_candidates` и `from_image_path_with_candidates` на `images`)
-│   ├── palette_tests.rs      # Тесты генерации палитр Material 3, контрастности и 16 ANSI-цветов
+│   ├── palette_test.rs       # Тесты генерации палитр Material 3, контрастности и 16 ANSI-цветов
 │   ├── presets.rs            # 13 двухрежимных встроенных пресетов (вкл. 3 новогодних), локальный TOML-загрузчик, FNV-1a отпечатки, валидация
-│   └── presets_tests.rs      # Тесты встроенных и локальных пресетов, алиасов и валидации имён
+│   └── presets_test.rs       # Тесты встроенных и локальных пресетов, алиасов и валидации имён
 ├── registry/                 # [any(feature = "registry", feature = "tui")] Внешний реестр шаблонов
 │   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, 7-дневное автообновление
 │   ├── repos.rs              # Управление репозиториями и индексация каталогов (index.toml)
@@ -105,35 +105,35 @@ src/
 │   ├── update.rs             # Проверка обновлений, недельное автообновление и многофайловое удаление с откатом
 │   ├── storage.rs            # [feature = "registry"] Работа с `installed.toml` под `flock` и миграция v1.5
 │   ├── client.rs             # [feature = "registry"] Трейт RegistryTransport и HTTPS-клиент (ureq + rustls)
-│   ├── client_tests.rs       # Тесты HTTPS-транспорта и разбора ответов реестра
+│   ├── client_test.rs        # Тесты HTTPS-транспорта и разбора ответов реестра
 │   ├── types.rs              # CatalogEntry/CatalogStatus (registry|tui); манифесты v1/v2, extra_templates и sha2 (registry)
-│   └── types_tests.rs        # Тесты типов каталога и санитайзеров манифестов
+│   └── types_test.rs         # Тесты типов каталога и санитайзеров манифестов
 ├── wallpaper/                # [feature = "wallpaper"] Поиск обоев, протоколы IPC и санитизация путей
 │   ├── mod.rs                # Маршрутизация get_current_wallpaper и приоритеты query_auto_monitors
-│   ├── tests.rs              # Тесты маршрутизации и автоопределения обоев
+│   ├── mod_test.rs           # Тесты маршрутизации и автоопределения обоев
 │   ├── monitor.rs            # MonitorWallpapers и политики выбора главного монитора
-│   ├── monitor_tests.rs      # Тесты выбора главного монитора и политик разрешения конфликтов
+│   ├── monitor_test.rs       # Тесты выбора главного монитора и политик разрешения конфликтов
 │   ├── path.rs               # Percent-декодирование, удаление file:// и валидация файлов на диске
-│   ├── path_tests.rs         # Тесты санитизации и декодирования URI путей обоев
-│   ├── provider/             # Трейт WallpaperProvider, провайдеры (`wayland.rs`, `de.rs`, `x11.rs`) и `tests.rs`
-│   ├── wayland/              # [feature = "wayland"] Демоны Wayland (`awww.rs`, `hyprpaper.rs`, `mpvpaper.rs`, `swaybg.rs`, `wpaperd.rs`, `tests.rs`)
+│   ├── path_test.rs          # Тесты санитизации и декодирования URI путей обоев
+│   ├── provider/             # Трейт WallpaperProvider, провайдеры (`wayland.rs`, `de.rs`, `x11.rs`) и `mod_test.rs`
+│   ├── wayland/              # [feature = "wayland"] Демоны Wayland (`awww.rs`, `hyprpaper.rs`, `mpvpaper.rs`, `swaybg.rs`, `wpaperd.rs`, `mod_test.rs`)
 │   ├── de.rs                 # [feature = "de"] Окружения рабочего стола: GNOME (gsettings) и KDE Plasma (appletsrc)
-│   └── de_tests.rs           # Тесты парсинга конфигов GNOME и KDE Plasma
+│   └── de_test.rs            # Тесты парсинга конфигов GNOME и KDE Plasma
 ├── template/                 # Рендеринг MiniJinja, бэкапы и инъекция правил (компилируется всегда)
 │   ├── mod.rs                # Реэкспорты модуля шаблонов
 │   ├── backup.rs             # Эталонный бэкап (.original), страховочный (.bak) и safe_write
-│   ├── backup_tests.rs       # Тесты создания бэкапов, атомарной записи и отката
-│   ├── engine/               # TemplateEngine (MiniJinja: `mod.rs`, `filters.rs`, `views.rs` с `is_dark`/`mode`, `tests.rs`)
-│   └── rules/                # Правила (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`, `tests.rs`, `patch*_tests.rs`)
+│   ├── backup_test.rs        # Тесты создания бэкапов, атомарной записи и отката
+│   ├── engine/               # TemplateEngine (MiniJinja: `mod.rs`, `filters.rs`, `views.rs` с `is_dark`/`mode`, `mod_test.rs`)
+│   └── rules/                # Правила (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`, `mod_test.rs`, `patch*_test.rs`)
 ├── tui/                      # [feature = "tui"] Интерактивный TUI v2 на Ratatui и Crossterm
 │   ├── mod.rs                # Цикл событий run_tui (с тиком 160 мс только при активном празднике), 1-строчная панель статуса, 80-col футер, модалки
 │   ├── atmosphere.rs         # Движок праздничной атмосферы TUI (снег в полях баннера, мерцающая гирлянда, компактные акценты и бейдж)
-│   ├── atmosphere_tests.rs   # Тесты геометрии TestBackend, безопасности границ и отсутствия холостых тиков
+│   ├── atmosphere_test.rs    # Тесты геометрии TestBackend, безопасности границ и отсутствия холостых тиков
 │   ├── terminal.rs           # RAII-обертка TerminalGuard (raw mode и alternate screen)
-│   ├── terminal_tests.rs     # Тесты управления терминалом и восстановления состояния
+│   ├── terminal_test.rs      # Тесты управления терминалом и восстановления состояния
 │   ├── font.rs               # Битовый 5px шрифт PixelFont на полублоках Unicode (█, ▀, ▄)
-│   ├── font_tests.rs         # Тесты растеризации шрифта PixelFont
-│   ├── app/                  # Конечный автомат (`mod.rs`, `types.rs`, `input.rs`, `theme.rs`, `settings_modal.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `tests.rs`)
+│   ├── font_test.rs          # Тесты растеризации шрифта PixelFont
+│   ├── app/                  # Конечный автомат (`mod.rs`, `types.rs`, `input.rs`, `theme.rs`, `settings_modal.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `mod_test.rs`)
 │   └── views/                # Модульные рендереры со скруглёнными карточками (`BorderType::Rounded`, `< 76` колонок — вертикальный стек)
 │       ├── mod.rs            # Реэкспорты представлений (`render_theme`, `render_preview`, `render_apps`, `render_apply`, `render_active_modal`, `render_header`, `render_wizard`)
 │       ├── header.rs         # Адаптивная шапка с логотипом и 4 вкладками (`1. Тема`..`4. Применить`)
@@ -146,7 +146,7 @@ src/
 └── i18n/                     # Интернационализация и словари локализации
     ├── mod.rs                # Диспетчер get_translations
     ├── locales/              # Словари локализации (`mod.rs` — `Translations`, `en.rs`, `ru.rs`)
-    └── tests.rs              # Тесты паритета и полноты словарей локализации
+    └── mod_test.rs           # Тесты паритета и полноты словарей локализации
 ```
 
 ### Ответственность файлов и ключевые сущности
@@ -180,19 +180,19 @@ src/
 | `src/wallpaper/mod.rs` | Определение пути к обоям с учетом бэкенда и мультимониторной политики | `get_current_wallpaper()`, `get_wallpaper_monitors()`, `query_auto_monitors()` |
 | `src/wallpaper/monitor.rs` | Хранение путей по мониторам, дедупликация и выбор главного экрана | `struct MonitorWallpapers`, `resolve_primary()` |
 | `src/wallpaper/path.rs` | Percent-декодирование, удаление `file://`, очистка тегов геометрии, проверка файла на диске | `clean_wallpaper_path()`, `sanitize_wallpaper_path()`, `percent_decode()` |
-| `src/wallpaper/provider/mod.rs` | Абстрактный интерфейс провайдеров обоев и диагностический отчет (`tests.rs` рядом) | `trait WallpaperProvider`, `struct ProviderDiagnostic`, `run_all_diagnostics()` |
+| `src/wallpaper/provider/mod.rs` | Абстрактный интерфейс провайдеров обоев и диагностический отчет (`mod_test.rs` рядом) | `trait WallpaperProvider`, `struct ProviderDiagnostic`, `run_all_diagnostics()` |
 | `src/wallpaper/wayland/mod.rs` | Интеграции `awww`/`swww`, `hyprpaper` (UNIX-сокет + конфиг), `mpvpaper`, `swaybg`, `wpaperd` | `query_awww_or_swww()`, `query_hyprpaper()`, `query_mpvpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Интеграции GNOME (`gsettings`) и KDE Plasma (парсер `appletsrc` и пакетов тем) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Реэкспорты модуля шаблонов | Реэкспорты модуля |
-| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `PaletteContextObject` в `views.rs` с `is_dark`/`mode`, `tests.rs`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string()` |
+| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `PaletteContextObject` в `views.rs` с `is_dark`/`mode`, `mod_test.rs`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string()` |
 | `src/template/backup.rs` | Защита конфигов: вечный `.original`, временный `.bak`, атомарная запись | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
 | `src/template/rules/` | Схема правил (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`) | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
 | `src/template/rules/safety.rs` | Контекст проверки путей, блокировка опасных `reload_cmd` и классификация хуков | `PathSafetyContext`, `check_target_path_safety()`, `classify_reload_cmd()` |
-| `src/tui/mod.rs` | Драйвер цикла событий TUI v2 (с условным 160 мс тиком анимации праздника), глобальная 1-строчная панель статуса/уведомлений, 80-col width-budgeted футер и модалки (`tests.rs` рядом) | `run_tui()`, `render_status_bar()`, `render_footer()` |
+| `src/tui/mod.rs` | Драйвер цикла событий TUI v2 (с условным 160 мс тиком анимации праздника), глобальная 1-строчная панель статуса/уведомлений, 80-col width-budgeted футер и модалки (`mod_test.rs` рядом) | `run_tui()`, `render_status_bar()`, `render_footer()` |
 | `src/tui/atmosphere.rs` | Zero-idle-CPU движок праздничной атмосферы TUI (снег в полях баннера, гирлянда, компактные акценты, бейдж) | `struct AtmosphereState`, `struct AtmosphereColors`, `render_pixel_header_atmosphere()`, `render_header_separator()` |
 | `src/tui/terminal.rs` | RAII-обертка для безопасного входа/выхода из raw mode и alternate screen | `struct TerminalGuard`, `struct TuiTerminal` |
 | `src/tui/font.rs` | Генератор 5px битового логотипа на полублоках Unicode (█, ▀, ▄) | `struct PixelFont`, `render()`, `termonet_banner()` |
-| `src/tui/app/` | Конечный автомат TUI v2 (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `tests.rs`) | `struct AppState`, `enum Step` (`Theme`, `Preview`, `Apps`, `Apply`), `enum ActiveModal`, `struct PalettePreviewSnapshot`, `enum WizardStep`, `handle_key()` |
+| `src/tui/app/` | Конечный автомат TUI v2 (`mod.rs`, `types.rs`, `input.rs`, `registry/`, `wizard.rs`, `wallpaper.rs`, `mod_test.rs`) | `struct AppState`, `enum Step` (`Theme`, `Preview`, `Apps`, `Apply`), `enum ActiveModal`, `struct PalettePreviewSnapshot`, `enum WizardStep`, `handle_key()` |
 | `src/tui/app/theme.rs` | Контролы `1. Тема`, live-preview пикеры `SourcePicker`/`VariantPicker` с откатом без потерь по `Esc`, ленивый перебор топ-5 seed-кандидатов | `visible_theme_rows()`, `open_source_picker()`, `open_variant_picker()`, `cycle_seed_candidate()` |
 | `src/tui/app/settings_modal.rs` | Компактная модалка системных настроек (`s` / `F2`, 7 настроек `0..=6`, включая праздничный режим) + 8-я строка (индекс 7) запуска мастера | `open_settings()`, `handle_settings_modal_key()`, `struct SettingsModalState` |
 | `src/tui/views/mod.rs` | Реэкспорты представлений TUI v2 | `render_apply`, `render_header`, `render_active_modal`, `render_preview`, `render_apps`, `render_theme`, `render_wizard` |

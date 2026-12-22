@@ -10,7 +10,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/release-v2.3.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
-[![Rust](https://img.shields.io/badge/rust-edition_2024-orange?logo=rust&logoColor=white)](Cargo.toml)
+[![Rust](https://img.shields.io/badge/rust-1.97%2B-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![XERJ Corpus Hub](https://hub.xerj.org/contributors/Denxrc/badge.svg)](https://hub.xerj.org/contributors/Denxrc)
@@ -25,7 +25,7 @@
 
 **Termonet** extracts dominant colors from your active desktop wallpaper (or a direct HEX seed), derives harmonized **Material You (Material 3)** light/dark schemes alongside 16-color ANSI terminal palettes, and injects them safely into your application dotfiles without altering custom settings. It runs with zero root privileges and zero Python/Node runtime dependencies, exposing both an interactive `ratatui` dashboard and a sub-5ms headless CLI.
 
-> **Status (`v2.3.0`)**: Interactive 4-workspace **TUI v2** (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview source/variant pickers, top-5 seed candidates, WCAG 2.1 contrast audit, compact system settings modal & first-run onboarding wizard, external template registry ([`Denxrc/termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `~/.config/termonet/repos/*.toml`), multi-monitor wallpaper discovery (`awww`, `swww`, `hyprpaper`, `wpaperd`, `swaybg`, `mpvpaper`, GNOME, KDE Plasma, `feh`, `nitrogen`), pure-Rust first-frame video decoding (`MP4`, `M4V`, `MOV`, `MKV`, `WebM` across `H.264`, `H.265/HEVC`, `VP9`, `AV1`), Material 3 scheme variants & contrast tuning (`--variant`, `--contrast`), built-in & custom dual-mode presets (`--preset`, `--list-presets`, `~/.config/termonet/presets/*.toml`), MiniJinja templating, headless CLI (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--save`, `--install`), and modular compile-time Cargo feature flags (down to a minimal headless CLI binary) are production-ready. Static Linux `x86_64` and `aarch64` builds are published on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+**Requirements**: Linux (Wayland or X11), Rust 1.97+ (edition 2024), zero root privileges, and zero external runtime dependencies (Python/Node/ffmpeg not required).
 
 ---
 
