@@ -23,6 +23,17 @@ pub enum Language {
     En,
 }
 
+/// Visual surface and layout style for the interactive TUI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TuiStyle {
+    /// Full Material 3 Expressive tonal surfaces, pill navigation, and tactical emphasis.
+    #[default]
+    Expressive,
+    /// Classic transparent console borders (preserves terminal opacity and compositor blur).
+    Classic,
+}
+
 /// TUI visual theme variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -200,7 +211,7 @@ pub enum WallpaperBackend {
 }
 
 /// Current configuration schema version.
-pub(super) const CONFIG_SCHEMA_VERSION: u32 = 6;
+pub(super) const CONFIG_SCHEMA_VERSION: u32 = 7;
 
 fn default_auto_update_rules() -> bool {
     true
@@ -213,6 +224,8 @@ pub struct AppConfig {
     pub language: Language,
     #[serde(default)]
     pub tui_theme: TuiTheme,
+    #[serde(default)]
+    pub tui_style: TuiStyle,
     #[serde(default)]
     pub font_mode: FontMode,
     #[serde(default)]
@@ -244,6 +257,7 @@ impl Default for AppConfig {
         Self {
             language: Language::Ru,
             tui_theme: TuiTheme::Dark,
+            tui_style: TuiStyle::Expressive,
             font_mode: FontMode::Pixel,
             holiday_mode: HolidayMode::Auto,
             display_server: DisplayServer::Wayland,

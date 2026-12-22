@@ -77,34 +77,41 @@ pub fn render_preview(frame: &mut Frame, area: Rect, state: &AppState) {
     let term = palette.terminal_for(is_dark);
     let outline_color = Color::from(scheme.outline);
 
-    let chunks = if area.width >= 76 {
-        Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(area)
+    let tokens = super::common::UiTokens::from_state(state);
+    let (left, right) = if area.width >= 76 {
+        if tokens.is_expressive && area.width >= 78 {
+            let parts = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Percentage(50),
+                    Constraint::Length(1),
+                    Constraint::Min(20),
+                ])
+                .split(area);
+            (parts[0], parts[2])
+        } else {
+            let parts = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .split(area);
+            (parts[0], parts[1])
+        }
     } else {
-        Layout::default()
+        let parts = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(area)
+            .split(area);
+        (parts[0], parts[1])
     };
 
-    render_code_preview_card(frame, chunks[0], scheme, term, primary_color, t);
+    render_code_preview_card(frame, left, scheme, term, primary_color, t);
 
     match state.preview_right_pane {
         PreviewRightPane::Contrast => {
-            render_wcag_card(frame, chunks[1], scheme, term, outline_color, state, t);
+            render_wcag_card(frame, right, scheme, term, outline_color, state, t);
         }
         PreviewRightPane::AnsiTable => {
-            render_ansi_table_card(
-                frame,
-                chunks[1],
-                term,
-                secondary_color,
-                outline_color,
-                state,
-                t,
-            );
+            render_ansi_table_card(frame, right, term, secondary_color, outline_color, state, t);
         }
     }
 }
@@ -347,16 +354,14 @@ fn render_wcag_card(
         ]));
     }
 
+    let _ = outline_color;
     let title = format!(
         " {} {} ",
         t.preview_wcag_title.trim(),
         t.preview_tab_to_ansi
     );
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(outline_color))
-        .title(title);
+    let tokens = super::common::UiTokens::from_state(state);
+    let block = super::common::card_block_titled(&title, false, &tokens, state.text_muted());
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
@@ -398,21 +403,14 @@ fn render_ansi_table_card(
         &term.color15,
     ];
 
+    let _ = (outline_color, secondary_color);
     let title = format!(
         " {} {} ",
         t.preview_ansi_title.trim(),
         t.preview_tab_to_wcag
     );
-    let border_color = if outline_color == Color::Reset {
-        secondary_color
-    } else {
-        outline_color
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(border_color))
-        .title(title);
+    let tokens = super::common::UiTokens::from_state(state);
+    let block = super::common::card_block_titled(&title, false, &tokens, state.text_muted());
 
     let compact = block.inner(area).width < 48;
     let mut lines = Vec::with_capacity(16);

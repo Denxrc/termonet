@@ -5,9 +5,9 @@ use std::path::Path;
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
 };
 
 use crate::config::TuiTheme;
@@ -24,32 +24,37 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
 
     let t = get_translations(state.config.language);
 
+    let tokens = super::common::UiTokens::from_state(state);
     let (primary_color, secondary_color) = state.ui_colors();
     let text_color = state.text_color();
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
     let cmd_color = super::common::accent_cmd_color(state);
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(6), // Active theme summary + Apply button card
-            Constraint::Min(4),    // Scrollable execution summary
-        ])
-        .split(area);
-
-    let btn_fg = state
-        .active_scheme()
-        .map(|s| Color::from(s.on_primary))
-        .unwrap_or(if state.is_dark_mode() {
-            Color::Black
-        } else {
-            Color::White
-        });
+    let (top_area, bottom_area) = if tokens.is_expressive && area.height >= 11 {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(6), // Active theme summary + Apply button card
+                Constraint::Length(1),
+                Constraint::Min(4), // Scrollable execution summary
+            ])
+            .split(area);
+        (parts[0], parts[2])
+    } else {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(6), // Active theme summary + Apply button card
+                Constraint::Min(4),    // Scrollable execution summary
+            ])
+            .split(area);
+        (parts[0], parts[1])
+    };
 
     let btn_style = Style::default()
-        .fg(btn_fg)
-        .bg(primary_color)
+        .fg(tokens.pill_active_fg)
+        .bg(tokens.pill_active_bg)
         .add_modifier(Modifier::BOLD);
 
     let mode_text = match state.config.tui_theme {
@@ -110,7 +115,7 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
         pill_spans.push(sep_span());
         pill_spans.push(Span::styled(
             "● ",
-            Style::default().fg(Color::from(palette.seed_color)),
+            Style::default().fg(ratatui::style::Color::from(palette.seed_color)),
         ));
         pill_spans.push(Span::styled(
             palette.seed_color.to_hex(),
@@ -128,16 +133,12 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
             Span::styled("   ", btn_style),
         ]),
     ];
-    let action_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(t.apply_title);
+    let action_block = super::common::card_block_titled(t.apply_title, true, &tokens, text_muted);
     frame.render_widget(
         Paragraph::new(action_lines)
             .alignment(Alignment::Center)
             .block(action_block),
-        chunks[0],
+        top_area,
     );
 
     let heading_style = Style::default()
@@ -218,19 +219,16 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
         ]));
     }
 
-    let inner_height = chunks[1].height.saturating_sub(2);
+    let inner_height = bottom_area.height.saturating_sub(2);
     let max_scroll = (summary_lines.len() as u16).saturating_sub(inner_height);
     let scroll_y = state.apply_scroll.min(max_scroll);
 
-    let summary_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(text_dim))
-        .title(t.apply_summary);
+    let summary_block =
+        super::common::card_block_titled(t.apply_summary, false, &tokens, text_muted);
     frame.render_widget(
         Paragraph::new(summary_lines)
             .block(summary_block)
             .scroll((scroll_y, 0)),
-        chunks[1],
+        bottom_area,
     );
 }

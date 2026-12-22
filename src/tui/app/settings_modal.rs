@@ -2,12 +2,12 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::config::{DisplayServer, FontMode, Language, WallpaperBackend};
+use crate::config::{DisplayServer, FontMode, Language, TuiStyle, WallpaperBackend};
 use crate::i18n::get_translations;
 
 use super::{ActiveModal, AppState, SettingsModalState};
 
-const SETTINGS_MAX_ROW: usize = 7;
+const SETTINGS_MAX_ROW: usize = 8;
 
 impl AppState {
     /// Opens the compact system settings modal overlay.
@@ -70,13 +70,20 @@ impl AppState {
                         changed = true;
                     }
                     1 => {
+                        self.config.tui_style = match self.config.tui_style {
+                            TuiStyle::Expressive => TuiStyle::Classic,
+                            TuiStyle::Classic => TuiStyle::Expressive,
+                        };
+                        changed = true;
+                    }
+                    2 => {
                         self.config.font_mode = match self.config.font_mode {
                             FontMode::Pixel => FontMode::Standard,
                             FontMode::Standard => FontMode::Pixel,
                         };
                         changed = true;
                     }
-                    2 => {
+                    3 => {
                         self.config.holiday_mode = if forward {
                             self.config.holiday_mode.cycle_next()
                         } else {
@@ -85,7 +92,7 @@ impl AppState {
                         self.refresh_active_holiday();
                         changed = true;
                     }
-                    3 => {
+                    4 => {
                         self.config.display_server = match self.config.display_server {
                             DisplayServer::Wayland => DisplayServer::X11,
                             DisplayServer::X11 => DisplayServer::Wayland,
@@ -99,7 +106,7 @@ impl AppState {
                         }
                         changed = true;
                     }
-                    4 => {
+                    5 => {
                         let supported = self.config.display_server.supported_backends();
                         if !supported.is_empty() {
                             let cur_idx = supported
@@ -119,12 +126,12 @@ impl AppState {
                             }
                         }
                     }
-                    5 => {
+                    6 => {
                         self.config.create_backups = !self.effective_create_backups();
                         self.session_create_backups = None;
                         changed = true;
                     }
-                    6 => {
+                    7 => {
                         self.config.auto_update_rules = !self.config.auto_update_rules;
                         changed = true;
                     }

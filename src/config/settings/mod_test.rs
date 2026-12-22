@@ -14,6 +14,7 @@ fn test_commented_toml_roundtrip() {
     let config = AppConfig {
         language: Language::En,
         tui_theme: TuiTheme::Dark,
+        tui_style: TuiStyle::Expressive,
         font_mode: FontMode::Pixel,
         holiday_mode: HolidayMode::Auto,
         display_server: DisplayServer::Wayland,
@@ -99,7 +100,7 @@ enabled_programs = [
     assert!(!parsed.create_backups);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 6"));
+    assert!(upgraded.contains("Schema Version: 7"));
     assert!(upgraded.contains("create_backups = false"));
     assert!(upgraded.contains("auto_update_rules = true"));
     assert!(!upgraded.contains("alacritty"));
@@ -169,7 +170,7 @@ fn test_config_v3_defaults_have_empty_programs_and_auto_update_enabled() {
     assert!(config.enabled_programs.is_empty());
     assert!(config.auto_update_rules);
     let commented = config.to_commented_toml();
-    assert!(commented.contains("Schema Version: 6"));
+    assert!(commented.contains("Schema Version: 7"));
     assert!(commented.contains("auto_update_rules = true"));
 }
 
@@ -196,7 +197,7 @@ create_backups = true
     assert!(parsed.create_backups);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 6"));
+    assert!(upgraded.contains("Schema Version: 7"));
     assert!(upgraded.contains("auto_update_rules = true"));
     assert!(!AppConfig::needs_migration(&upgraded));
 
@@ -309,8 +310,11 @@ fn test_needs_migration_checks_only_header_and_preserves_minimal_config() {
     let minimal_with_legacy_text = "language = \"en\"\n# \"alacritty\" - Alacritty terminal note\n";
     assert!(!AppConfig::needs_migration(minimal_with_legacy_text));
 
+    let v7_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 7\n# ==============================================================================\nlanguage = \"en\"\n";
+    assert!(!AppConfig::needs_migration(v7_header));
+
     let v6_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 6\n# ==============================================================================\nlanguage = \"en\"\n";
-    assert!(!AppConfig::needs_migration(v6_header));
+    assert!(AppConfig::needs_migration(v6_header));
 
     let v5_header = "# ==============================================================================\n# Termonet Configuration\n# Path: ~/.config/termonet/config.toml\n# Schema Version: 5\n# ==============================================================================\nlanguage = \"en\"\n";
     assert!(AppConfig::needs_migration(v5_header));
@@ -357,7 +361,7 @@ create_backups = true
     assert_eq!(parsed.preset, None);
 
     let upgraded = parsed.to_commented_toml();
-    assert!(upgraded.contains("Schema Version: 6"));
+    assert!(upgraded.contains("Schema Version: 7"));
     assert!(upgraded.contains("# [Color Engine & Presets]"));
     assert!(upgraded.contains("scheme_variant = \"content\""));
     assert!(upgraded.contains("contrast_level = 0.0"));
@@ -544,7 +548,7 @@ create_backups = true
     assert_eq!(migrated.holiday_mode, HolidayMode::Auto);
 
     let disk_text = std::fs::read_to_string(&cfg_path).unwrap();
-    assert!(disk_text.contains("# Schema Version: 6"));
+    assert!(disk_text.contains("# Schema Version: 7"));
     assert!(disk_text.contains("holiday_mode = \"auto\""));
     assert!(!AppConfig::needs_migration(&disk_text));
 
@@ -578,9 +582,49 @@ holiday_mode = "auto"
     assert_eq!(migrated.wallpaper_backend, WallpaperBackend::Mpvpaper);
 
     let disk_text = std::fs::read_to_string(&cfg_path).unwrap();
-    assert!(disk_text.contains("# Schema Version: 6"));
+    assert!(disk_text.contains("# Schema Version: 7"));
     assert!(disk_text.contains("wallpaper_backend = \"mpvpaper\""));
     assert!(!AppConfig::needs_migration(&disk_text));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_v6_config_migrates_to_v7_and_supports_tui_style_roundtrip() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_v6_to_v7_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let v6_toml = r#"# ==============================================================================
+# Termonet Configuration
+# Schema Version: 6
+# ==============================================================================
+language = "en"
+tui_theme = "dark"
+wallpaper_backend = "auto"
+"#;
+    assert!(AppConfig::needs_migration(v6_toml));
+    std::fs::write(&cfg_path, v6_toml).unwrap();
+
+    let migrated = AppConfig::load_with_migration_from_path(&cfg_path)
+        .expect("load v6 config")
+        .expect("config exists");
+    assert_eq!(migrated.tui_style, TuiStyle::Expressive);
+
+    let disk_text = std::fs::read_to_string(&cfg_path).unwrap();
+    assert!(disk_text.contains("# Schema Version: 7"));
+    assert!(disk_text.contains("tui_style = \"expressive\""));
+    assert!(!AppConfig::needs_migration(&disk_text));
+
+    let classic = AppConfig {
+        tui_style: TuiStyle::Classic,
+        ..migrated
+    };
+    classic.save_to_path(&cfg_path).unwrap();
+    let reloaded = AppConfig::load_from_path(&cfg_path).unwrap();
+    assert_eq!(reloaded.tui_style, TuiStyle::Classic);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

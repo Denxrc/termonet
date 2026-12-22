@@ -75,6 +75,7 @@ pub(super) fn radio_option_line<'a>(
     extra_spans: Vec<Span<'a>>,
     is_current_cursor: bool,
     is_selected: bool,
+    tokens: &crate::tui::views::common::UiTokens,
     primary_color: Color,
     text_color: Color,
     text_muted: Color,
@@ -82,7 +83,7 @@ pub(super) fn radio_option_line<'a>(
 ) -> Line<'a> {
     let cursor_span = if is_current_cursor {
         Span::styled(
-            "   ➔  ",
+            tokens.wizard_cursor_marker(),
             Style::default()
                 .fg(primary_color)
                 .add_modifier(Modifier::BOLD),
@@ -93,19 +94,25 @@ pub(super) fn radio_option_line<'a>(
 
     let radio_span = if is_selected {
         Span::styled(
-            "[●] ",
+            tokens.radio_marker(true),
             Style::default()
                 .fg(primary_color)
                 .add_modifier(Modifier::BOLD),
         )
     } else {
-        Span::styled("[ ] ", Style::default().fg(text_dim))
+        Span::styled(tokens.radio_marker(false), Style::default().fg(text_dim))
     };
 
     let label_style = if is_current_cursor {
-        Style::default()
-            .fg(text_color)
-            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        if tokens.is_expressive {
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(text_color)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        }
     } else if is_selected {
         Style::default().fg(text_color).add_modifier(Modifier::BOLD)
     } else {
@@ -122,6 +129,8 @@ pub(super) fn radio_option_line<'a>(
 /// Renders the complete First-Run Wizard interface.
 pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
     let t = get_translations(state.config.language);
+    let tokens = crate::tui::views::common::UiTokens::from_state(state);
+    crate::tui::views::common::fill_canvas(frame, area, &tokens);
 
     let (primary_color, secondary_color) = state.ui_colors();
     let text_muted = state.text_muted();
@@ -152,66 +161,114 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
         .map(|w| w.opened_from_main)
         .unwrap_or(false);
 
-    let mut footer_spans = vec![
-        Span::styled(
-            " [← / →] ",
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(t.hint_steps_nav, Style::default().fg(text_muted)),
-        Span::raw("  "),
-        Span::styled(
-            " [1-5] ",
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(t.hint_jump, Style::default().fg(text_muted)),
-        Span::raw("  "),
-        Span::styled(
-            " [↑/↓] ",
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(t.hint_select, Style::default().fg(text_muted)),
-        Span::raw("  "),
-        Span::styled(
-            " [Space/Enter] ",
-            Style::default()
-                .fg(primary_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(t.hint_choose, Style::default().fg(text_muted)),
-        Span::raw("  "),
-    ];
+    let footer_spans = if tokens.is_expressive {
+        let text_dim = state.text_dim();
+        let key_style = Style::default()
+            .fg(primary_color)
+            .add_modifier(Modifier::BOLD);
+        let quit_style = Style::default()
+            .fg(secondary_color)
+            .add_modifier(Modifier::BOLD);
+        let muted_style = Style::default().fg(text_muted);
+        let sep_style = Style::default().fg(text_dim);
 
-    if is_opened_from_main {
-        footer_spans.push(Span::styled(
-            " [Esc] ",
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ));
-        footer_spans.push(Span::styled(t.hint_cancel, Style::default().fg(text_muted)));
-        footer_spans.push(Span::raw("  "));
-        footer_spans.push(Span::styled(
-            " [q] ",
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ));
-        footer_spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
+        let mut spans = vec![
+            Span::styled("←/→", key_style),
+            Span::raw(" "),
+            Span::styled(t.hint_steps_nav, muted_style),
+            Span::styled(" · ", sep_style),
+            Span::styled("1-5", key_style),
+            Span::raw(" "),
+            Span::styled(t.hint_jump, muted_style),
+            Span::styled(" · ", sep_style),
+            Span::styled("↑/↓", key_style),
+            Span::raw(" "),
+            Span::styled(t.hint_select, muted_style),
+            Span::styled(" · ", sep_style),
+            Span::styled("Space/Enter", key_style),
+            Span::raw(" "),
+            Span::styled(t.hint_choose, muted_style),
+        ];
+
+        if is_opened_from_main {
+            spans.push(Span::styled(" · ", sep_style));
+            spans.push(Span::styled("Esc", quit_style));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(t.hint_cancel, muted_style));
+            spans.push(Span::styled(" · ", sep_style));
+            spans.push(Span::styled("q", quit_style));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(t.hint_quit, muted_style));
+        } else {
+            spans.push(Span::styled(" · ", sep_style));
+            spans.push(Span::styled("q/Esc", quit_style));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(t.hint_quit, muted_style));
+        }
+        spans
     } else {
-        footer_spans.push(Span::styled(
-            " [q/Esc] ",
-            Style::default()
-                .fg(secondary_color)
-                .add_modifier(Modifier::BOLD),
-        ));
-        footer_spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
-    }
+        let mut spans = vec![
+            Span::styled(
+                " [← / →] ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(t.hint_steps_nav, Style::default().fg(text_muted)),
+            Span::raw("  "),
+            Span::styled(
+                " [1-5] ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(t.hint_jump, Style::default().fg(text_muted)),
+            Span::raw("  "),
+            Span::styled(
+                " [↑/↓] ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(t.hint_select, Style::default().fg(text_muted)),
+            Span::raw("  "),
+            Span::styled(
+                " [Space/Enter] ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(t.hint_choose, Style::default().fg(text_muted)),
+            Span::raw("  "),
+        ];
+
+        if is_opened_from_main {
+            spans.push(Span::styled(
+                " [Esc] ",
+                Style::default()
+                    .fg(secondary_color)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(t.hint_cancel, Style::default().fg(text_muted)));
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                " [q] ",
+                Style::default()
+                    .fg(secondary_color)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
+        } else {
+            spans.push(Span::styled(
+                " [q/Esc] ",
+                Style::default()
+                    .fg(secondary_color)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
+        }
+        spans
+    };
 
     frame.render_widget(
         Paragraph::new(Line::from(footer_spans)).alignment(Alignment::Center),
@@ -376,13 +433,32 @@ fn render_step_pills(frame: &mut Frame, area: Rect, active_step: WizardStep, sta
         ),
     ];
 
+    let tokens = crate::tui::views::common::UiTokens::from_state(state);
     let mut spans = Vec::with_capacity(9);
     for (i, (step, label)) in steps.into_iter().enumerate() {
         if i > 0 {
-            spans.push(Span::styled("  ➔  ", Style::default().fg(text_dim)));
+            let sep = if tokens.is_expressive {
+                "  ·  "
+            } else {
+                "  ➔  "
+            };
+            spans.push(Span::styled(sep, Style::default().fg(text_dim)));
         }
 
-        if step == active_step {
+        if tokens.is_expressive && step == active_step {
+            spans.push(Span::styled(
+                "● ",
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(
+                label,
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            ));
+        } else if step == active_step {
             spans.push(Span::styled(
                 label,
                 Style::default()

@@ -5,7 +5,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
 };
 
 use crate::config::{DisplayServer, WallpaperBackend};
@@ -27,11 +27,9 @@ pub(super) fn render_step_environment(
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(t.wizard_env_title);
+    let tokens = crate::tui::views::common::UiTokens::from_state(state);
+    let block =
+        crate::tui::views::common::card_block_titled(t.wizard_env_title, true, &tokens, text_muted);
 
     let mut lines = vec![section_header_line(
         t.wizard_server_sec,
@@ -50,6 +48,7 @@ pub(super) fn render_step_environment(
             Vec::new(),
             wizard.selected_idx == idx,
             wizard.config.display_server == server,
+            &tokens,
             primary_color,
             text_color,
             text_muted,
@@ -110,6 +109,7 @@ pub(super) fn render_step_environment(
                 extra,
                 wizard.selected_idx == idx,
                 wizard.config.wallpaper_backend == backend,
+                &tokens,
                 primary_color,
                 text_color,
                 text_muted,
@@ -143,11 +143,13 @@ pub(super) fn render_step_monitors(
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(t.wizard_monitors_title);
+    let tokens = crate::tui::views::common::UiTokens::from_state(state);
+    let block = crate::tui::views::common::card_block_titled(
+        t.wizard_monitors_title,
+        true,
+        &tokens,
+        text_muted,
+    );
 
     let mut lines = vec![
         Line::raw(""),
@@ -168,7 +170,7 @@ pub(super) fn render_step_monitors(
 
             let cursor_span = if is_current_cursor {
                 Span::styled(
-                    "   ➔  ",
+                    tokens.wizard_cursor_marker(),
                     Style::default()
                         .fg(primary_color)
                         .add_modifier(Modifier::BOLD),
@@ -179,13 +181,13 @@ pub(super) fn render_step_monitors(
 
             let radio_span = if is_selected {
                 Span::styled(
-                    "[●] ",
+                    tokens.radio_marker(true),
                     Style::default()
                         .fg(primary_color)
                         .add_modifier(Modifier::BOLD),
                 )
             } else {
-                Span::styled("[ ] ", Style::default().fg(text_dim))
+                Span::styled(tokens.radio_marker(false), Style::default().fg(text_dim))
             };
 
             let name_style = if is_current_cursor {

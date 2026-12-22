@@ -5,10 +5,10 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
 };
 
-use crate::config::{FontMode, Language, TuiTheme};
+use crate::config::{FontMode, Language, TuiStyle, TuiTheme};
 use crate::i18n::Translations;
 use crate::tui::app::{AppState, WizardState};
 
@@ -27,11 +27,13 @@ pub(super) fn render_step_language(
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(t.wizard_lang_title);
+    let tokens = crate::tui::views::common::UiTokens::from_state(state);
+    let block = crate::tui::views::common::card_block_titled(
+        t.wizard_lang_title,
+        true,
+        &tokens,
+        text_muted,
+    );
 
     let options = [
         (t.wizard_lang_ru, Language::Ru),
@@ -59,6 +61,7 @@ pub(super) fn render_step_language(
             Vec::new(),
             wizard.selected_idx == idx,
             wizard.config.language == lang,
+            &tokens,
             primary_color,
             text_color,
             text_muted,
@@ -93,11 +96,13 @@ pub(super) fn render_step_appearance(
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(t.wizard_appearance_title);
+    let tokens = crate::tui::views::common::UiTokens::from_state(state);
+    let block = crate::tui::views::common::card_block_titled(
+        t.wizard_appearance_title,
+        true,
+        &tokens,
+        text_muted,
+    );
 
     let mut lines = vec![
         Line::raw(""),
@@ -117,6 +122,7 @@ pub(super) fn render_step_appearance(
             Vec::new(),
             wizard.selected_idx == idx,
             wizard.config.tui_theme == theme,
+            &tokens,
             primary_color,
             text_color,
             text_muted,
@@ -144,6 +150,35 @@ pub(super) fn render_step_appearance(
             Vec::new(),
             wizard.selected_idx == idx,
             wizard.config.font_mode == mode,
+            &tokens,
+            primary_color,
+            text_color,
+            text_muted,
+            text_dim,
+        ));
+    }
+
+    lines.push(Line::raw(""));
+    lines.push(section_header_line(
+        t.wizard_style_sec,
+        area.width,
+        secondary_color,
+    ));
+    lines.push(Line::raw(""));
+
+    let style_options = [
+        (t.wizard_style_expressive, TuiStyle::Expressive),
+        (t.wizard_style_classic, TuiStyle::Classic),
+    ];
+
+    for (offset, (label, tui_style)) in style_options.into_iter().enumerate() {
+        let idx = 5 + offset;
+        lines.push(radio_option_line(
+            label,
+            Vec::new(),
+            wizard.selected_idx == idx,
+            wizard.config.tui_style == tui_style,
+            &tokens,
             primary_color,
             text_color,
             text_muted,
@@ -153,8 +188,10 @@ pub(super) fn render_step_appearance(
 
     let app_cursor_row = if wizard.selected_idx < 3 {
         3u16.saturating_add(wizard.selected_idx as u16)
-    } else {
+    } else if wizard.selected_idx < 5 {
         5u16.saturating_add(wizard.selected_idx as u16)
+    } else {
+        8u16.saturating_add(wizard.selected_idx as u16)
     };
     let scroll_y = scroll_for_cursor(area.height.saturating_sub(2), app_cursor_row);
     frame.render_widget(

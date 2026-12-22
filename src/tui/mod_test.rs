@@ -760,62 +760,109 @@ fn test_apply_theme_execution() {
 
 #[test]
 fn test_footer_hints_per_step() {
+    use crate::config::TuiStyle;
+
     let backend = TestBackend::new(120, 30);
     let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
 
-    let config = AppConfig::default();
-    let mut state = AppState::new(config);
+    for style in [TuiStyle::Expressive, TuiStyle::Classic] {
+        let config = AppConfig {
+            tui_style: style,
+            ..Default::default()
+        };
+        let mut state = AppState::new(config);
 
-    for step in [Step::Theme, Step::Preview, Step::Apps, Step::Apply] {
-        state.current_step = step;
-        terminal
-            .draw(|f| {
-                render_footer(f, f.area(), &state);
-            })
-            .expect("draw footer succeeded");
+        for step in [Step::Theme, Step::Preview, Step::Apps, Step::Apply] {
+            state.current_step = step;
+            terminal
+                .draw(|f| {
+                    render_footer(f, f.area(), &state);
+                })
+                .expect("draw footer succeeded");
 
-        let buffer = terminal.backend().buffer();
-        let footer_row: String = (0..120).map(|x| buffer[(x, 0)].symbol()).collect();
+            let buffer = terminal.backend().buffer();
+            let footer_row: String = (0..120).map(|x| buffer[(x, 0)].symbol()).collect();
 
-        assert!(footer_row.contains("[s]"), "Footer should contain [s]");
-        assert!(
-            footer_row.contains("[F1/?]"),
-            "Footer should contain [F1/?]"
-        );
-        assert!(footer_row.contains("[q]"), "Footer should contain [q]");
+            match style {
+                TuiStyle::Expressive => {
+                    assert!(
+                        footer_row.contains(" · "),
+                        "Expressive footer should use · separators"
+                    );
+                    assert!(
+                        footer_row.contains("· s ") && footer_row.contains("· F1/? "),
+                        "Expressive footer should contain s and F1/?"
+                    );
+                    assert!(
+                        footer_row.contains("· q "),
+                        "Expressive footer should contain q"
+                    );
+                    assert!(
+                        !footer_row.contains("[s]") && !footer_row.contains("[q]"),
+                        "Expressive footer must not contain Classic brackets: '{footer_row}'"
+                    );
+                    match step {
+                        Step::Theme => {
+                            assert!(footer_row.contains("· Enter "));
+                            assert_eq!(footer_row.contains("· r "), cfg!(feature = "wallpaper"));
+                        }
+                        Step::Preview => {
+                            assert!(footer_row.contains("· Tab "));
+                        }
+                        Step::Apps => {
+                            assert!(footer_row.contains("· Space "));
+                            assert!(footer_row.contains("· x "));
+                            assert_eq!(footer_row.contains("· u "), cfg!(feature = "registry"));
+                            assert_eq!(footer_row.contains("· d "), cfg!(feature = "registry"));
+                        }
+                        Step::Apply => {
+                            assert!(footer_row.contains("· Enter "));
+                        }
+                    }
+                }
+                TuiStyle::Classic => {
+                    assert!(footer_row.contains("[s]"), "Footer should contain [s]");
+                    assert!(
+                        footer_row.contains("[F1/?]"),
+                        "Footer should contain [F1/?]"
+                    );
+                    assert!(footer_row.contains("[q]"), "Footer should contain [q]");
 
-        match step {
-            Step::Theme => {
-                assert!(
-                    footer_row.contains("[Enter]"),
-                    "Theme footer should contain [Enter]"
-                );
-                assert_eq!(
-                    footer_row.contains("[r]"),
-                    cfg!(feature = "wallpaper"),
-                    "Theme footer [r] hint should match wallpaper feature"
-                );
-            }
-            Step::Preview => {
-                assert!(
-                    footer_row.contains("[Tab]"),
-                    "Preview footer should contain [Tab]"
-                );
-            }
-            Step::Apps => {
-                assert!(
-                    footer_row.contains("[Space]"),
-                    "Apps footer should contain [Space]"
-                );
-                assert!(footer_row.contains("[x]"), "Apps footer should contain [x]");
-                assert_eq!(footer_row.contains("[u]"), cfg!(feature = "registry"));
-                assert_eq!(footer_row.contains("[d]"), cfg!(feature = "registry"));
-            }
-            Step::Apply => {
-                assert!(
-                    footer_row.contains("[Enter]"),
-                    "Apply footer should contain [Enter]"
-                );
+                    match step {
+                        Step::Theme => {
+                            assert!(
+                                footer_row.contains("[Enter]"),
+                                "Theme footer should contain [Enter]"
+                            );
+                            assert_eq!(
+                                footer_row.contains("[r]"),
+                                cfg!(feature = "wallpaper"),
+                                "Theme footer [r] hint should match wallpaper feature"
+                            );
+                        }
+                        Step::Preview => {
+                            assert!(
+                                footer_row.contains("[Tab]"),
+                                "Preview footer should contain [Tab]"
+                            );
+                        }
+                        Step::Apps => {
+                            assert!(
+                                footer_row.contains("[Space]"),
+                                "Apps footer should contain [Space]"
+                            );
+                            assert!(footer_row.contains("[x]"), "Apps footer should contain [x]");
+                            assert_eq!(footer_row.contains("[u]"), cfg!(feature = "registry"));
+                            assert_eq!(footer_row.contains("[d]"), cfg!(feature = "registry"));
+                        }
+                        Step::Apply => {
+                            assert!(
+                                footer_row.contains("[Enter]"),
+                                "Apply footer should contain [Enter]"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -1377,8 +1424,8 @@ fn test_step_programs_renders_installed_available_update_and_local_badges() {
     let text: String = (0..20)
         .flat_map(|y| (0..110).map(move |x| buf[(x, y)].symbol()))
         .collect();
-    assert!(text.contains("[x]"));
-    assert!(text.contains("[↓]"));
+    assert!(text.contains("━●"));
+    assert!(text.contains(" ↓ "));
     assert!(text.contains("v3"));
     assert!(text.contains("[local]"));
 }
@@ -1512,7 +1559,7 @@ fn test_wizard_finish_opens_install_warning_modal_and_commits_on_confirm() {
     let wiz_text: String = (0..30)
         .flat_map(|y| (0..100).map(move |x| wiz_buf[(x, y)].symbol()))
         .collect();
-    assert!(wiz_text.contains("[x]"));
+    assert!(wiz_text.contains("━●"));
     assert!(wiz_text.contains("[↓ install · official]"));
     assert!(!wiz_text.contains("[↓x]"));
 
@@ -1534,7 +1581,7 @@ fn test_wizard_finish_opens_install_warning_modal_and_commits_on_confirm() {
     let rendered: String = (0..30)
         .flat_map(|y| (0..100).map(move |x| buf[(x, y)].symbol()))
         .collect();
-    assert!(rendered.contains("▸ Foot"));
+    assert!(rendered.contains("● Foot"));
     assert!(rendered.contains("Output:"));
     assert!(rendered.contains("Hook:"));
     assert!(rendered.contains("killall -SIGUSR1 foot"));
@@ -3156,7 +3203,16 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     ));
     assert_eq!(state.config.language, Language::Ru);
 
-    // Row 1: FontMode Pixel -> Standard
+    // Row 1: TuiStyle Expressive -> Classic
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Down,
+    ));
+    state.handle_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert_eq!(state.config.tui_style, crate::config::TuiStyle::Classic);
+
+    // Row 2: FontMode Pixel -> Standard
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
     ));
@@ -3165,7 +3221,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     ));
     assert_eq!(state.config.font_mode, FontMode::Standard);
 
-    // Row 2: HolidayEffects Auto -> Forced(NewYear) -> Off -> Auto
+    // Row 3: HolidayEffects Auto -> Forced(NewYear) -> Off -> Auto
     assert_eq!(state.config.holiday_mode, crate::core::HolidayMode::Auto);
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
@@ -3178,7 +3234,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
         crate::core::HolidayMode::Forced(crate::core::HolidayId::NewYear)
     );
 
-    // Row 3: DisplayServer Wayland -> X11
+    // Row 4: DisplayServer Wayland -> X11
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
     ));
@@ -3187,7 +3243,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     ));
     assert_eq!(state.config.display_server, DisplayServer::X11);
 
-    // Row 4: WallpaperBackend cycles within supported X11 backends
+    // Row 5: WallpaperBackend cycles within supported X11 backends
     let x11_backends = DisplayServer::X11.supported_backends();
     let backend_before = state.config.wallpaper_backend;
     state.handle_key(crossterm::event::KeyEvent::from(
@@ -3202,7 +3258,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
         assert_eq!(state.config.wallpaper_backend, backend_before);
     }
 
-    // Row 5: CreateBackups starts with config=false + session=Some(true) (displayed as On).
+    // Row 6: CreateBackups starts with config=false + session=Some(true) (displayed as On).
     // First toggle flips visible On -> Off (config=false, session=None);
     // second toggle flips Off -> On (config=true, persisted on disk).
     state.handle_key(crossterm::event::KeyEvent::from(
@@ -3222,7 +3278,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     assert!(state.session_create_backups.is_none());
     assert!(state.effective_create_backups());
 
-    // Row 6: AutoUpdateRules false -> true
+    // Row 7: AutoUpdateRules false -> true
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
     ));
@@ -3233,6 +3289,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
 
     let saved = AppConfig::load_from_path(&cfg_path).unwrap();
     assert_eq!(saved.language, Language::Ru);
+    assert_eq!(saved.tui_style, crate::config::TuiStyle::Classic);
     assert_eq!(saved.font_mode, FontMode::Standard);
     assert_eq!(
         saved.holiday_mode,
@@ -3243,7 +3300,7 @@ fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
     assert!(saved.create_backups);
     assert!(saved.auto_update_rules);
 
-    // Row 7: Run Initial Setup Wizard…
+    // Row 8: Run Initial Setup Wizard…
     state.handle_key(crossterm::event::KeyEvent::from(
         crossterm::event::KeyCode::Down,
     ));
@@ -3806,19 +3863,33 @@ fn test_tui_v2_f1_toggles_help_modal_and_footer_fits_80_cols() {
         ));
         assert!(state.active_modal.is_none());
 
-        // Verify all 4 tabs fit strictly within 80 columns in both EN and RU
-        for step in [Step::Theme, Step::Preview, Step::Apps, Step::Apply] {
-            state.current_step = step;
-            let mut footer_term = Terminal::new(TestBackend::new(80, 1)).unwrap();
-            footer_term
-                .draw(|f| render_footer(f, f.area(), &state))
-                .unwrap();
-            let buf = footer_term.backend().buffer();
-            let row: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
-            assert!(
-                row.contains("[F1/?]") && row.contains("[q]"),
-                "Footer for {step:?} ({lang:?}) clipped at 80 cols: '{row}'"
-            );
+        // Verify all 4 tabs fit strictly within 80 columns in both EN and RU for both styles
+        for style in [
+            crate::config::TuiStyle::Expressive,
+            crate::config::TuiStyle::Classic,
+        ] {
+            state.config.tui_style = style;
+            for step in [Step::Theme, Step::Preview, Step::Apps, Step::Apply] {
+                state.current_step = step;
+                let mut footer_term = Terminal::new(TestBackend::new(80, 1)).unwrap();
+                footer_term
+                    .draw(|f| render_footer(f, f.area(), &state))
+                    .unwrap();
+                let buf = footer_term.backend().buffer();
+                let row: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+                let ok = match style {
+                    crate::config::TuiStyle::Expressive => {
+                        row.contains("F1/?") && row.contains("q ")
+                    }
+                    crate::config::TuiStyle::Classic => {
+                        row.contains("[F1/?]") && row.contains("[q]")
+                    }
+                };
+                assert!(
+                    ok,
+                    "Footer for {step:?} ({lang:?}, {style:?}) clipped at 80 cols: '{row}'"
+                );
+            }
         }
     }
 }
@@ -4172,6 +4243,7 @@ fn test_settings_modal_cycles_holiday_mode_updates_active_holiday_and_persists()
     state.open_settings();
     state.handle_key(KeyEvent::from(KeyCode::Down));
     state.handle_key(KeyEvent::from(KeyCode::Down));
+    state.handle_key(KeyEvent::from(KeyCode::Down));
 
     // Render settings modal before cycling
     let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -4395,4 +4467,381 @@ fn test_tui_mpvpaper_backend_labels_and_wayland_list() {
     }
     config.wallpaper_backend = WallpaperBackend::Auto;
     let _ = config;
+}
+
+#[test]
+fn test_tui_expressive_vs_classic_surface_rendering() {
+    use crate::config::{Language, TuiStyle};
+    use ratatui::style::Color;
+
+    let seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
+    let palette = GeneratedPalette::from_seed_color(seed);
+    let expected_canvas_bg = Color::from(palette.dark.background);
+
+    for (width, height) in [(200u16, 50u16), (100u16, 30u16), (80u16, 24u16)] {
+        for style in [TuiStyle::Expressive, TuiStyle::Classic] {
+            for step in [Step::Theme, Step::Preview, Step::Apps, Step::Apply] {
+                let mut state = AppState::new(AppConfig {
+                    language: Language::Ru,
+                    tui_style: style,
+                    ..Default::default()
+                });
+                state.palette = Some(palette.clone());
+                state.current_step = step;
+
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal
+                    .draw(|f| crate::tui::render_main_frame(f, &state))
+                    .unwrap();
+                let buf = terminal.backend().buffer();
+
+                let top_left_bg = buf[(0, 0)].bg;
+                match style {
+                    TuiStyle::Expressive => {
+                        assert_eq!(
+                            top_left_bg, expected_canvas_bg,
+                            "Expressive canvas must fill background on {width}x{height} {step:?}"
+                        );
+                        let has_dot = buf.content.iter().any(|c| c.symbol() == "●");
+                        assert!(
+                            has_dot,
+                            "Expressive active indicators must render round dot markers on {width}x{height}"
+                        );
+                    }
+                    TuiStyle::Classic => {
+                        assert_eq!(
+                            top_left_bg,
+                            Color::Reset,
+                            "Classic mode must preserve transparent background on {width}x{height} {step:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Verify modal background respects Classic transparency vs Expressive canvas
+    for (style, expected_bg) in [
+        (TuiStyle::Classic, Color::Reset),
+        (TuiStyle::Expressive, expected_canvas_bg),
+    ] {
+        let mut state = AppState::new(AppConfig {
+            language: Language::Ru,
+            tui_style: style,
+            ..Default::default()
+        });
+        state.palette = Some(palette.clone());
+        state.open_settings();
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|f| crate::tui::render_main_frame(f, &state))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        // Center of the screen is inside the Settings modal; top-left border cell is outside overlap.
+        let modal_corner = buf
+            .content
+            .iter()
+            .find(|c| c.symbol() == "╭")
+            .expect("Settings modal rounded corner must exist");
+        assert_eq!(
+            modal_corner.bg, expected_bg,
+            "Modal border background mismatch for {style:?}"
+        );
+    }
+}
+
+#[test]
+fn test_wizard_appearance_selects_tui_style() {
+    use crate::config::{Language, TuiStyle};
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    let mut state = AppState::new_wizard(AppConfig {
+        language: Language::En,
+        tui_style: TuiStyle::Expressive,
+        ..Default::default()
+    });
+    if let Some(ref mut w) = state.wizard_state {
+        w.step = WizardStep::Appearance;
+        w.selected_idx = 6; // Classic
+    }
+    state.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(state.config.tui_style, TuiStyle::Classic);
+    assert_eq!(
+        state.wizard_state.as_ref().unwrap().config.tui_style,
+        TuiStyle::Classic
+    );
+
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| views::render_wizard(f, f.area(), &state))
+        .unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(text.contains("TUI Surface Style"));
+    assert!(text.contains("Classic Console"));
+
+    if let Some(ref mut w) = state.wizard_state {
+        w.selected_idx = 5; // Expressive
+    }
+    state.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(state.config.tui_style, TuiStyle::Expressive);
+}
+
+#[test]
+fn test_expressive_modals_and_wizard_use_consistent_markers() {
+    use crate::config::{Language, TuiStyle};
+    use crate::tui::app::{ActiveModal, SourcePickerItem, SourcePickerState, VariantPickerState};
+    use ratatui::style::Color;
+
+    let seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
+    let palette = GeneratedPalette::from_seed_color(seed);
+    let surface_variant_bg = Color::from(palette.dark.surface_variant);
+
+    let buffer_text = |term: &Terminal<TestBackend>| -> String {
+        term.backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect()
+    };
+
+    // 1. SourcePicker: Expressive has ●, no ➔, and no surface_variant row fill; Classic keeps ➔.
+    for style in [TuiStyle::Expressive, TuiStyle::Classic] {
+        let mut state = AppState::new(AppConfig {
+            language: Language::Ru,
+            tui_style: style,
+            ..Default::default()
+        });
+        state.palette = Some(palette.clone());
+        let snapshot = state.capture_preview_snapshot();
+        state.active_modal = Some(ActiveModal::SourcePicker(SourcePickerState {
+            items: vec![SourcePickerItem::ManualWallpaperOrHex],
+            selected_idx: 0,
+            warnings: Vec::new(),
+            snapshot,
+        }));
+
+        let mut term = Terminal::new(TestBackend::new(90, 26)).unwrap();
+        term.draw(|f| crate::tui::render_main_frame(f, &state))
+            .unwrap();
+        let text = buffer_text(&term);
+        match style {
+            TuiStyle::Expressive => {
+                assert!(
+                    text.contains('●'),
+                    "SourcePicker Expressive must render ● marker"
+                );
+                assert!(
+                    !text.contains('➔'),
+                    "SourcePicker Expressive must not render Classic ➔ cursor"
+                );
+                assert!(
+                    text.contains(" · "),
+                    "SourcePicker Expressive footer must use · separators"
+                );
+                assert!(
+                    !text.contains("[Esc]"),
+                    "SourcePicker Expressive footer must not render [Esc] brackets"
+                );
+                let has_hover_bg = term
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .any(|c| c.bg == surface_variant_bg);
+                assert!(
+                    !has_hover_bg,
+                    "SourcePicker Expressive must not fill row with surface_variant rectangle"
+                );
+            }
+            TuiStyle::Classic => {
+                assert!(
+                    text.contains('➔'),
+                    "SourcePicker Classic must keep ➔ cursor"
+                );
+            }
+        }
+    }
+
+    // 2. VariantPicker: Expressive uses ● and (●), no ➔; Classic keeps ➔ and [●].
+    for style in [TuiStyle::Expressive, TuiStyle::Classic] {
+        let mut state = AppState::new(AppConfig {
+            language: Language::Ru,
+            tui_style: style,
+            ..Default::default()
+        });
+        state.palette = Some(palette.clone());
+        let snapshot = state.capture_preview_snapshot();
+        state.active_modal = Some(ActiveModal::VariantPicker(VariantPickerState {
+            selected_idx: 0,
+            snapshot,
+        }));
+
+        let mut term = Terminal::new(TestBackend::new(90, 26)).unwrap();
+        term.draw(|f| crate::tui::render_main_frame(f, &state))
+            .unwrap();
+        let text = buffer_text(&term);
+        match style {
+            TuiStyle::Expressive => {
+                assert!(text.contains('●'), "VariantPicker Expressive must render ●");
+                assert!(
+                    text.contains("(●)"),
+                    "VariantPicker Expressive must render rounded (●) radio"
+                );
+                assert!(
+                    !text.contains('➔'),
+                    "VariantPicker Expressive must not render Classic ➔ cursor"
+                );
+            }
+            TuiStyle::Classic => {
+                assert!(
+                    text.contains('➔'),
+                    "VariantPicker Classic must keep ➔ cursor"
+                );
+                assert!(
+                    text.contains("[●]"),
+                    "VariantPicker Classic must keep [●] radio"
+                );
+            }
+        }
+    }
+
+    // 3. SettingsModal row 8 (wizard launcher): Expressive uses ● and no ➔.
+    let mut settings_state = AppState::new(AppConfig {
+        language: Language::Ru,
+        tui_style: TuiStyle::Expressive,
+        ..Default::default()
+    });
+    settings_state.palette = Some(palette.clone());
+    settings_state.open_settings();
+    if let Some(ActiveModal::Settings(ref mut s)) = settings_state.active_modal {
+        s.selected_idx = 8;
+    }
+    let mut term = Terminal::new(TestBackend::new(90, 26)).unwrap();
+    term.draw(|f| crate::tui::render_main_frame(f, &settings_state))
+        .unwrap();
+    let settings_text = buffer_text(&term);
+    assert!(
+        settings_text.contains('●'),
+        "SettingsModal row 8 Expressive must render ●"
+    );
+    assert!(
+        !settings_text.contains('➔'),
+        "SettingsModal row 8 Expressive must not render ➔"
+    );
+    assert!(
+        settings_text.contains(" · "),
+        "SettingsModal Expressive footer must use · separators"
+    );
+    assert!(
+        !settings_text.contains("[Esc]"),
+        "SettingsModal Expressive footer must not render [Esc] brackets"
+    );
+
+    // 4. Wizard steps in Expressive: consistent ● title/canvas and no ➔ anywhere.
+    for step in [
+        WizardStep::Appearance,
+        WizardStep::Environment,
+        WizardStep::Programs,
+        WizardStep::Finish,
+    ] {
+        let mut state = AppState::new_wizard(AppConfig {
+            language: Language::Ru,
+            tui_style: TuiStyle::Expressive,
+            ..Default::default()
+        });
+        state.palette = Some(palette.clone());
+        if let Some(ref mut w) = state.wizard_state {
+            w.step = step;
+            w.selected_idx = 0;
+        }
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| views::render_wizard(f, f.area(), &state))
+            .unwrap();
+        let wiz_text = buffer_text(&term);
+        assert!(
+            wiz_text.contains('●'),
+            "Wizard {step:?} Expressive must render ● markers/title"
+        );
+        assert!(
+            !wiz_text.contains('➔'),
+            "Wizard {step:?} Expressive must not render Classic ➔ cursor or separator"
+        );
+    }
+
+    // 5. Apps view: Expressive uses ━● / ○━ switches (no [x]); Classic keeps [x] / [ ].
+    for style in [TuiStyle::Expressive, TuiStyle::Classic] {
+        let mut state = AppState::new(AppConfig {
+            language: Language::Ru,
+            tui_style: style,
+            ..Default::default()
+        });
+        state.palette = Some(palette.clone());
+        state.programs = vec![
+            crate::tui::app::ProgramItem {
+                id: "kitty".to_string(),
+                name: "Kitty".to_string(),
+                enabled: true,
+                output_path: "~/.config/kitty/theme.conf".to_string(),
+                extra_targets: Vec::new(),
+                reload_cmd: None,
+                reload_desc: None,
+                hook_enabled: false,
+                rule: None,
+                catalog_status: None,
+            },
+            crate::tui::app::ProgramItem {
+                id: "mako".to_string(),
+                name: "Mako".to_string(),
+                enabled: false,
+                output_path: "~/.config/mako/config".to_string(),
+                extra_targets: Vec::new(),
+                reload_cmd: None,
+                reload_desc: None,
+                hook_enabled: false,
+                rule: None,
+                catalog_status: None,
+            },
+        ];
+        let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| views::render_apps(f, f.area(), &state))
+            .unwrap();
+        let apps_text = buffer_text(&term);
+        let buf = term.backend().buffer();
+        let list_text: String = (0..20)
+            .flat_map(|y| (0..44).map(move |x| buf[(x, y)].symbol()))
+            .collect();
+        match style {
+            TuiStyle::Expressive => {
+                assert!(
+                    apps_text.contains("━●"),
+                    "Apps Expressive must render enabled switch ━●"
+                );
+                assert!(
+                    apps_text.contains("○━"),
+                    "Apps Expressive must render disabled switch ○━"
+                );
+                assert!(
+                    !list_text.contains("[x]"),
+                    "Apps Expressive list must not render Classic [x] checkbox"
+                );
+            }
+            TuiStyle::Classic => {
+                assert!(
+                    list_text.contains("[x]"),
+                    "Apps Classic list must keep [x] checkbox"
+                );
+                assert!(
+                    list_text.contains("[ ]"),
+                    "Apps Classic list must keep [ ] checkbox"
+                );
+            }
+        }
+    }
 }

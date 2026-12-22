@@ -446,6 +446,11 @@ impl AppState {
     /// Primary text color (high contrast against active theme background).
     #[must_use]
     pub fn text_color(&self) -> ratatui::style::Color {
+        if self.config.tui_style == crate::config::TuiStyle::Expressive
+            && let Some(scheme) = self.active_scheme()
+        {
+            return ratatui::style::Color::from(scheme.on_surface);
+        }
         if self.is_dark_mode() {
             ratatui::style::Color::White
         } else if let Some(scheme) = self.active_scheme() {
@@ -458,6 +463,11 @@ impl AppState {
     /// Secondary / muted text color (medium contrast).
     #[must_use]
     pub fn text_muted(&self) -> ratatui::style::Color {
+        if self.config.tui_style == crate::config::TuiStyle::Expressive
+            && let Some(scheme) = self.active_scheme()
+        {
+            return ratatui::style::Color::from(scheme.on_surface_variant);
+        }
         if self.is_dark_mode() {
             ratatui::style::Color::Gray
         } else {
@@ -468,6 +478,11 @@ impl AppState {
     /// Dim / disabled text color (low contrast).
     #[must_use]
     pub fn text_dim(&self) -> ratatui::style::Color {
+        if self.config.tui_style == crate::config::TuiStyle::Expressive
+            && let Some(scheme) = self.active_scheme()
+        {
+            return ratatui::style::Color::from(scheme.outline);
+        }
         if self.is_dark_mode() {
             ratatui::style::Color::DarkGray
         } else {

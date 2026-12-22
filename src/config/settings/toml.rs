@@ -1,7 +1,8 @@
 //! Commented TOML serialization template for `AppConfig`.
 
 use super::{
-    AppConfig, CONFIG_SCHEMA_VERSION, DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend,
+    AppConfig, CONFIG_SCHEMA_VERSION, DisplayServer, FontMode, Language, TuiStyle, TuiTheme,
+    WallpaperBackend,
 };
 
 impl AppConfig {
@@ -16,6 +17,10 @@ impl AppConfig {
             TuiTheme::Dark => "dark",
             TuiTheme::Light => "light",
             TuiTheme::System => "system",
+        };
+        let style = match self.tui_style {
+            TuiStyle::Expressive => "expressive",
+            TuiStyle::Classic => "classic",
         };
         let font = match self.font_mode {
             FontMode::Pixel => "pixel",
@@ -100,6 +105,12 @@ language = "{lang}"
 #   "light"  - Light theme
 #   "system" - Follow desktop color-scheme (gsettings / XDG Desktop Portal)
 tui_theme = "{theme}"
+
+# TUI surface and layout style.
+# Allowed options:
+#   "expressive" - Material 3 Expressive tonal surfaces, pill tabs, and high-contrast hierarchy (default)
+#   "classic"    - Classic transparent console borders (preserves terminal opacity and compositor blur)
+tui_style = "{style}"
 
 # Header logo rendering mode.
 # Allowed options:

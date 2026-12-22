@@ -9,7 +9,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Padding, Paragraph, Wrap},
+    widgets::{Padding, Paragraph, Wrap},
 };
 
 use crate::config::TuiTheme;
@@ -39,27 +39,70 @@ pub fn render_theme(frame: &mut Frame, area: Rect, state: &AppState) {
         return;
     }
 
+    let tokens = super::common::UiTokens::from_state(state);
     if area.height >= 24 && area.width >= 76 {
-        let vertical = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(16), Constraint::Min(7)])
-            .split(area);
-        let top = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
-            .split(vertical[0]);
+        let vertical = if tokens.is_expressive && area.height >= 26 {
+            Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(16),
+                    Constraint::Length(1),
+                    Constraint::Min(7),
+                ])
+                .split(area)
+        } else {
+            Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(16), Constraint::Min(7)])
+                .split(area)
+        };
+        let top = if tokens.is_expressive && vertical[0].width >= 78 {
+            let parts = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Percentage(46),
+                    Constraint::Length(1),
+                    Constraint::Min(20),
+                ])
+                .split(vertical[0]);
+            (parts[0], parts[2])
+        } else {
+            let parts = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
+                .split(vertical[0]);
+            (parts[0], parts[1])
+        };
+        let bottom = if tokens.is_expressive && area.height >= 26 {
+            vertical[2]
+        } else {
+            vertical[1]
+        };
 
-        render_controls_card(frame, top[0], state, true);
-        render_palette_card(frame, top[1], state, true);
-        render_surface_preview_card(frame, vertical[1], state);
+        render_controls_card(frame, top.0, state, true);
+        render_palette_card(frame, top.1, state, true);
+        render_surface_preview_card(frame, bottom, state);
     } else if area.width >= 76 {
-        let chunks = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
-            .split(area);
+        let (left, right) = if tokens.is_expressive && area.width >= 78 {
+            let parts = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Percentage(46),
+                    Constraint::Length(1),
+                    Constraint::Min(20),
+                ])
+                .split(area);
+            (parts[0], parts[2])
+        } else {
+            let parts = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
+                .split(area);
+            (parts[0], parts[1])
+        };
 
-        render_controls_card(frame, chunks[0], state, false);
-        render_palette_card(frame, chunks[1], state, false);
+        render_controls_card(frame, left, state, false);
+        render_palette_card(frame, right, state, false);
     } else {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -77,6 +120,7 @@ fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState, padded:
     }
 
     let t = get_translations(state.config.language);
+    let tokens = super::common::UiTokens::from_state(state);
     let (primary_color, secondary_color) = state.ui_colors();
     let text_color = state.text_color();
     let text_muted = state.text_muted();
@@ -101,7 +145,7 @@ fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState, padded:
         let mut spans = Vec::with_capacity(16);
         if is_selected {
             spans.push(Span::styled(
-                " ➔ ",
+                tokens.cursor_marker(),
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
@@ -163,11 +207,8 @@ fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState, padded:
         ]));
     }
 
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(t.theme_controls_title);
+    let mut block =
+        super::common::card_block_titled(t.theme_controls_title, true, &tokens, text_muted);
     if padded {
         block = block.padding(Padding::new(2, 2, 1, 1));
     }
@@ -365,17 +406,9 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState, padded: 
     }
 
     let t = get_translations(state.config.language);
-    let (_, secondary_color) = state.ui_colors();
-    let outline_color = state
-        .active_scheme()
-        .map(|s| Color::from(s.outline))
-        .unwrap_or(secondary_color);
-
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(outline_color))
-        .title(t.theme_palette_title);
+    let tokens = super::common::UiTokens::from_state(state);
+    let mut block =
+        super::common::card_block_titled(t.theme_palette_title, false, &tokens, state.text_muted());
     if padded {
         block = block.padding(Padding::new(2, 2, 1, 1));
     }
@@ -506,18 +539,10 @@ fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) 
     }
 
     let t = get_translations(state.config.language);
-    let (_, secondary_color) = state.ui_colors();
-    let outline_color = state
-        .active_scheme()
-        .map(|s| Color::from(s.outline))
-        .unwrap_or(secondary_color);
-
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(outline_color))
-        .padding(Padding::new(2, 2, 1, 1))
-        .title(t.theme_preview_title);
+    let tokens = super::common::UiTokens::from_state(state);
+    let mut block =
+        super::common::card_block_titled(t.theme_preview_title, false, &tokens, state.text_muted())
+            .padding(Padding::new(2, 2, 1, 1));
 
     let Some(ref palette) = state.palette else {
         let empty = Paragraph::new(Line::from(Span::styled(

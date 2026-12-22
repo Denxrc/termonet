@@ -90,3 +90,26 @@ fn test_contrast_input_translations_fit_modal() {
     assert_ne!(en.contrast_input_hint, ru.contrast_input_hint);
     assert_ne!(en.contrast_input_error, ru.contrast_input_error);
 }
+
+#[test]
+fn test_tui_style_translations_are_populated() {
+    let en = get_translations(crate::config::Language::En);
+    let ru = get_translations(crate::config::Language::Ru);
+
+    for t in [en, ru] {
+        for field in [
+            t.settings_row_tui_style,
+            t.val_style_expressive,
+            t.val_style_classic,
+            t.wizard_style_sec,
+            t.wizard_style_expressive,
+            t.wizard_style_classic,
+            t.wizard_summary_style,
+        ] {
+            assert!(!field.is_empty());
+        }
+    }
+    assert_ne!(en.settings_row_tui_style, ru.settings_row_tui_style);
+    assert_ne!(en.val_style_classic, ru.val_style_classic);
+    assert_ne!(en.wizard_style_classic, ru.wizard_style_classic);
+}

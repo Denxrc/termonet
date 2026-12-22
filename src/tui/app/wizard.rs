@@ -3,7 +3,9 @@
 #[cfg(feature = "registry")]
 use super::RegistryTaskResult;
 use super::{AppState, EnvSubStep, WizardState, WizardStep};
-use crate::config::{AppConfig, DisplayServer, FontMode, Language, TuiTheme, WallpaperBackend};
+use crate::config::{
+    AppConfig, DisplayServer, FontMode, Language, TuiStyle, TuiTheme, WallpaperBackend,
+};
 use crate::error::Result;
 use crate::i18n::get_translations;
 use crate::registry::CatalogStatus;
@@ -179,10 +181,13 @@ impl AppState {
                         }
                         3 => wizard.config.font_mode = FontMode::Pixel,
                         4 => wizard.config.font_mode = FontMode::Standard,
+                        5 => wizard.config.tui_style = TuiStyle::Expressive,
+                        6 => wizard.config.tui_style = TuiStyle::Classic,
                         _ => {}
                     }
                     self.config.tui_theme = wizard.config.tui_theme;
                     self.config.font_mode = wizard.config.font_mode;
+                    self.config.tui_style = wizard.config.tui_style;
                 }
                 WizardStep::Environment => match wizard.env_substep {
                     EnvSubStep::ServerAndBackend => {

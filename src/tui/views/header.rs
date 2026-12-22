@@ -111,11 +111,29 @@ fn render_step_tabs(
         (Step::Apply, t.tab_apply),
     ];
 
+    let tokens = super::common::UiTokens::from_state(state);
     let sep = if area.width < 72 { "   " } else { "     " };
-    let mut tab_spans = Vec::with_capacity(steps.len() * 2);
+    let mut tab_spans = Vec::with_capacity(steps.len() * 3);
     for (idx, (step, label)) in steps.into_iter().enumerate() {
         let is_active = state.current_step == step;
-        if is_active {
+        if tokens.is_expressive {
+            if is_active {
+                tab_spans.push(Span::styled(
+                    "● ",
+                    Style::default()
+                        .fg(primary_color)
+                        .add_modifier(Modifier::BOLD),
+                ));
+                tab_spans.push(Span::styled(
+                    label,
+                    Style::default()
+                        .fg(primary_color)
+                        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+                ));
+            } else {
+                tab_spans.push(Span::styled(label, Style::default().fg(state.text_muted())));
+            }
+        } else if is_active {
             // Clean, non-cluttered active indicator: just bold and underlined with primary color
             tab_spans.push(Span::styled(
                 label,

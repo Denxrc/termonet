@@ -7,7 +7,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
+    widgets::{Padding, Paragraph, Wrap},
 };
 
 use crate::i18n::get_translations;
@@ -20,20 +20,35 @@ pub fn render_apps(frame: &mut Frame, area: Rect, state: &AppState) {
         return;
     }
 
-    let chunks = if area.width >= 76 {
-        Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(44), Constraint::Percentage(56)])
-            .split(area)
+    let tokens = super::common::UiTokens::from_state(state);
+    let (left, right) = if area.width >= 76 {
+        if tokens.is_expressive && area.width >= 78 {
+            let parts = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Percentage(44),
+                    Constraint::Length(1),
+                    Constraint::Min(20),
+                ])
+                .split(area);
+            (parts[0], parts[2])
+        } else {
+            let parts = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(44), Constraint::Percentage(56)])
+                .split(area);
+            (parts[0], parts[1])
+        }
     } else {
-        Layout::default()
+        let parts = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(area)
+            .split(area);
+        (parts[0], parts[1])
     };
 
-    render_apps_list_card(frame, chunks[0], state);
-    render_apps_details_card(frame, chunks[1], state);
+    render_apps_list_card(frame, left, state);
+    render_apps_details_card(frame, right, state);
 }
 
 fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -50,14 +65,12 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
     let selected_count = state.programs.iter().filter(|p| p.enabled).count();
     let total_count = state.programs.len();
 
-    let list_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(format!(
-            " {} ({}/{}) ",
-            t.tab_apps, selected_count, total_count
-        ));
+    let tokens = super::common::UiTokens::from_state(state);
+    let list_title = format!(" {} ({}/{}) ", t.tab_apps, selected_count, total_count);
+    let mut list_block = super::common::card_block_titled(&list_title, true, &tokens, text_muted);
+    if tokens.is_expressive && area.height >= 10 && area.width >= 28 {
+        list_block = list_block.padding(Padding::new(1, 1, 1, 1));
+    }
 
     if state.programs.is_empty() {
         let empty = Paragraph::new(Line::from(vec![
@@ -70,7 +83,7 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
         return;
     }
 
-    let inner_height = area.height.saturating_sub(2);
+    let inner_height = list_block.inner(area).height;
     let cursor_row = state.selected_program_idx as u16;
     let scroll_y = if inner_height > 0 && cursor_row >= inner_height {
         cursor_row.saturating_add(1).saturating_sub(inner_height)
@@ -94,7 +107,7 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
 
         let cursor_marker = if is_cursor {
             Span::styled(
-                " ➔ ",
+                tokens.cursor_marker(),
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
@@ -108,7 +121,7 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
             Some(CatalogStatus::Available {
                 compatible: true, ..
             }) => Span::styled(
-                "[↓] ",
+                tokens.download_marker(),
                 Style::default()
                     .fg(secondary_color)
                     .add_modifier(Modifier::BOLD),
@@ -116,20 +129,29 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
             #[cfg(feature = "registry")]
             Some(CatalogStatus::Available {
                 compatible: false, ..
-            }) => Span::styled("[!] ", Style::default().fg(Color::LightRed)),
+            }) => Span::styled(
+                tokens.incompat_marker(),
+                Style::default().fg(Color::LightRed),
+            ),
             _ if program.enabled => Span::styled(
-                "[x] ",
+                tokens.toggle_marker(true),
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
             ),
-            _ => Span::styled("[ ] ", Style::default().fg(text_dim)),
+            _ => Span::styled(tokens.toggle_marker(false), Style::default().fg(text_dim)),
         };
 
         let name_style = if is_cursor {
-            Style::default()
-                .fg(text_color)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            if tokens.is_expressive {
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(text_color)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            }
         } else if program.enabled {
             Style::default().fg(text_color)
         } else {
@@ -208,12 +230,14 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     let text_dim = state.text_dim();
     let cmd_color = super::common::accent_cmd_color(state);
 
+    let tokens = super::common::UiTokens::from_state(state);
+    let use_padding = tokens.is_expressive && area.height >= 10 && area.width >= 28;
     let Some(prog) = state.programs.get(state.selected_program_idx) else {
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(secondary_color))
-            .title(t.apps_details_title);
+        let mut block =
+            super::common::card_block_titled(t.apps_details_title, false, &tokens, text_muted);
+        if use_padding {
+            block = block.padding(Padding::new(1, 1, 1, 1));
+        }
         frame.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::raw("  "),
@@ -227,11 +251,10 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     };
 
     let details_title = format!(" {}: {} ", t.apps_details_title.trim(), prog.name);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(secondary_color))
-        .title(details_title);
+    let mut block = super::common::card_block_titled(&details_title, false, &tokens, text_muted);
+    if use_padding {
+        block = block.padding(Padding::new(1, 1, 1, 1));
+    }
 
     let label_style = Style::default()
         .fg(secondary_color)
@@ -374,13 +397,13 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
         let hook_active = prog.enabled && prog.hook_enabled;
         let hook_box = if hook_active {
             Span::styled(
-                "[x] ",
+                tokens.toggle_marker(true),
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
             )
         } else {
-            Span::styled("[ ] ", Style::default().fg(text_dim))
+            Span::styled(tokens.toggle_marker(false), Style::default().fg(text_dim))
         };
         let cmd_style = if hook_active {
             Style::default().fg(cmd_color)
@@ -414,34 +437,68 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     let key_style = Style::default()
         .fg(primary_color)
         .add_modifier(Modifier::BOLD);
-    #[allow(unused_mut)]
-    let mut hint_spans = vec![
-        Span::raw(" "),
-        Span::styled("[Space]", key_style),
-        Span::raw(" "),
-        Span::styled(t.hint_space, Style::default().fg(text_muted)),
-        Span::raw("  "),
-        Span::styled("[x]", key_style),
-        Span::raw(" "),
-        Span::styled(t.hint_hook, Style::default().fg(text_muted)),
-    ];
-    #[cfg(feature = "registry")]
-    {
-        hint_spans.push(Span::raw("  "));
-        hint_spans.push(Span::styled("[u]", key_style));
-        hint_spans.push(Span::raw(" "));
-        hint_spans.push(Span::styled(
-            t.hint_update_rules,
-            Style::default().fg(text_muted),
-        ));
-        hint_spans.push(Span::raw("  "));
-        hint_spans.push(Span::styled("[d]", key_style));
-        hint_spans.push(Span::raw(" "));
-        hint_spans.push(Span::styled(
-            t.hint_remove_rule,
-            Style::default().fg(text_muted),
-        ));
-    }
+    let hint_spans = if tokens.is_expressive {
+        let sep_style = Style::default().fg(text_dim);
+        #[allow(unused_mut)]
+        let mut spans = vec![
+            Span::raw(" "),
+            Span::styled("Space", key_style),
+            Span::raw(" "),
+            Span::styled(t.hint_space, Style::default().fg(text_muted)),
+            Span::styled(" · ", sep_style),
+            Span::styled("x", key_style),
+            Span::raw(" "),
+            Span::styled(t.hint_hook, Style::default().fg(text_muted)),
+        ];
+        #[cfg(feature = "registry")]
+        {
+            spans.push(Span::styled(" · ", sep_style));
+            spans.push(Span::styled("u", key_style));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                t.hint_update_rules,
+                Style::default().fg(text_muted),
+            ));
+            spans.push(Span::styled(" · ", sep_style));
+            spans.push(Span::styled("d", key_style));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                t.hint_remove_rule,
+                Style::default().fg(text_muted),
+            ));
+        }
+        spans
+    } else {
+        #[allow(unused_mut)]
+        let mut spans = vec![
+            Span::raw(" "),
+            Span::styled("[Space]", key_style),
+            Span::raw(" "),
+            Span::styled(t.hint_space, Style::default().fg(text_muted)),
+            Span::raw("  "),
+            Span::styled("[x]", key_style),
+            Span::raw(" "),
+            Span::styled(t.hint_hook, Style::default().fg(text_muted)),
+        ];
+        #[cfg(feature = "registry")]
+        {
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled("[u]", key_style));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                t.hint_update_rules,
+                Style::default().fg(text_muted),
+            ));
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled("[d]", key_style));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                t.hint_remove_rule,
+                Style::default().fg(text_muted),
+            ));
+        }
+        spans
+    };
     lines.push(Line::from(hint_spans));
 
     frame.render_widget(

@@ -302,7 +302,7 @@ impl WizardState {
     pub fn max_options(&self) -> usize {
         match self.step {
             WizardStep::Language => 2,
-            WizardStep::Appearance => 5,
+            WizardStep::Appearance => 7,
             WizardStep::Environment => match self.env_substep {
                 EnvSubStep::ServerAndBackend => {
                     2 + self.config.display_server.supported_backends().len()

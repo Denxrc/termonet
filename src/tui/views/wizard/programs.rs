@@ -5,7 +5,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
 };
 
 #[cfg(feature = "registry")]
@@ -28,11 +28,13 @@ pub(super) fn render_step_programs(
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(t.wizard_programs_title);
+    let tokens = crate::tui::views::common::UiTokens::from_state(state);
+    let block = crate::tui::views::common::card_block_titled(
+        t.wizard_programs_title,
+        true,
+        &tokens,
+        text_muted,
+    );
 
     let catalog = &wizard.catalog;
 
@@ -105,7 +107,7 @@ pub(super) fn render_step_programs(
 
         let cursor_span = if is_current_cursor {
             Span::styled(
-                "   ➔  ",
+                tokens.wizard_cursor_marker(),
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
@@ -126,22 +128,31 @@ pub(super) fn render_step_programs(
         let is_incompatible = false;
 
         let check_span = if is_incompatible {
-            Span::styled("[!] ", Style::default().fg(Color::LightRed))
+            Span::styled(
+                tokens.incompat_marker(),
+                Style::default().fg(Color::LightRed),
+            )
         } else if is_checked {
             Span::styled(
-                "[x] ",
+                tokens.toggle_marker(true),
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
             )
         } else {
-            Span::styled("[ ] ", Style::default().fg(text_dim))
+            Span::styled(tokens.toggle_marker(false), Style::default().fg(text_dim))
         };
 
         let name_style = if is_current_cursor {
-            Style::default()
-                .fg(text_color)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            if tokens.is_expressive {
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(text_color)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            }
         } else if is_checked {
             Style::default().fg(text_color).add_modifier(Modifier::BOLD)
         } else {
@@ -158,7 +169,12 @@ pub(super) fn render_step_programs(
         row_spans.push(Span::raw(" "));
         row_spans.push(Span::styled(&entry.name, name_style));
         row_spans.push(Span::raw(&SPACES[..pad_len]));
-        row_spans.push(Span::styled(" ➔  ", Style::default().fg(secondary_color)));
+        let arrow_sep = if tokens.is_expressive {
+            Span::styled(" ·  ", Style::default().fg(text_dim))
+        } else {
+            Span::styled(" ➔  ", Style::default().fg(secondary_color))
+        };
+        row_spans.push(arrow_sep);
 
         match &entry.status {
             #[cfg(feature = "registry")]

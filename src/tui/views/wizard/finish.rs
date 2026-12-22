@@ -5,10 +5,10 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::Paragraph,
 };
 
-use crate::config::{DisplayServer, FontMode, Language, TuiTheme};
+use crate::config::{DisplayServer, FontMode, Language, TuiStyle, TuiTheme};
 use crate::core::SchemeVariant;
 use crate::i18n::Translations;
 use crate::tui::app::{AppState, WizardState};
@@ -35,11 +35,13 @@ pub(super) fn render_step_finish(
         Color::Rgb(180, 100, 20)
     };
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(primary_color))
-        .title(t.wizard_finish_title);
+    let tokens = crate::tui::views::common::UiTokens::from_state(state);
+    let block = crate::tui::views::common::card_block_titled(
+        t.wizard_finish_title,
+        true,
+        &tokens,
+        text_muted,
+    );
 
     let config_path = wizard.config_file_display.as_str();
 
@@ -52,6 +54,11 @@ pub(super) fn render_step_finish(
         TuiTheme::Dark => t.val_dark,
         TuiTheme::Light => t.val_light,
         TuiTheme::System => t.val_system,
+    };
+
+    let style_str = match wizard.config.tui_style {
+        TuiStyle::Expressive => t.val_style_expressive,
+        TuiStyle::Classic => t.val_style_classic,
     };
 
     let font_str = match wizard.config.font_mode {
@@ -87,6 +94,7 @@ pub(super) fn render_step_finish(
         section_header_line(t.wizard_summary_sec, area.width, secondary_color),
         summary_item_line(t.wizard_summary_lang, lang_str, val_bold, text_muted),
         summary_item_line(t.wizard_summary_theme, theme_str, val_bold, text_muted),
+        summary_item_line(t.wizard_summary_style, style_str, val_bold, text_muted),
         summary_item_line(t.wizard_summary_font, font_str, val_bold, text_muted),
         summary_item_line(t.wizard_summary_server, server_str, val_bold, text_muted),
         summary_item_line(t.wizard_summary_backend, backend_str, val_bold, text_muted),
@@ -145,6 +153,7 @@ pub(super) fn render_step_finish(
             Vec::new(),
             wizard.selected_idx == idx,
             wizard.config.create_backups == is_backup_enabled,
+            &tokens,
             primary_color,
             text_color,
             text_muted,
@@ -193,7 +202,11 @@ pub(super) fn render_step_finish(
     }
 
     let is_btn_cursor = wizard.selected_idx == 2;
-    let btn_cursor = if is_btn_cursor { "   ➔  " } else { "      " };
+    let btn_cursor = if is_btn_cursor {
+        tokens.wizard_cursor_marker()
+    } else {
+        "      "
+    };
     let unselected_btn_bg = if state.is_dark_mode() {
         Color::Rgb(50, 55, 60)
     } else {

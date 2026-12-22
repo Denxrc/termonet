@@ -92,6 +92,7 @@ pub struct Translations {
     pub modal_settings_title: &'static str,
     pub modal_settings_hint: &'static str,
     pub settings_row_language: &'static str,
+    pub settings_row_tui_style: &'static str,
     pub settings_row_font: &'static str,
     pub settings_row_holiday: &'static str,
     pub settings_row_server: &'static str,
@@ -248,6 +249,9 @@ pub struct Translations {
     pub wizard_font_sec: &'static str,
     pub wizard_font_pixel: &'static str,
     pub wizard_font_standard: &'static str,
+    pub wizard_style_sec: &'static str,
+    pub wizard_style_expressive: &'static str,
+    pub wizard_style_classic: &'static str,
 
     pub wizard_env_title: &'static str,
     pub wizard_server_sec: &'static str,
@@ -285,6 +289,7 @@ pub struct Translations {
     pub wizard_backup_safe: &'static str,
     pub wizard_summary_lang: &'static str,
     pub wizard_summary_theme: &'static str,
+    pub wizard_summary_style: &'static str,
     pub wizard_summary_font: &'static str,
     pub wizard_summary_server: &'static str,
     pub wizard_summary_backend: &'static str,
@@ -300,6 +305,8 @@ pub struct Translations {
     pub val_system: &'static str,
     pub val_pixel_font: &'static str,
     pub val_standard_font: &'static str,
+    pub val_style_expressive: &'static str,
+    pub val_style_classic: &'static str,
 
     // Footer hints
     pub hint_steps_nav: &'static str,

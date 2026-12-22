@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap},
 };
 
-use crate::config::{DisplayServer, FontMode, Language, WallpaperBackend};
+use crate::config::{DisplayServer, FontMode, Language, TuiStyle, WallpaperBackend};
 use crate::core::SchemeVariant;
 use crate::core::presets::PresetOrigin;
 use crate::i18n::{Translations, get_translations};
@@ -74,19 +74,39 @@ fn modal_block<'a>(
     state: &AppState,
     popup_area: Rect,
 ) -> Block<'a> {
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(
-            Style::default()
-                .fg(border_color)
-                .add_modifier(Modifier::BOLD),
-        )
-        .title(title);
+    let tokens = super::common::UiTokens::from_state(state);
+    let mut block = if tokens.is_expressive {
+        let mut base_style = Style::default();
+        let mut border_style = Style::default()
+            .fg(border_color)
+            .add_modifier(Modifier::BOLD);
+        if let Some(bg) = tokens.canvas_bg {
+            base_style = base_style.bg(bg);
+            border_style = border_style.bg(bg);
+        }
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .style(base_style)
+            .border_style(border_style)
+            .title(Line::from(Span::styled(
+                format!(" ● {} ", title.trim()),
+                Style::default()
+                    .fg(border_color)
+                    .add_modifier(Modifier::BOLD),
+            )))
+    } else {
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(
+                Style::default()
+                    .fg(border_color)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .title(title)
+    };
 
-    if let Some(scheme) = state.active_scheme() {
-        block = block.style(Style::default().bg(Color::from(scheme.surface)));
-    }
     if popup_area.height >= 8 && popup_area.width >= 20 {
         block = block.padding(Padding::new(1, 1, 1, 1));
     }
@@ -138,9 +158,15 @@ fn render_source_picker_modal(
     let (primary_color, secondary_color) = state.ui_colors();
     let text_color = state.text_color();
     let text_muted = state.text_muted();
-    let hover_bg = state
-        .active_scheme()
-        .map(|s| Color::from(s.surface_variant));
+    let text_dim = state.text_dim();
+    let tokens = super::common::UiTokens::from_state(state);
+    let hover_bg = if tokens.is_expressive {
+        None
+    } else {
+        state
+            .active_scheme()
+            .map(|s| Color::from(s.surface_variant))
+    };
 
     let seasonal_holiday = state.active_holiday.filter(|holiday| {
         picker.items.iter().any(|item| {
@@ -261,7 +287,7 @@ fn render_source_picker_modal(
 
         let cursor_span = if is_selected {
             Span::styled(
-                " ➔ ",
+                tokens.cursor_marker(),
                 with_bg(
                     Style::default()
                         .fg(primary_color)
@@ -273,7 +299,13 @@ fn render_source_picker_modal(
         };
 
         let label_style = if is_selected {
-            with_bg(Style::default().fg(text_color).add_modifier(Modifier::BOLD))
+            if tokens.is_expressive {
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                with_bg(Style::default().fg(text_color).add_modifier(Modifier::BOLD))
+            }
         } else {
             with_bg(Style::default().fg(text_color))
         };
@@ -413,16 +445,17 @@ fn render_source_picker_modal(
     frame.render_widget(Paragraph::new(body_lines).scroll((scroll_y, 0)), list_area);
 
     if let Some(footer) = footer_area {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                t.modal_source_hint,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            )))
-            .alignment(Alignment::Center),
-            footer,
+        let hint = super::common::modal_hint_line(
+            t.modal_source_hint,
+            &tokens,
+            primary_color,
+            text_muted,
+            text_dim,
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
         );
+        frame.render_widget(Paragraph::new(hint).alignment(Alignment::Center), footer);
     }
 }
 
@@ -437,6 +470,7 @@ fn render_variant_picker_modal(
     let text_color = state.text_color();
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
+    let tokens = super::common::UiTokens::from_state(state);
 
     let saved_variant = picker
         .snapshot
@@ -450,7 +484,7 @@ fn render_variant_picker_modal(
 
         let cursor_span = if is_selected {
             Span::styled(
-                " ➔ ",
+                tokens.cursor_marker(),
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
@@ -459,16 +493,22 @@ fn render_variant_picker_modal(
             Span::raw("   ")
         };
 
-        let marker = active_marker(is_active, primary_color, text_dim);
+        let marker = active_marker(is_active, &tokens, primary_color, text_dim);
         let name = variant.as_str();
         let pad_len = 13usize
             .saturating_sub(name.chars().count())
             .min(SPACES.len());
 
         let name_style = if is_selected {
-            Style::default()
-                .fg(text_color)
-                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            if tokens.is_expressive {
+                Style::default()
+                    .fg(primary_color)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(text_color)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            }
         } else if is_active {
             Style::default().fg(text_color).add_modifier(Modifier::BOLD)
         } else {
@@ -511,16 +551,17 @@ fn render_variant_picker_modal(
     frame.render_widget(Paragraph::new(body_lines).scroll((scroll_y, 0)), list_area);
 
     if let Some(footer) = footer_area {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                t.modal_variant_hint,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            )))
-            .alignment(Alignment::Center),
-            footer,
+        let hint = super::common::modal_hint_line(
+            t.modal_variant_hint,
+            &tokens,
+            primary_color,
+            text_muted,
+            text_dim,
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
         );
+        frame.render_widget(Paragraph::new(hint).alignment(Alignment::Center), footer);
     }
 }
 
@@ -535,10 +576,15 @@ fn render_settings_modal(
     let text_color = state.text_color();
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
+    let tokens = super::common::UiTokens::from_state(state);
 
     let lang_val = match state.config.language {
         Language::Ru => "Русский",
         Language::En => "English",
+    };
+    let style_val = match state.config.tui_style {
+        TuiStyle::Expressive => t.val_style_expressive,
+        TuiStyle::Classic => t.val_style_classic,
     };
     let font_val = match state.config.font_mode {
         FontMode::Pixel => t.val_pixel_font,
@@ -573,10 +619,14 @@ fn render_settings_modal(
         t.settings_val_off
     };
 
-    let rows: [(&'static str, std::borrow::Cow<'_, str>); 7] = [
+    let rows: [(&'static str, std::borrow::Cow<'_, str>); 8] = [
         (
             t.settings_row_language,
             std::borrow::Cow::Borrowed(lang_val),
+        ),
+        (
+            t.settings_row_tui_style,
+            std::borrow::Cow::Borrowed(style_val),
         ),
         (t.settings_row_font, std::borrow::Cow::Borrowed(font_val)),
         (t.settings_row_holiday, std::borrow::Cow::Owned(holiday_val)),
@@ -605,7 +655,12 @@ fn render_settings_modal(
         .unwrap_or(18)
         .min(SPACES.len());
 
-    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(10);
+    let desired_w = area.width.saturating_sub(6).clamp(48, 74).min(area.width);
+    let max_val_width = usize::from(desired_w)
+        .saturating_sub(4 + 3 + label_width + 2 + 2)
+        .max(8);
+
+    let mut body_lines: Vec<Line<'_>> = Vec::with_capacity(11);
     let mut cursor_row: u16 = 0;
 
     for (idx, (label, value)) in rows.into_iter().enumerate() {
@@ -620,7 +675,7 @@ fn render_settings_modal(
         let (cursor_span, label_style, value_style) = if is_selected {
             (
                 Span::styled(
-                    " ➔ ",
+                    tokens.cursor_marker(),
                     Style::default()
                         .fg(primary_color)
                         .add_modifier(Modifier::BOLD),
@@ -638,16 +693,16 @@ fn render_settings_modal(
             )
         };
 
+        let display_value = truncate_with_ellipsis(&value, max_val_width);
         body_lines.push(Line::from(vec![
             cursor_span,
             Span::styled(label, label_style),
             Span::raw(&SPACES[..pad_len]),
             Span::raw("  "),
-            Span::styled(value, value_style),
+            Span::styled(display_value, value_style),
         ]));
     }
 
-    let desired_w = area.width.saturating_sub(6).clamp(48, 74).min(area.width);
     let inner_sep_w = usize::from(desired_w.saturating_sub(7)).clamp(8, 44);
     let sep_line = format!("   {}", "─".repeat(inner_sep_w));
     body_lines.push(Line::from(Span::styled(
@@ -655,14 +710,14 @@ fn render_settings_modal(
         Style::default().fg(text_dim),
     )));
 
-    let is_wizard_selected = settings.selected_idx == 7;
+    let is_wizard_selected = settings.selected_idx == 8;
     if is_wizard_selected {
         cursor_row = body_lines.len() as u16;
     }
     body_lines.push(Line::from(vec![
         if is_wizard_selected {
             Span::styled(
-                " ➔ ",
+                tokens.cursor_marker(),
                 Style::default()
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
@@ -705,16 +760,17 @@ fn render_settings_modal(
     frame.render_widget(Paragraph::new(body_lines).scroll((scroll_y, 0)), list_area);
 
     if let Some(footer) = footer_area {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                t.modal_settings_hint,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            )))
-            .alignment(Alignment::Center),
-            footer,
+        let hint = super::common::modal_hint_line(
+            t.modal_settings_hint,
+            &tokens,
+            primary_color,
+            text_muted,
+            text_dim,
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
         );
+        frame.render_widget(Paragraph::new(hint).alignment(Alignment::Center), footer);
     }
 }
 
@@ -729,6 +785,7 @@ fn render_wallpaper_input_modal(
     let text_color = state.text_color();
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
+    let tokens = super::common::UiTokens::from_state(state);
 
     let desired_w = ((u32::from(area.width) * 75) / 100) as u16;
     let Some(popup_area) = centered_popup(area, desired_w.max(36.min(area.width)), 10) else {
@@ -829,10 +886,16 @@ fn render_wallpaper_input_modal(
             ),
         ]));
     }
-    bottom_lines.push(Line::from(vec![
-        Span::raw("  "),
-        Span::styled(t.wallpaper_input_hint, Style::default().fg(text_dim)),
-    ]));
+    let mut hint_line = super::common::modal_hint_line(
+        t.wallpaper_input_hint,
+        &tokens,
+        primary_color,
+        text_muted,
+        text_dim,
+        Style::default().fg(text_dim),
+    );
+    hint_line.spans.insert(0, Span::raw("  "));
+    bottom_lines.push(hint_line);
     frame.render_widget(
         Paragraph::new(bottom_lines).wrap(Wrap { trim: false }),
         inner_chunks[2],
@@ -1075,6 +1138,7 @@ fn render_confirm_modal(
     let text_color = state.text_color();
     let text_muted = state.text_muted();
     let text_dim = state.text_dim();
+    let tokens = super::common::UiTokens::from_state(state);
 
     let mut body_lines: Vec<Line<'_>> = vec![Line::raw("")];
     match &modal.action {
@@ -1106,7 +1170,11 @@ fn render_confirm_modal(
                 };
                 body_lines.push(Line::from(vec![
                     Span::styled(
-                        "  ▸ ",
+                        if tokens.is_expressive {
+                            "  ● "
+                        } else {
+                            "  ▸ "
+                        },
                         Style::default()
                             .fg(primary_color)
                             .add_modifier(Modifier::BOLD),
@@ -1329,7 +1397,7 @@ fn render_confirm_modal(
     ])
     .alignment(Alignment::Center);
 
-    let hint_line = if max_scroll > 0 {
+    let hint_text = if max_scroll > 0 {
         format!("{}   [↑/↓] {}", t.registry_confirm_hint, t.scroll_hint)
     } else {
         t.registry_confirm_hint.to_string()
@@ -1337,12 +1405,16 @@ fn render_confirm_modal(
     let footer_lines = if footer_h >= 2 {
         vec![
             button_line,
-            Line::from(Span::styled(
-                hint_line,
+            super::common::modal_hint_line(
+                hint_text.as_str(),
+                &tokens,
+                primary_color,
+                text_muted,
+                text_dim,
                 Style::default()
                     .fg(secondary_color)
                     .add_modifier(Modifier::BOLD),
-            ))
+            )
             .alignment(Alignment::Center),
         ]
     } else {
@@ -1355,8 +1427,9 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     let t = get_translations(state.config.language);
     let (primary_color, secondary_color) = state.ui_colors();
     let text_color = state.text_color();
-    #[cfg(feature = "registry")]
     let text_muted = state.text_muted();
+    let text_dim = state.text_dim();
+    let tokens = super::common::UiTokens::from_state(state);
 
     let key_style = Style::default()
         .fg(primary_color)
@@ -1511,16 +1584,17 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     );
 
     if let Some(footer) = footer_area {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                t.modal_help_hint,
-                Style::default()
-                    .fg(secondary_color)
-                    .add_modifier(Modifier::BOLD),
-            )))
-            .alignment(Alignment::Center),
-            footer,
+        let hint = super::common::modal_hint_line(
+            t.modal_help_hint,
+            &tokens,
+            primary_color,
+            text_muted,
+            text_dim,
+            Style::default()
+                .fg(secondary_color)
+                .add_modifier(Modifier::BOLD),
         );
+        frame.render_widget(Paragraph::new(hint).alignment(Alignment::Center), footer);
     }
 }
 
@@ -1553,16 +1627,21 @@ fn split_modal_footer(inner_area: Rect) -> (Rect, Option<Rect>) {
     }
 }
 
-fn active_marker(is_active: bool, primary_color: Color, text_dim: Color) -> Span<'static> {
+fn active_marker(
+    is_active: bool,
+    tokens: &super::common::UiTokens,
+    primary_color: Color,
+    text_dim: Color,
+) -> Span<'static> {
     if is_active {
         Span::styled(
-            "[●] ",
+            tokens.radio_marker(true),
             Style::default()
                 .fg(primary_color)
                 .add_modifier(Modifier::BOLD),
         )
     } else {
-        Span::styled("[ ] ", Style::default().fg(text_dim))
+        Span::styled(tokens.radio_marker(false), Style::default().fg(text_dim))
     }
 }
 
