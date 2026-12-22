@@ -27,9 +27,10 @@ mod types;
 mod wallpaper;
 mod wizard;
 
+pub use theme::{CONTRAST_PRESETS, format_contrast_input, parse_contrast_input};
 pub use types::{
-    ActiveModal, EnvSubStep, PalettePreviewSnapshot, PreviewRightPane, ProgramItem,
-    SettingsModalState, SourcePickerItem, SourcePickerState, Step, ThemeControlRow,
+    ActiveModal, ContrastInputState, EnvSubStep, PalettePreviewSnapshot, PreviewRightPane,
+    ProgramItem, SettingsModalState, SourcePickerItem, SourcePickerState, Step, ThemeControlRow,
     VariantPickerState, WallpaperInputState, WizardState, WizardStep,
 };
 #[cfg(feature = "registry")]

@@ -15,8 +15,9 @@ use crate::i18n::{Translations, get_translations};
 #[cfg(feature = "registry")]
 use crate::tui::app::ConfirmModalState;
 use crate::tui::app::{
-    ActiveModal, AppState, SettingsModalState, SourcePickerItem, SourcePickerState, Step,
-    VariantPickerState, WallpaperInputState,
+    ActiveModal, AppState, CONTRAST_PRESETS, ContrastInputState, SettingsModalState,
+    SourcePickerItem, SourcePickerState, Step, VariantPickerState, WallpaperInputState,
+    parse_contrast_input,
 };
 
 const SPACES: &str = "                          ";
@@ -38,6 +39,9 @@ pub fn render_active_modal(frame: &mut Frame, area: Rect, state: &AppState) {
         ActiveModal::Settings(settings) => render_settings_modal(frame, area, state, settings),
         ActiveModal::WallpaperInput(input_state) => {
             render_wallpaper_input_modal(frame, area, state, input_state);
+        }
+        ActiveModal::ContrastInput(contrast_state) => {
+            render_contrast_input_modal(frame, area, state, contrast_state);
         }
         #[cfg(feature = "registry")]
         ActiveModal::Confirm(confirm) => render_confirm_modal(frame, area, state, confirm),
@@ -832,6 +836,230 @@ fn render_wallpaper_input_modal(
     frame.render_widget(
         Paragraph::new(bottom_lines).wrap(Wrap { trim: false }),
         inner_chunks[2],
+    );
+}
+
+fn render_contrast_input_modal(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    cs: &ContrastInputState,
+) {
+    let t = get_translations(state.config.language);
+    let (primary_color, secondary_color) = state.ui_colors();
+    let text_color = state.text_color();
+    let text_muted = state.text_muted();
+    let text_dim = state.text_dim();
+    let is_dark = state.is_dark_mode();
+
+    let Some(popup_area) = centered_popup(area, 58, 11) else {
+        return;
+    };
+    frame.render_widget(Clear, popup_area);
+
+    let block = modal_block(t.contrast_input_title, primary_color, state, popup_area);
+    let inner_area = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    if inner_area.width == 0 || inner_area.height == 0 {
+        return;
+    }
+
+    let parsed_val = parse_contrast_input(&cs.input);
+    let slider_val = parsed_val.unwrap_or_else(|| state.effective_palette_options().contrast_level);
+    let track_steps: usize = if inner_area.width >= 48 { 20 } else { 12 };
+    let knob_pos = ((slider_val + 1.0) * 0.5 * track_steps as f64)
+        .round()
+        .clamp(0.0, track_steps as f64) as usize;
+    let left_track = "━".repeat(knob_pos);
+    let right_track = "━".repeat(track_steps.saturating_sub(knob_pos));
+
+    let (before, after) = if cs.input.is_char_boundary(cs.cursor_pos) {
+        (&cs.input[..cs.cursor_pos], &cs.input[cs.cursor_pos..])
+    } else {
+        (cs.input.as_str(), "")
+    };
+    let field_border_color = if cs.error_msg.is_some() {
+        if is_dark {
+            Color::LightRed
+        } else {
+            Color::Rgb(185, 25, 25)
+        }
+    } else {
+        primary_color
+    };
+
+    let mut slider_spans = vec![
+        Span::styled("-1.0 ", Style::default().fg(text_dim)),
+        Span::styled(left_track, Style::default().fg(secondary_color)),
+        Span::styled(
+            "●",
+            Style::default()
+                .fg(primary_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(right_track, Style::default().fg(text_dim)),
+        Span::styled(" +1.0  ", Style::default().fg(text_dim)),
+        Span::styled(
+            "[ ",
+            Style::default()
+                .fg(field_border_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            before,
+            Style::default().fg(text_color).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            "█",
+            Style::default()
+                .fg(field_border_color)
+                .add_modifier(Modifier::SLOW_BLINK),
+        ),
+        Span::styled(
+            after,
+            Style::default().fg(text_color).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            " ]",
+            Style::default()
+                .fg(field_border_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ];
+    let slider_line = Line::from(std::mem::take(&mut slider_spans));
+
+    let mut preset_spans = vec![
+        Span::styled(t.contrast_input_presets, Style::default().fg(text_muted)),
+        Span::raw("  "),
+    ];
+    let (active_bg, active_fg) = if let Some(scheme) = state.active_scheme() {
+        (
+            Some(Color::from(scheme.primary_container)),
+            Color::from(scheme.on_primary_container),
+        )
+    } else {
+        (None, primary_color)
+    };
+    for (idx, &preset) in CONTRAST_PRESETS.iter().enumerate() {
+        if idx > 0 {
+            preset_spans.push(Span::raw("  "));
+        }
+        let label = if preset.abs() < 0.0005 {
+            " 0.00 ".to_string()
+        } else {
+            format!(" {preset:+.2} ")
+        };
+        let is_active = parsed_val.is_some_and(|v| (v - preset).abs() < 0.005);
+        let style = if is_active {
+            let mut s = Style::default().fg(active_fg).add_modifier(Modifier::BOLD);
+            if let Some(bg) = active_bg {
+                s = s.bg(bg);
+            }
+            s
+        } else {
+            Style::default().fg(text_muted)
+        };
+        preset_spans.push(Span::styled(label, style));
+    }
+    let presets_line = Line::from(preset_spans);
+
+    let feedback_line = if let Some(ref err) = cs.error_msg {
+        let err_color = if is_dark {
+            Color::LightRed
+        } else {
+            Color::Rgb(185, 25, 25)
+        };
+        Line::from(vec![
+            Span::styled(
+                "[!] ",
+                Style::default().fg(err_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(err.as_str(), Style::default().fg(err_color)),
+        ])
+    } else if let Some(scheme) = state.active_scheme() {
+        let text_ratio = scheme.on_surface.contrast_ratio(&scheme.surface);
+        let text_lvl = scheme.on_surface.wcag_level(&scheme.surface);
+        let accent_ratio = scheme.on_primary.contrast_ratio(&scheme.primary);
+        let lvl_color = match (text_lvl, is_dark) {
+            (crate::core::color::WcagLevel::Aaa, true) => Color::LightGreen,
+            (crate::core::color::WcagLevel::Aaa, false) => Color::Rgb(20, 125, 45),
+            (crate::core::color::WcagLevel::Aa, true) => Color::LightCyan,
+            (crate::core::color::WcagLevel::Aa, false) => Color::Rgb(0, 110, 140),
+            (crate::core::color::WcagLevel::AaLarge, true) => Color::Yellow,
+            (crate::core::color::WcagLevel::AaLarge, false) => Color::Rgb(165, 105, 0),
+            (crate::core::color::WcagLevel::Fail, true) => Color::LightRed,
+            (crate::core::color::WcagLevel::Fail, false) => Color::Rgb(185, 25, 25),
+        };
+        Line::from(vec![
+            Span::styled(
+                " Aa ",
+                Style::default()
+                    .fg(Color::from(scheme.on_surface))
+                    .bg(Color::from(scheme.surface))
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                t.contrast_input_preview_text,
+                Style::default().fg(text_muted),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                format!("{text_ratio:.1}:1"),
+                Style::default().fg(text_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                format!("[{}]", text_lvl.as_badge()),
+                Style::default().fg(lvl_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("  ·  ", Style::default().fg(text_dim)),
+            Span::styled(
+                " Aa ",
+                Style::default()
+                    .fg(Color::from(scheme.on_primary))
+                    .bg(Color::from(scheme.primary))
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                t.contrast_input_preview_accent,
+                Style::default().fg(text_muted),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                format!("{accent_ratio:.1}:1"),
+                Style::default().fg(text_color).add_modifier(Modifier::BOLD),
+            ),
+        ])
+    } else {
+        Line::raw("")
+    };
+
+    let hint_line = Line::from(Span::styled(
+        t.contrast_input_hint,
+        Style::default().fg(text_dim),
+    ));
+
+    let mut lines = Vec::with_capacity(7);
+    lines.push(slider_line);
+    if inner_area.height >= 5 {
+        lines.push(Line::raw(""));
+    }
+    lines.push(presets_line);
+    if inner_area.height >= 6 {
+        lines.push(Line::raw(""));
+    }
+    lines.push(feedback_line);
+    if inner_area.height >= 7 {
+        lines.push(Line::raw(""));
+    }
+    lines.push(hint_line);
+
+    frame.render_widget(
+        Paragraph::new(lines).alignment(Alignment::Center),
+        inner_area,
     );
 }
 

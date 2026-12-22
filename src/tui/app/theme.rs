@@ -8,9 +8,34 @@ use crate::core::{GeneratedPalette, PaletteOptions, RgbColor, SchemeVariant};
 use crate::i18n::get_translations;
 
 use super::{
-    ActiveModal, AppState, PalettePreviewSnapshot, SourcePickerItem, SourcePickerState,
-    ThemeControlRow, VariantPickerState,
+    ActiveModal, AppState, ContrastInputState, PalettePreviewSnapshot, SourcePickerItem,
+    SourcePickerState, ThemeControlRow, VariantPickerState,
 };
+
+/// Quick Material 3 contrast presets exposed inside `ActiveModal::ContrastInput`.
+pub const CONTRAST_PRESETS: [f64; 4] = [-0.5, 0.0, 0.5, 1.0];
+
+/// Formats a contrast value compactly for the manual input field (`0.00` or `+0.35` / `-0.50`).
+#[must_use]
+pub fn format_contrast_input(value: f64) -> String {
+    if value.abs() < 0.0005 {
+        "0.00".to_string()
+    } else {
+        format!("{value:+.2}")
+    }
+}
+
+/// Parses a user-entered contrast string (accepting `.` or `,`) and validates `[-1.0, 1.0]`.
+#[must_use]
+pub fn parse_contrast_input(raw: &str) -> Option<f64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = trimmed.replace(',', ".");
+    let parsed = normalized.parse::<f64>().ok()?;
+    PaletteOptions::validate_contrast(parsed).ok()
+}
 
 impl AppState {
     /// Returns the ordered list of visible interactive control rows for `Step::Theme`.
@@ -494,13 +519,13 @@ impl AppState {
         }
     }
 
-    /// Adjusts Material 3 contrast level by `delta`, rounding to nearest 0.25 step in `[-1.0, 1.0]`.
+    /// Adjusts Material 3 contrast level by `delta`, rounding to hundredths in `[-1.0, 1.0]`.
     pub fn adjust_contrast(&mut self, delta: f64) {
         if self.active_preset.is_some() {
             return;
         }
         let current = self.effective_palette_options().contrast_level;
-        let stepped = ((current + delta) * 4.0).round() / 4.0;
+        let stepped = ((current + delta) * 100.0).round() / 100.0;
         self.apply_contrast_value(stepped);
     }
 
@@ -516,6 +541,185 @@ impl AppState {
             ((current + 0.25) * 4.0).round() / 4.0
         };
         self.apply_contrast_value(next);
+    }
+
+    /// Opens the live-preview manual contrast input modal.
+    pub fn open_contrast_input(&mut self) {
+        if self.active_preset.is_some() {
+            return;
+        }
+        let snapshot = self.capture_preview_snapshot();
+        let current = self.effective_palette_options().contrast_level;
+        let input = format_contrast_input(current);
+        let cursor_pos = input.len();
+        self.active_modal = Some(ActiveModal::ContrastInput(ContrastInputState {
+            input,
+            cursor_pos,
+            error_msg: None,
+            snapshot,
+        }));
+    }
+
+    fn preview_contrast_value(&mut self, value: f64) {
+        let seed = match self.active_modal.as_ref() {
+            Some(ActiveModal::ContrastInput(cs)) => cs
+                .snapshot
+                .custom_seed_color
+                .or_else(|| cs.snapshot.palette.as_ref().map(|p| p.seed_color)),
+            _ => self.current_seed_color(),
+        };
+        let clamped = value.clamp(-1.0, 1.0);
+        let normalized = if clamped == 0.0 { 0.0 } else { clamped };
+        self.session_contrast_level = Some(normalized);
+        if let Some(seed_color) = seed {
+            let options = self.effective_palette_options();
+            self.palette = Some(GeneratedPalette::from_seed_color_with_options(
+                seed_color.into(),
+                options,
+            ));
+        }
+    }
+
+    /// Handles keyboard input while `ActiveModal::ContrastInput` is open.
+    pub fn handle_contrast_input_key(&mut self, key: KeyEvent) {
+        if matches!(key.code, KeyCode::Esc)
+            || (matches!(key.code, KeyCode::Char('c'))
+                && key.modifiers.contains(KeyModifiers::CONTROL))
+        {
+            if let Some(ActiveModal::ContrastInput(cs)) = self.active_modal.take() {
+                self.restore_preview_snapshot(cs.snapshot);
+            }
+            return;
+        }
+
+        let t = get_translations(self.config.language);
+        match key.code {
+            KeyCode::Enter => {
+                let parsed = match self.active_modal.as_ref() {
+                    Some(ActiveModal::ContrastInput(cs)) => parse_contrast_input(&cs.input),
+                    _ => return,
+                };
+                match parsed {
+                    Some(val) => {
+                        self.active_modal = None;
+                        self.apply_contrast_value(val);
+                    }
+                    None => {
+                        if let Some(ActiveModal::ContrastInput(ref mut cs)) = self.active_modal {
+                            cs.error_msg = Some(t.contrast_input_error.to_string());
+                        }
+                    }
+                }
+            }
+            KeyCode::Left | KeyCode::Right => {
+                let delta = if matches!(key.code, KeyCode::Right) {
+                    0.05
+                } else {
+                    -0.05
+                };
+                let fallback = self.effective_palette_options().contrast_level;
+                let next = if let Some(ActiveModal::ContrastInput(ref mut cs)) = self.active_modal {
+                    let base = parse_contrast_input(&cs.input).unwrap_or(fallback);
+                    let stepped = (((base + delta) * 100.0).round() / 100.0).clamp(-1.0, 1.0);
+                    let normalized = if stepped == 0.0 { 0.0 } else { stepped };
+                    cs.input = format_contrast_input(normalized);
+                    cs.cursor_pos = cs.input.len();
+                    cs.error_msg = None;
+                    Some(normalized)
+                } else {
+                    None
+                };
+                if let Some(val) = next {
+                    self.preview_contrast_value(val);
+                }
+            }
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
+                let forward = matches!(key.code, KeyCode::Up | KeyCode::Tab);
+                let fallback = self.effective_palette_options().contrast_level;
+                let next = if let Some(ActiveModal::ContrastInput(ref mut cs)) = self.active_modal {
+                    let current = parse_contrast_input(&cs.input).unwrap_or(fallback);
+                    let target = if forward {
+                        CONTRAST_PRESETS
+                            .iter()
+                            .copied()
+                            .find(|&p| p > current + 0.001)
+                            .unwrap_or(CONTRAST_PRESETS[0])
+                    } else {
+                        CONTRAST_PRESETS
+                            .iter()
+                            .rev()
+                            .copied()
+                            .find(|&p| p < current - 0.001)
+                            .unwrap_or(CONTRAST_PRESETS[CONTRAST_PRESETS.len() - 1])
+                    };
+                    cs.input = format_contrast_input(target);
+                    cs.cursor_pos = cs.input.len();
+                    cs.error_msg = None;
+                    Some(target)
+                } else {
+                    None
+                };
+                if let Some(val) = next {
+                    self.preview_contrast_value(val);
+                }
+            }
+            KeyCode::Home => {
+                if let Some(ActiveModal::ContrastInput(ref mut cs)) = self.active_modal {
+                    cs.cursor_pos = 0;
+                }
+            }
+            KeyCode::End => {
+                if let Some(ActiveModal::ContrastInput(ref mut cs)) = self.active_modal {
+                    cs.cursor_pos = cs.input.len();
+                }
+            }
+            KeyCode::Backspace | KeyCode::Delete => {
+                let maybe_preview =
+                    if let Some(ActiveModal::ContrastInput(ref mut cs)) = self.active_modal {
+                        if matches!(key.code, KeyCode::Backspace) {
+                            if cs.cursor_pos > 0 && cs.input.is_char_boundary(cs.cursor_pos) {
+                                let prev = cs.input[..cs.cursor_pos]
+                                    .char_indices()
+                                    .next_back()
+                                    .map(|(idx, _)| idx)
+                                    .unwrap_or(0);
+                                cs.input.remove(prev);
+                                cs.cursor_pos = prev;
+                            }
+                        } else if cs.cursor_pos < cs.input.len()
+                            && cs.input.is_char_boundary(cs.cursor_pos)
+                        {
+                            cs.input.remove(cs.cursor_pos);
+                        }
+                        update_contrast_input_feedback(cs, t.contrast_input_error)
+                    } else {
+                        None
+                    };
+                if let Some(val) = maybe_preview {
+                    self.preview_contrast_value(val);
+                }
+            }
+            KeyCode::Char(c)
+                if (c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+'))
+                    && !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                let maybe_preview =
+                    if let Some(ActiveModal::ContrastInput(ref mut cs)) = self.active_modal {
+                        if cs.input.len() < 8 && cs.input.is_char_boundary(cs.cursor_pos) {
+                            cs.input.insert(cs.cursor_pos, c);
+                            cs.cursor_pos += c.len_utf8();
+                        }
+                        update_contrast_input_feedback(cs, t.contrast_input_error)
+                    } else {
+                        None
+                    };
+                if let Some(val) = maybe_preview {
+                    self.preview_contrast_value(val);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Cycles through extracted wallpaper seed candidates, lazily decoding on legacy cache hits.
@@ -625,4 +829,25 @@ impl AppState {
         self.custom_seed_color
             .or_else(|| self.palette.as_ref().map(|p| p.seed_color))
     }
+}
+
+fn update_contrast_input_feedback(
+    cs: &mut ContrastInputState,
+    error_text: &'static str,
+) -> Option<f64> {
+    if let Some(val) = parse_contrast_input(&cs.input) {
+        cs.error_msg = None;
+        return Some(val);
+    }
+    let trimmed = cs.input.trim();
+    let is_partial = matches!(
+        trimmed,
+        "" | "-" | "+" | "." | "," | "-." | "-," | "+." | "+,"
+    );
+    if is_partial {
+        cs.error_msg = None;
+    } else {
+        cs.error_msg = Some(error_text.to_string());
+    }
+    None
 }

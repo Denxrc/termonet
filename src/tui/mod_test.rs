@@ -3298,9 +3298,174 @@ fn test_tui_v2_preview_renders_code_wcag_and_toggles_ansi_table() {
         .flat_map(|y| (0..120).map(move |x| buf2[(x, y)].symbol()))
         .collect();
     assert!(ansi_text.contains("16 Terminal ANSI Colors"));
-    assert!(ansi_text.contains("0. Black"));
-    assert!(ansi_text.contains("15. Bright White"));
+    assert!(ansi_text.contains("00 Black"));
+    assert!(ansi_text.contains("15 Bright White"));
+    assert!(ansi_text.contains("Aa"));
+    assert!(ansi_text.contains('■'));
     assert!(ansi_text.contains('#'));
+    assert!(ansi_text.contains(":1"));
+    assert!(
+        ansi_text.contains("[BG]") || ansi_text.contains("[AAA]"),
+        "ANSI table must show [BG]/[AAA] badges, got:\n{ansi_text}"
+    );
+    assert!(
+        !ansi_text.contains(", "),
+        "ANSI table should no longer print raw (R, G, B) tuples"
+    );
+
+    // Compact 80x24 width must render cleanly with compact labels and no truncation of #hex / :1
+    let mut narrow = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    narrow
+        .draw(|f| views::render_preview(f, f.area(), &state))
+        .unwrap();
+    let nbuf = narrow.backend().buffer();
+    let narrow_text: String = (0..24)
+        .flat_map(|y| (0..80).map(move |x| nbuf[(x, y)].symbol()))
+        .collect();
+    assert!(narrow_text.contains("00 Black"));
+    assert!(narrow_text.contains("15 B.Wht"));
+    assert!(narrow_text.contains(":1"));
+}
+
+#[test]
+fn test_tui_v2_contrast_modal_manual_input_live_preview_rollback_and_save() {
+    use crate::core::{PaletteOptions, SchemeVariant};
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_v2_contrast_modal_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_path = temp_dir.join("config.toml");
+
+    let seed = RgbColor::new(0x38, 0x5e, 0x72);
+    let initial_palette = GeneratedPalette::from_seed_color_with_options(
+        seed.into(),
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: 0.0,
+        },
+    );
+
+    let mut state = AppState::new(AppConfig {
+        language: crate::config::Language::En,
+        contrast_level: 0.0,
+        ..Default::default()
+    });
+    state.custom_config_path = Some(cfg_path.clone());
+    state.current_step = Step::Theme;
+    state.palette = Some(initial_palette.clone());
+    state.custom_seed_color = Some(seed);
+    state.session_contrast_level = None;
+
+    // Move focus to Contrast row and press Enter -> opens ContrastInput modal
+    let contrast_idx = state
+        .visible_theme_rows()
+        .iter()
+        .position(|&r| r == ThemeControlRow::Contrast)
+        .expect("Contrast row must be visible without preset");
+    state.selected_theme_row = contrast_idx;
+    state.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert!(matches!(
+        state.active_modal,
+        Some(ActiveModal::ContrastInput(_))
+    ));
+
+    // Clear initial "0.00" and type "0,35" (comma decimal separator)
+    for _ in 0..4 {
+        state.handle_key(KeyEvent::from(KeyCode::Backspace));
+    }
+    for ch in ['0', ',', '3', '5'] {
+        state.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+    }
+    assert_eq!(state.session_contrast_level, Some(0.35));
+    assert_ne!(state.palette.as_ref(), Some(&initial_palette));
+    assert!(
+        !cfg_path.exists(),
+        "Live preview must not write config.toml before Enter"
+    );
+
+    // Render modal cleanly on both normal and compact terminals
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| views::render_active_modal(f, f.area(), &state))
+        .unwrap();
+    let rendered: String = (0..30)
+        .flat_map(|y| {
+            let b = term.backend().buffer();
+            (0..100).map(move |x| b[(x, y)].symbol().to_string())
+        })
+        .collect();
+    assert!(rendered.contains("Contrast Level"));
+    assert!(rendered.contains("Presets:"));
+    assert!(rendered.contains("Aa"));
+    assert!(rendered.contains("0,35"));
+
+    let mut tiny = Terminal::new(TestBackend::new(60, 16)).unwrap();
+    tiny.draw(|f| views::render_active_modal(f, f.area(), &state))
+        .unwrap();
+
+    // Out-of-range value "1.5" sets error_msg and blocks Enter save
+    for _ in 0..4 {
+        state.handle_key(KeyEvent::from(KeyCode::Backspace));
+    }
+    for ch in ['1', '.', '5'] {
+        state.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+    }
+    state.handle_key(KeyEvent::from(KeyCode::Enter));
+    match state.active_modal.as_ref() {
+        Some(ActiveModal::ContrastInput(cs)) => assert!(cs.error_msg.is_some()),
+        other => panic!("Expected ContrastInput modal to stay open on error, got {other:?}"),
+    }
+    assert!(!cfg_path.exists());
+
+    // Esc rolls back snapshot losslessly with zero disk write
+    state.handle_key(KeyEvent::from(KeyCode::Esc));
+    assert!(state.active_modal.is_none());
+    assert_eq!(state.palette.as_ref(), Some(&initial_palette));
+    assert_eq!(state.session_contrast_level, None);
+    assert!(!cfg_path.exists());
+
+    // Reopen, cycle preset up (0.00 -> +0.50) and down (+0.50 -> 0.00 -> -0.50), then enter 0.42 and save
+    state.handle_key(KeyEvent::from(KeyCode::Enter));
+    state.handle_key(KeyEvent::from(KeyCode::Up));
+    match state.active_modal.as_ref() {
+        Some(ActiveModal::ContrastInput(cs)) => assert_eq!(cs.input, "+0.50"),
+        other => panic!("Expected ContrastInput modal, got {other:?}"),
+    }
+    state.handle_key(KeyEvent::from(KeyCode::Down));
+    match state.active_modal.as_ref() {
+        Some(ActiveModal::ContrastInput(cs)) => assert_eq!(cs.input, "0.00"),
+        other => panic!("Expected ContrastInput modal, got {other:?}"),
+    }
+    state.handle_key(KeyEvent::from(KeyCode::Down));
+    match state.active_modal.as_ref() {
+        Some(ActiveModal::ContrastInput(cs)) => assert_eq!(cs.input, "-0.50"),
+        other => panic!("Expected ContrastInput modal, got {other:?}"),
+    }
+    for _ in 0..5 {
+        state.handle_key(KeyEvent::from(KeyCode::Backspace));
+    }
+    for ch in ['0', '.', '4', '2'] {
+        state.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+    }
+    state.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert!(state.active_modal.is_none());
+    assert_eq!(state.session_contrast_level, None);
+    assert!((state.config.contrast_level - 0.42).abs() < 1e-6);
+    let saved = AppConfig::load_from_path(&cfg_path).unwrap();
+    assert!((saved.contrast_level - 0.42).abs() < 1e-6);
+
+    // Direct '-' / '+' keys step by exact 0.05 without snapping to 0.25
+    state.handle_key(KeyEvent::from(KeyCode::Char('-')));
+    assert!((state.config.contrast_level - 0.37).abs() < 1e-6);
+    state.handle_key(KeyEvent::from(KeyCode::Char('+')));
+    assert!((state.config.contrast_level - 0.42).abs() < 1e-6);
+    state.handle_key(KeyEvent::from(KeyCode::Char('+')));
+    assert!((state.config.contrast_level - 0.47).abs() < 1e-6);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[test]

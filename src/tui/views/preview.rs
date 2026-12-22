@@ -12,27 +12,32 @@ use ratatui::{
 use crate::core::color::{MaterialScheme, RgbColor, TerminalPalette, WcagLevel};
 use crate::i18n::{Translations, get_translations};
 use crate::tui::app::{AppState, PreviewRightPane};
-use crate::tui::views::theme::{U8_DEC_STRS, U8_HEX_STRS, color_badge};
+use crate::tui::views::theme::U8_HEX_STRS;
 
 const SPACES: &str = "                              ";
 
-const TERMINAL_LABELS: [&str; 16] = [
-    " 0. Black          ",
-    " 1. Red            ",
-    " 2. Green          ",
-    " 3. Yellow         ",
-    " 4. Blue           ",
-    " 5. Magenta        ",
-    " 6. Cyan           ",
-    " 7. White          ",
-    " 8. Bright Black   ",
-    " 9. Bright Red     ",
-    " 10. Bright Green  ",
-    " 11. Bright Yellow ",
-    " 12. Bright Blue   ",
-    " 13. Bright Magenta",
-    " 14. Bright Cyan   ",
-    " 15. Bright White  ",
+const TERMINAL_LABELS_FULL: [&str; 16] = [
+    "00 Black       ",
+    "01 Red         ",
+    "02 Green       ",
+    "03 Yellow      ",
+    "04 Blue        ",
+    "05 Magenta     ",
+    "06 Cyan        ",
+    "07 White       ",
+    "08 Bright Black",
+    "09 Bright Red  ",
+    "10 Bright Green",
+    "11 Bright Yell.",
+    "12 Bright Blue ",
+    "13 Bright Mag. ",
+    "14 Bright Cyan ",
+    "15 Bright White",
+];
+
+const TERMINAL_LABELS_COMPACT: [&str; 16] = [
+    "00 Black", "01 Red  ", "02 Green", "03 Yell.", "04 Blue ", "05 Mag. ", "06 Cyan ", "07 White",
+    "08 B.Blk", "09 B.Red", "10 B.Grn", "11 B.Yel", "12 B.Blu", "13 B.Mag", "14 B.Cyn", "15 B.Wht",
 ];
 
 /// Renders the Step 2 (`2. Preview`) view with responsive 2-column or stacked layout.
@@ -369,8 +374,10 @@ fn render_ansi_table_card(
         return;
     }
 
+    let is_dark = state.is_dark_mode();
     let text_color = state.text_color();
     let text_dim = state.text_dim();
+    let bg = term.background;
 
     let ansi_colors: [&RgbColor; 16] = [
         &term.color0,
@@ -391,11 +398,6 @@ fn render_ansi_table_card(
         &term.color15,
     ];
 
-    let mut lines = Vec::with_capacity(16);
-    for (idx, color) in ansi_colors.iter().enumerate() {
-        lines.push(render_ansi_line(idx, color, text_color, text_dim));
-    }
-
     let title = format!(
         " {} {} ",
         t.preview_ansi_title.trim(),
@@ -412,32 +414,77 @@ fn render_ansi_table_card(
         .border_style(Style::default().fg(border_color))
         .title(title);
 
+    let compact = block.inner(area).width < 48;
+    let mut lines = Vec::with_capacity(16);
+    for (idx, color) in ansi_colors.iter().enumerate() {
+        lines.push(render_ansi_line(
+            idx, color, bg, is_dark, compact, text_color, text_dim,
+        ));
+    }
+
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn render_ansi_line(
     label_idx: usize,
     color: &RgbColor,
+    bg: RgbColor,
+    is_dark: bool,
+    compact: bool,
     text_color: Color,
     text_dim: Color,
 ) -> Line<'static> {
     let text_style = Style::default().fg(text_color);
-    let dim_style = Style::default().fg(text_dim);
+    let ratio = color.contrast_ratio(&bg);
+    let is_bg_swatch =
+        ((label_idx == 0 && is_dark) || (label_idx == 15 && !is_dark)) && ratio < 1.3;
+    let gap = if compact { " " } else { "  " };
+    let label = if compact {
+        TERMINAL_LABELS_COMPACT[label_idx]
+    } else {
+        TERMINAL_LABELS_FULL[label_idx]
+    };
+
+    let badge_span = if is_bg_swatch {
+        Span::styled(
+            " [BG]",
+            Style::default().fg(text_dim).add_modifier(Modifier::BOLD),
+        )
+    } else {
+        let level = color.wcag_level(&bg);
+        Span::styled(
+            format!("[{}]", level.as_badge()),
+            Style::default()
+                .fg(wcag_badge_color(level, is_dark))
+                .add_modifier(Modifier::BOLD),
+        )
+    };
+
     Line::from(vec![
-        color_badge(color),
-        Span::styled(TERMINAL_LABELS[label_idx], text_style),
         Span::raw(" "),
+        Span::styled(
+            " Aa ",
+            Style::default()
+                .fg(Color::from(*color))
+                .bg(Color::from(bg))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled("■", Style::default().fg(Color::from(*color))),
+        Span::raw(" "),
+        Span::styled(label, text_style),
+        Span::raw(gap),
         Span::styled("#", text_style),
         Span::styled(U8_HEX_STRS[color.r as usize].as_str(), text_style),
         Span::styled(U8_HEX_STRS[color.g as usize].as_str(), text_style),
         Span::styled(U8_HEX_STRS[color.b as usize].as_str(), text_style),
-        Span::raw(" ("),
-        Span::styled(U8_DEC_STRS[color.r as usize].as_str(), dim_style),
-        Span::styled(", ", dim_style),
-        Span::styled(U8_DEC_STRS[color.g as usize].as_str(), dim_style),
-        Span::styled(", ", dim_style),
-        Span::styled(U8_DEC_STRS[color.b as usize].as_str(), dim_style),
-        Span::raw(")"),
+        Span::raw(gap),
+        Span::styled(
+            format!("{ratio:>4.1}:1"),
+            text_style.add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        badge_span,
     ])
 }
 

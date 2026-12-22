@@ -23,10 +23,6 @@ const SPACES: &str = "                        ";
 pub(crate) static U8_HEX_STRS: LazyLock<Vec<String>> =
     LazyLock::new(|| (0u8..=255).map(|b| format!("{b:02x}")).collect());
 
-/// Static decimal lookup table (`"0"`..`"255"`) for zero-allocation per-frame RGB tuple rendering.
-pub(crate) static U8_DEC_STRS: LazyLock<Vec<String>> =
-    LazyLock::new(|| (0u8..=255).map(|b| b.to_string()).collect());
-
 /// Selects a high-contrast foreground color for text rendered on top of `bg`.
 #[must_use]
 pub(crate) fn contrast_fg(bg: RgbColor) -> Color {
@@ -336,9 +332,9 @@ fn append_row_value(
         }
         ThemeControlRow::Contrast => {
             let contrast = state.effective_palette_options().contrast_level;
-            let step_idx = ((contrast + 1.0) / 0.25).round().clamp(0.0, 8.0) as usize;
+            let step_idx = ((contrast + 1.0) / 0.2).round().clamp(0.0, 10.0) as usize;
             let left_bar = "━".repeat(step_idx);
-            let right_bar = "━".repeat(8usize.saturating_sub(step_idx));
+            let right_bar = "━".repeat(10usize.saturating_sub(step_idx));
             let formatted = if contrast.abs() < 0.005 {
                 " 0.00".to_string()
             } else {
@@ -710,8 +706,4 @@ fn render_ansi_strip_line(
         ));
     }
     Line::from(spans)
-}
-
-pub(crate) fn color_badge(color: &RgbColor) -> Span<'static> {
-    Span::styled(" ██ ", Style::default().fg(Color::from(*color)))
 }

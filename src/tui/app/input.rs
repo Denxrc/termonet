@@ -44,7 +44,10 @@ impl AppState {
             KeyEventKind::Release => false,
             KeyEventKind::Press => true,
             KeyEventKind::Repeat => {
-                if matches!(self.active_modal, Some(ActiveModal::WallpaperInput(_))) {
+                if matches!(
+                    self.active_modal,
+                    Some(ActiveModal::WallpaperInput(_) | ActiveModal::ContrastInput(_))
+                ) {
                     matches!(
                         key.code,
                         KeyCode::Char(_)
@@ -52,6 +55,8 @@ impl AppState {
                             | KeyCode::Delete
                             | KeyCode::Left
                             | KeyCode::Right
+                            | KeyCode::Up
+                            | KeyCode::Down
                             | KeyCode::Home
                             | KeyCode::End
                     )
@@ -85,6 +90,7 @@ impl AppState {
                 ActiveModal::VariantPicker(_) => self.handle_variant_picker_key(key),
                 ActiveModal::Settings(_) => self.handle_settings_modal_key(key),
                 ActiveModal::WallpaperInput(_) => self.handle_wallpaper_input_key(key),
+                ActiveModal::ContrastInput(_) => self.handle_contrast_input_key(key),
                 #[cfg(feature = "registry")]
                 ActiveModal::Confirm(_) => self.handle_confirm_modal_key(key),
                 ActiveModal::Help => self.handle_help_modal_key(key),
@@ -166,7 +172,21 @@ impl AppState {
                     self.selected_theme_row += 1;
                 }
             }
-            KeyCode::Enter | KeyCode::Char(' ') => {
+            KeyCode::Enter => {
+                self.clamp_theme_row();
+                let rows = self.visible_theme_rows();
+                if let Some(&row) = rows.get(self.selected_theme_row) {
+                    match row {
+                        ThemeControlRow::Mode => self.cycle_theme_mode(),
+                        ThemeControlRow::Source => self.open_source_picker(),
+                        ThemeControlRow::Monitor => self.cycle_monitor_wallpaper(),
+                        ThemeControlRow::Seed => self.cycle_seed_candidate(true),
+                        ThemeControlRow::Variant => self.open_variant_picker(),
+                        ThemeControlRow::Contrast => self.open_contrast_input(),
+                    }
+                }
+            }
+            KeyCode::Char(' ') => {
                 self.clamp_theme_row();
                 let rows = self.visible_theme_rows();
                 if let Some(&row) = rows.get(self.selected_theme_row) {
@@ -188,7 +208,7 @@ impl AppState {
                         ThemeControlRow::Mode => self.cycle_theme_mode_backward(),
                         ThemeControlRow::Monitor => self.cycle_monitor_wallpaper_dir(false),
                         ThemeControlRow::Seed => self.cycle_seed_candidate(false),
-                        ThemeControlRow::Contrast => self.adjust_contrast(-0.25),
+                        ThemeControlRow::Contrast => self.adjust_contrast(-0.05),
                         ThemeControlRow::Source | ThemeControlRow::Variant => {}
                     }
                 }
@@ -201,13 +221,13 @@ impl AppState {
                         ThemeControlRow::Mode => self.cycle_theme_mode(),
                         ThemeControlRow::Monitor => self.cycle_monitor_wallpaper_dir(true),
                         ThemeControlRow::Seed => self.cycle_seed_candidate(true),
-                        ThemeControlRow::Contrast => self.adjust_contrast(0.25),
+                        ThemeControlRow::Contrast => self.adjust_contrast(0.05),
                         ThemeControlRow::Source | ThemeControlRow::Variant => {}
                     }
                 }
             }
-            KeyCode::Char('-') | KeyCode::Char('_') => self.adjust_contrast(-0.25),
-            KeyCode::Char('+') | KeyCode::Char('=') => self.adjust_contrast(0.25),
+            KeyCode::Char('-') | KeyCode::Char('_') => self.adjust_contrast(-0.05),
+            KeyCode::Char('+') | KeyCode::Char('=') => self.adjust_contrast(0.05),
             KeyCode::Char('w') | KeyCode::Char('o') => self.open_wallpaper_input(),
             KeyCode::Char('r') => {
                 if let Err(e) = self.switch_to_auto_and_reload() {

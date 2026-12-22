@@ -53,3 +53,40 @@ fn test_mpvpaper_and_video_wallpaper_translations_fit_modals() {
     assert_ne!(en.wizard_backend_mpvpaper, ru.wizard_backend_mpvpaper);
     assert_ne!(en.wallpaper_input_prompt, ru.wallpaper_input_prompt);
 }
+
+#[test]
+fn test_contrast_input_translations_fit_modal() {
+    let en = get_translations(crate::config::Language::En);
+    let ru = get_translations(crate::config::Language::Ru);
+
+    for t in [en, ru] {
+        for field in [
+            t.contrast_input_title,
+            t.contrast_input_presets,
+            t.contrast_input_preview_text,
+            t.contrast_input_preview_accent,
+            t.contrast_input_hint,
+            t.contrast_input_error,
+        ] {
+            assert!(!field.is_empty());
+            assert!(
+                field.chars().count() <= 56,
+                "Contrast modal string too wide ({} chars): {field:?}",
+                field.chars().count()
+            );
+        }
+    }
+
+    assert_ne!(en.contrast_input_title, ru.contrast_input_title);
+    assert_ne!(en.contrast_input_presets, ru.contrast_input_presets);
+    assert_ne!(
+        en.contrast_input_preview_text,
+        ru.contrast_input_preview_text
+    );
+    assert_ne!(
+        en.contrast_input_preview_accent,
+        ru.contrast_input_preview_accent
+    );
+    assert_ne!(en.contrast_input_hint, ru.contrast_input_hint);
+    assert_ne!(en.contrast_input_error, ru.contrast_input_error);
+}

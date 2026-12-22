@@ -122,6 +122,15 @@ pub struct SettingsModalState {
     pub selected_idx: usize,
 }
 
+/// Interactive state for the manual Material 3 contrast level modal.
+#[derive(Debug, Clone)]
+pub struct ContrastInputState {
+    pub input: String,
+    pub cursor_pos: usize,
+    pub error_msg: Option<String>,
+    pub snapshot: PalettePreviewSnapshot,
+}
+
 /// Unified modal overlay stack for the TUI.
 #[derive(Debug, Clone)]
 pub enum ActiveModal {
@@ -129,6 +138,7 @@ pub enum ActiveModal {
     VariantPicker(VariantPickerState),
     Settings(SettingsModalState),
     WallpaperInput(WallpaperInputState),
+    ContrastInput(ContrastInputState),
     #[cfg(feature = "registry")]
     Confirm(ConfirmModalState),
     Help,
