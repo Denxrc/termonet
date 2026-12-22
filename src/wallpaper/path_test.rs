@@ -88,17 +88,32 @@ fn test_sanitize_braced_home_variable() {
 
 #[test]
 fn test_stress_malformed_and_injection_paths() {
-    let malformed_inputs = [
+    let definitely_rejected = [
         "",
         "   ",
         "\t\n\r",
         "/path/with/\0/null_byte.png",
+        "/path/with/%00/null_byte.png",
         "file://",
         "file:////",
-        "file:///tmp/../../../../../../etc/shadow",
         "color: #000000",
         "color: 123456",
         "0x112233",
+    ];
+    for input in definitely_rejected {
+        assert_eq!(
+            sanitize_wallpaper_path(input),
+            None,
+            "expected sanitize_wallpaper_path({input:?}) to return None"
+        );
+        assert!(
+            !validate_wallpaper_path(Path::new(input)),
+            "expected validate_wallpaper_path({input:?}) to return false"
+        );
+    }
+
+    let fuzz_inputs = [
+        "file:///tmp/../../../../../../etc/shadow",
         "\"\"\"\"\"",
         "''''''",
         "%ZZ%YY%XX",
@@ -108,8 +123,7 @@ fn test_stress_malformed_and_injection_paths() {
         "~/${NON_EXISTENT_ENV_VARIABLE_99999}/wall.png",
         "crop:unknown_filter_xyz 999999 /valid/path.png",
     ];
-
-    for input in malformed_inputs {
+    for input in fuzz_inputs {
         let _ = sanitize_wallpaper_path(input);
         let _ = clean_wallpaper_path(input);
         let _ = percent_decode(input);

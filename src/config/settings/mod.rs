@@ -27,7 +27,7 @@ pub enum Language {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TuiStyle {
-    /// Full Material 3 Expressive tonal surfaces, pill navigation, and tactical emphasis.
+    /// Full Material 3 Expressive canvas with switches, clean contours, and typographic hints.
     #[default]
     Expressive,
     /// Classic transparent console borders (preserves terminal opacity and compositor blur).

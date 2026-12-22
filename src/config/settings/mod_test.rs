@@ -40,7 +40,7 @@ fn test_commented_toml_roundtrip() {
 
 #[test]
 fn test_config_save_and_load_from_path() {
-    let temp_dir = std::env::temp_dir().join("termonet_test_cfg");
+    let temp_dir = std::env::temp_dir().join(format!("termonet_test_cfg_{}", std::process::id()));
     let test_file = temp_dir.join("sub").join("test_config.toml");
 
     let config = AppConfig {
@@ -627,4 +627,10 @@ wallpaper_backend = "auto"
     assert_eq!(reloaded.tui_style, TuiStyle::Classic);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_invalid_tui_style_toml_rejected() {
+    let err = ::toml::from_str::<AppConfig>("tui_style = \"neon\"");
+    assert!(err.is_err(), "unknown tui_style variant must fail parsing");
 }

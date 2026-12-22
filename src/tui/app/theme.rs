@@ -176,21 +176,43 @@ impl AppState {
     }
 
     fn preview_source_picker_selection(&mut self) {
-        let Some(ActiveModal::SourcePicker(ref state)) = self.active_modal else {
-            return;
-        };
-        let Some(selected) = state.items.get(state.selected_idx).cloned() else {
-            return;
-        };
-        let snapshot_clone = state.snapshot.clone();
+        enum PreviewTarget {
+            Preset {
+                id: String,
+                resolved: Option<crate::core::presets::ResolvedPreset>,
+            },
+            Restore(PalettePreviewSnapshot),
+        }
 
-        match selected {
-            SourcePickerItem::Preset { info, resolved, .. } => {
+        let target = {
+            let Some(ActiveModal::SourcePicker(ref state)) = self.active_modal else {
+                return;
+            };
+            let Some(selected) = state.items.get(state.selected_idx) else {
+                return;
+            };
+            match selected {
+                SourcePickerItem::Preset { info, resolved, .. } => PreviewTarget::Preset {
+                    id: info.id.clone(),
+                    resolved: resolved.as_deref().cloned(),
+                },
+                #[cfg(feature = "wallpaper")]
+                SourcePickerItem::AutoDetectWallpaper => {
+                    PreviewTarget::Restore(state.snapshot.clone())
+                }
+                SourcePickerItem::ManualWallpaperOrHex => {
+                    PreviewTarget::Restore(state.snapshot.clone())
+                }
+            }
+        };
+
+        match target {
+            PreviewTarget::Preset { id, resolved } => {
                 let res = match resolved {
-                    Some(cached) => Ok(*cached),
+                    Some(cached) => Ok(cached),
                     None => {
                         let presets_dir = self.effective_presets_dir();
-                        resolve_preset_from(&info.id, presets_dir.as_deref())
+                        resolve_preset_from(&id, presets_dir.as_deref())
                     }
                 };
                 match res {
@@ -205,12 +227,8 @@ impl AppState {
                     }
                 }
             }
-            #[cfg(feature = "wallpaper")]
-            SourcePickerItem::AutoDetectWallpaper => {
-                self.restore_preview_snapshot(snapshot_clone);
-            }
-            SourcePickerItem::ManualWallpaperOrHex => {
-                self.restore_preview_snapshot(snapshot_clone);
+            PreviewTarget::Restore(snapshot) => {
+                self.restore_preview_snapshot(snapshot);
             }
         }
     }
@@ -538,7 +556,7 @@ impl AppState {
         let next = if current >= 0.99 {
             -1.0
         } else {
-            ((current + 0.25) * 4.0).round() / 4.0
+            ((current * 4.0 + 1e-6).floor() + 1.0) / 4.0
         };
         self.apply_contrast_value(next);
     }

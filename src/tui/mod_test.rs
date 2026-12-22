@@ -9,42 +9,6 @@ use ratatui::backend::TestBackend;
 use ratatui::style::Color;
 
 #[test]
-fn test_tui_render_all_steps() {
-    let backend = TestBackend::new(100, 30);
-    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
-
-    let config = AppConfig::default();
-    let mut state = AppState::new(config);
-    let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
-    state.palette = Some(GeneratedPalette::from_seed_color(seed));
-
-    for step in [Step::Theme, Step::Preview, Step::Apps, Step::Apply] {
-        state.current_step = step;
-        terminal
-            .draw(|f| {
-                let area = f.area();
-                let chunks = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([
-                        Constraint::Length(5),
-                        Constraint::Min(8),
-                        Constraint::Length(1),
-                    ])
-                    .split(area);
-
-                views::render_header(f, chunks[0], &state);
-                match state.current_step {
-                    Step::Theme => views::render_theme(f, chunks[1], &state),
-                    Step::Preview => views::render_preview(f, chunks[1], &state),
-                    Step::Apps => views::render_apps(f, chunks[1], &state),
-                    Step::Apply => views::render_apply(f, chunks[1], &state),
-                }
-            })
-            .expect("draw failed");
-    }
-}
-
-#[test]
 fn test_wizard_render_all_steps() {
     let backend = TestBackend::new(100, 30);
     let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
@@ -151,17 +115,36 @@ fn test_wizard_render_both_languages() {
     let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
 
     for lang in [crate::config::Language::Ru, crate::config::Language::En] {
+        let t = get_translations(lang);
         let config = AppConfig {
             language: lang,
             ..Default::default()
         };
-        let state = AppState::new_wizard(config);
+        let mut state = AppState::new_wizard(config);
 
-        terminal
-            .draw(|f| {
-                views::render_wizard(f, f.area(), &state);
-            })
-            .expect("draw wizard step in language succeeded");
+        for (step, expected_title) in [
+            (WizardStep::Language, t.wizard_lang_title),
+            (WizardStep::Appearance, t.wizard_appearance_title),
+            (WizardStep::Environment, t.wizard_env_title),
+            (WizardStep::Programs, t.wizard_programs_title),
+            (WizardStep::Finish, t.wizard_finish_title),
+        ] {
+            if let Some(ref mut w) = state.wizard_state {
+                w.step = step;
+            }
+            terminal
+                .draw(|f| {
+                    views::render_wizard(f, f.area(), &state);
+                })
+                .expect("draw wizard step in language succeeded");
+            let buf = terminal.backend().buffer();
+            let text: String = buf.content.iter().map(|c| c.symbol()).collect();
+            assert!(
+                text.contains(expected_title.trim()),
+                "Wizard {step:?} ({lang:?}) should contain title '{}'",
+                expected_title.trim()
+            );
+        }
     }
 }
 
@@ -547,14 +530,26 @@ fn test_render_wizard_monitors_substep() {
             views::render_wizard(f, f.area(), &state);
         })
         .expect("draw wizard monitors substep succeeded");
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        text.contains("DP-1") && text.contains("HDMI-A-1"),
+        "Monitors substep must display discovered monitor names"
+    );
 }
 
 #[cfg(feature = "images")]
 #[test]
 fn test_palette_tab_cycles_monitors() {
     let temp_dir = std::env::temp_dir();
-    let file_dp = temp_dir.join("termonet_test_tab_dp.png");
-    let file_hdmi = temp_dir.join("termonet_test_tab_hdmi.png");
+    let pid = std::process::id();
+    let file_dp = temp_dir.join(format!("termonet_test_tab_dp_{pid}.png"));
+    let file_hdmi = temp_dir.join(format!("termonet_test_tab_hdmi_{pid}.png"));
 
     let png_bytes = [
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
@@ -653,6 +648,17 @@ fn test_render_palette_with_input_modal() {
             views::render_active_modal(f, f.area(), &state);
         })
         .expect("draw theme with wallpaper modal succeeded");
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        text.contains('╭') && text.contains("> "),
+        "Wallpaper input modal must render rounded border and prompt cursor"
+    );
 }
 
 #[test]
@@ -3168,7 +3174,7 @@ fn test_tui_v2_variant_picker_live_preview_rollback_and_confirm() {
 }
 
 #[test]
-fn test_tui_v2_settings_modal_saves_six_system_fields_and_launches_wizard() {
+fn test_tui_v2_settings_modal_saves_all_system_fields_and_launches_wizard() {
     use crate::config::{FontMode, Language};
 
     let temp_dir = std::env::temp_dir().join(format!(
@@ -3604,32 +3610,12 @@ fn test_tui_v2_help_modal_and_narrow_terminal_stress_no_panic() {
         for (w, h) in [(40, 12), (60, 18), (120, 35)] {
             let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
 
-            // Render all 4 tabs
+            // Render all 4 tabs via production render_main_frame
             for step in [Step::Theme, Step::Preview, Step::Apps, Step::Apply] {
                 state.current_step = step;
                 state.active_modal = None;
                 terminal
-                    .draw(|f| {
-                        let area = f.area();
-                        let chunks = Layout::default()
-                            .direction(Direction::Vertical)
-                            .constraints([
-                                Constraint::Length(3),
-                                Constraint::Length(1),
-                                Constraint::Min(4),
-                                Constraint::Length(1),
-                            ])
-                            .split(area);
-                        views::render_header(f, chunks[0], &state);
-                        render_status_bar(f, chunks[1], &state);
-                        match step {
-                            Step::Theme => views::render_theme(f, chunks[2], &state),
-                            Step::Preview => views::render_preview(f, chunks[2], &state),
-                            Step::Apps => views::render_apps(f, chunks[2], &state),
-                            Step::Apply => views::render_apply(f, chunks[2], &state),
-                        }
-                        render_footer(f, chunks[3], &state);
-                    })
+                    .draw(|f| crate::tui::render_main_frame(f, &state))
                     .unwrap_or_else(|e| panic!("tab {step:?} failed at {w}x{h} ({lang:?}): {e}"));
             }
 
@@ -3641,6 +3627,11 @@ fn test_tui_v2_help_modal_and_narrow_terminal_stress_no_panic() {
                 .unwrap();
 
             state.open_variant_picker();
+            terminal
+                .draw(|f| views::render_active_modal(f, f.area(), &state))
+                .unwrap();
+
+            state.open_contrast_input();
             terminal
                 .draw(|f| views::render_active_modal(f, f.area(), &state))
                 .unwrap();
@@ -4843,5 +4834,139 @@ fn test_expressive_modals_and_wizard_use_consistent_markers() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn test_wizard_appearance_scrolls_last_option_into_view() {
+    use crate::config::{Language, TuiStyle};
+
+    for (lang, expected_label) in [
+        (Language::Ru, "Классический"),
+        (Language::En, "Classic Console"),
+    ] {
+        let mut state = AppState::new_wizard(AppConfig {
+            language: lang,
+            tui_style: TuiStyle::Expressive,
+            ..Default::default()
+        });
+        if let Some(ref mut w) = state.wizard_state {
+            w.step = WizardStep::Appearance;
+            w.selected_idx = 6; // Classic style option (last row)
+        }
+        let mut term = Terminal::new(TestBackend::new(100, 16)).unwrap();
+        term.draw(|f| views::render_wizard(f, f.area(), &state))
+            .unwrap();
+        let text: String = term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(
+            text.contains(expected_label),
+            "Appearance step on 100x16 must scroll last option '{expected_label}' into view"
+        );
+    }
+}
+
+#[test]
+fn test_cycle_contrast_step_advances_to_next_quarter_without_skipping() {
+    let mut state = AppState::new(AppConfig {
+        contrast_level: 0.13,
+        ..Default::default()
+    });
+    let temp_cfg = std::env::temp_dir().join(format!(
+        "termonet_test_contrast_cycle_{}.toml",
+        std::process::id()
+    ));
+    state.custom_config_path = Some(temp_cfg.clone());
+    state.palette = Some(GeneratedPalette::from_seed_color(
+        material_colors::color::Rgb::new(0x42, 0x85, 0xf4),
+    ));
+
+    state.cycle_contrast_step();
+    assert!(
+        (state.config.contrast_level - 0.25).abs() < 1e-6,
+        "Expected 0.13 -> 0.25, got {}",
+        state.config.contrast_level
+    );
+
+    state.config.contrast_level = 1.0;
+    state.cycle_contrast_step();
+    assert!(
+        (state.config.contrast_level - (-1.0)).abs() < 1e-6,
+        "Expected 1.00 -> -1.00 wrap, got {}",
+        state.config.contrast_level
+    );
+
+    let _ = std::fs::remove_file(&temp_cfg);
+}
+
+#[test]
+fn test_modal_hint_line_formatting_and_edge_cases() {
+    use crate::config::TuiStyle;
+    use ratatui::style::Style;
+
+    let expressive_state = AppState::new(AppConfig {
+        tui_style: TuiStyle::Expressive,
+        ..Default::default()
+    });
+    let classic_state = AppState::new(AppConfig {
+        tui_style: TuiStyle::Classic,
+        ..Default::default()
+    });
+    let exp_tokens = views::common::UiTokens::from_state(&expressive_state);
+    let cls_tokens = views::common::UiTokens::from_state(&classic_state);
+    let classic_style = Style::default().fg(Color::Cyan);
+
+    // EN & Cyrillic multi-pair Expressive formatting
+    let en_line = views::common::modal_hint_line(
+        "[↑/↓] Preview  [Enter] Save  [Esc] Cancel",
+        &exp_tokens,
+        Color::Blue,
+        Color::Gray,
+        Color::DarkGray,
+        classic_style,
+    );
+    let en_text: String = en_line.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(en_text, "↑/↓ Preview · Enter Save · Esc Cancel");
+
+    let ru_line = views::common::modal_hint_line(
+        "[Enter] Применить  [Esc] Отмена",
+        &exp_tokens,
+        Color::Blue,
+        Color::Gray,
+        Color::DarkGray,
+        classic_style,
+    );
+    let ru_text: String = ru_line.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(ru_text, "Enter Применить · Esc Отмена");
+
+    // Classic passthrough keeps brackets verbatim
+    let cls_line = views::common::modal_hint_line(
+        "[Enter] Save  [Esc] Cancel",
+        &cls_tokens,
+        Color::Blue,
+        Color::Gray,
+        Color::DarkGray,
+        classic_style,
+    );
+    let cls_text: String = cls_line.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(cls_text, "[Enter] Save  [Esc] Cancel");
+
+    // Unclosed bracket, plain text without brackets, and empty string fall back cleanly
+    for edge in ["[Unclosed hint", "Plain hint text", ""] {
+        let line = views::common::modal_hint_line(
+            edge,
+            &exp_tokens,
+            Color::Blue,
+            Color::Gray,
+            Color::DarkGray,
+            classic_style,
+        );
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, edge);
     }
 }

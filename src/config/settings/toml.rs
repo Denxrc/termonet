@@ -108,7 +108,7 @@ tui_theme = "{theme}"
 
 # TUI surface and layout style.
 # Allowed options:
-#   "expressive" - Material 3 Expressive tonal surfaces, pill tabs, and high-contrast hierarchy (default)
+#   "expressive" - Material 3 Expressive solid theme canvas, switches, clean contours & typographic hints (default)
 #   "classic"    - Classic transparent console borders (preserves terminal opacity and compositor blur)
 tui_style = "{style}"
 

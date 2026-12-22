@@ -116,7 +116,12 @@ pub(super) fn render_step_appearance(
         (t.wizard_theme_system, TuiTheme::System),
     ];
 
+    let mut app_cursor_row = 0u16;
+
     for (idx, (label, theme)) in theme_options.into_iter().enumerate() {
+        if wizard.selected_idx == idx {
+            app_cursor_row = lines.len() as u16;
+        }
         lines.push(radio_option_line(
             label,
             Vec::new(),
@@ -145,6 +150,9 @@ pub(super) fn render_step_appearance(
 
     for (offset, (label, mode)) in font_options.into_iter().enumerate() {
         let idx = 3 + offset;
+        if wizard.selected_idx == idx {
+            app_cursor_row = lines.len() as u16;
+        }
         lines.push(radio_option_line(
             label,
             Vec::new(),
@@ -173,6 +181,9 @@ pub(super) fn render_step_appearance(
 
     for (offset, (label, tui_style)) in style_options.into_iter().enumerate() {
         let idx = 5 + offset;
+        if wizard.selected_idx == idx {
+            app_cursor_row = lines.len() as u16;
+        }
         lines.push(radio_option_line(
             label,
             Vec::new(),
@@ -186,13 +197,6 @@ pub(super) fn render_step_appearance(
         ));
     }
 
-    let app_cursor_row = if wizard.selected_idx < 3 {
-        3u16.saturating_add(wizard.selected_idx as u16)
-    } else if wizard.selected_idx < 5 {
-        5u16.saturating_add(wizard.selected_idx as u16)
-    } else {
-        8u16.saturating_add(wizard.selected_idx as u16)
-    };
     let scroll_y = scroll_for_cursor(area.height.saturating_sub(2), app_cursor_row);
     frame.render_widget(
         Paragraph::new(lines).block(block).scroll((scroll_y, 0)),

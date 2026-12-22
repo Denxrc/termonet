@@ -138,6 +138,9 @@ pub fn sanitize_wallpaper_path_with_base(raw: &str, base_dir: Option<&Path>) -> 
         // Keep the leading `/` of the local path
         trimmed = &trimmed["file://localhost".len()..];
     } else if let Some(without_file) = trimmed.strip_prefix("file://") {
+        if without_file.trim_matches('/').is_empty() {
+            return None;
+        }
         trimmed = without_file;
     }
 
@@ -160,6 +163,9 @@ pub fn sanitize_wallpaper_path_with_base(raw: &str, base_dir: Option<&Path>) -> 
 
     // Percent-decode while preserving raw non-UTF-8 Unix bytes
     let decoded_bytes = percent_decode_bytes(trimmed);
+    if decoded_bytes.contains(&0) {
+        return None;
+    }
     let Ok(decoded) = std::str::from_utf8(&decoded_bytes) else {
         #[cfg(unix)]
         {

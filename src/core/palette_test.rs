@@ -12,7 +12,10 @@ fn test_gif_decode() {
         let frame = image::Frame::new(frame_img);
         encoder.encode_frame(frame).expect("encode frame");
     }
-    let temp_path = std::env::temp_dir().join("termonet_test_synthetic.gif");
+    let temp_path = std::env::temp_dir().join(format!(
+        "termonet_test_synthetic_{}.gif",
+        std::process::id()
+    ));
     std::fs::write(&temp_path, &gif_data).expect("write temp gif");
 
     let p = GeneratedPalette::from_image_path(&temp_path).expect("gif decode failed");

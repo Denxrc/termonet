@@ -193,7 +193,14 @@ impl AppState {
                         } else {
                             0
                         };
-                    self.active_monitors[self.current_monitor_idx].1.clone()
+                    self.active_monitors
+                        .get(self.current_monitor_idx)
+                        .map(|(_, p)| p.clone())
+                        .ok_or_else(|| {
+                            crate::error::TermonetError::WallpaperNotFound(
+                                "No active wallpaper detected".into(),
+                            )
+                        })?
                 } else {
                     self.active_monitors.clear();
                     self.current_monitor_idx = 0;

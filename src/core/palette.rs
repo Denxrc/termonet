@@ -611,14 +611,13 @@ fn hct_with_contrast_floor(
     }
 
     let (mut lo, mut hi) = if is_dark { (tone, 98.0) } else { (4.0, tone) };
-    let mut best: RgbColor =
-        MaterialRgb::from(Hct::from(hue, chroma, if is_dark { 98.0 } else { 4.0 })).into();
+    let mut best: Option<RgbColor> = None;
 
     for _ in 0..10 {
         let mid = (lo + hi) * 0.5;
         let candidate: RgbColor = MaterialRgb::from(Hct::from(hue, chroma, mid)).into();
         if candidate.contrast_ratio(&bg) >= min_ratio {
-            best = candidate;
+            best = Some(candidate);
             if is_dark {
                 hi = mid;
             } else {
@@ -631,7 +630,9 @@ fn hct_with_contrast_floor(
         }
     }
 
-    best
+    best.unwrap_or_else(|| {
+        MaterialRgb::from(Hct::from(hue, chroma, if is_dark { 98.0 } else { 4.0 })).into()
+    })
 }
 
 #[cfg(test)]

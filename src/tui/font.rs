@@ -122,7 +122,7 @@ impl PixelFont {
             'Y' => Glyph::new(0b1001, 0b1001, 0b0110, 0b0010, 0b0010, 4),
             'Z' => Glyph::new(0b1111, 0b0001, 0b0110, 0b1000, 0b1111, 4),
 
-            // Cyrillic (Основные символы для заголовков Termonet)
+            // Cyrillic (core glyphs for Termonet headers)
             'А' => Glyph::new(0b0110, 0b1001, 0b1111, 0b1001, 0b1001, 4),
             'Б' => Glyph::new(0b1111, 0b1000, 0b1110, 0b1001, 0b1110, 4),
             'В' => Glyph::new(0b1110, 0b1001, 0b1110, 0b1001, 0b1110, 4),

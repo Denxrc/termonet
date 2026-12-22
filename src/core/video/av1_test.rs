@@ -29,3 +29,18 @@ fn test_av1_decode_minimal_keyframe_and_lifecycle() {
     };
     assert_eq!(img.dimensions(), (16, 16));
 }
+
+#[test]
+fn test_av1_decode_corrupt_obu_no_panic() {
+    let mut dec = Av1Decoder::new().expect("rav1d decoder should initialize");
+    let corrupt_samples: [&[u8]; 4] = [
+        &[0x12],
+        &[0x12, 0x00, 0x0a, 0xff, 0xff, 0xff],
+        &[0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0x00, 0x01],
+        &MINIMAL_AV1_16X16_OBU[..10],
+    ];
+    for sample in corrupt_samples {
+        let res = dec.decode_obu(sample);
+        assert!(matches!(res, Ok(None) | Err(_)));
+    }
+}
