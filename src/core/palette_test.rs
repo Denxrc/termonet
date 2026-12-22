@@ -420,3 +420,156 @@ fn test_extract_seed_candidates_preserves_best_seed_at_zero_and_deduplicates() {
     assert_eq!(img_palette.seed_color, img_candidates[0]);
     let _ = std::fs::remove_file(&temp_png);
 }
+
+#[test]
+fn test_ansi_wcag_contrast_floor_holds_across_seeds_and_variants() {
+    let seeds = [
+        MaterialRgb::new(0x00, 0x00, 0x00),
+        MaterialRgb::new(0xff, 0xff, 0xff),
+        MaterialRgb::new(0xe5, 0x39, 0x35),
+        MaterialRgb::new(0x1e, 0x88, 0xe5),
+        MaterialRgb::new(0xfb, 0xc0, 0x2d),
+        MaterialRgb::new(0x7a, 0x7a, 0x7a),
+        MaterialRgb::new(0x2e, 0x7d, 0x32),
+        MaterialRgb::new(0x8e, 0x24, 0xaa),
+    ];
+
+    for seed in seeds {
+        for &variant in SchemeVariant::ALL {
+            for (contrast, min_expected) in [(0.0, 4.5), (0.5, 7.0), (1.0, 7.0)] {
+                let pal = GeneratedPalette::from_seed_color_with_options(
+                    seed,
+                    PaletteOptions {
+                        variant,
+                        contrast_level: contrast,
+                    },
+                );
+                let dark_slots = [
+                    pal.terminal.color1,
+                    pal.terminal.color2,
+                    pal.terminal.color3,
+                    pal.terminal.color4,
+                    pal.terminal.color5,
+                    pal.terminal.color6,
+                    pal.terminal.color9,
+                    pal.terminal.color10,
+                    pal.terminal.color11,
+                    pal.terminal.color12,
+                    pal.terminal.color13,
+                    pal.terminal.color14,
+                ];
+                for c in dark_slots {
+                    let ratio = c.contrast_ratio(&pal.terminal.background);
+                    assert!(
+                        ratio >= min_expected,
+                        "Dark ANSI failed floor {min_expected:.1}:1 for seed={seed:?} variant={variant:?} contrast={contrast}: got {ratio:.2}:1 ({c:?} vs {:?})",
+                        pal.terminal.background
+                    );
+                }
+
+                let light_slots = [
+                    pal.terminal_light.color1,
+                    pal.terminal_light.color2,
+                    pal.terminal_light.color3,
+                    pal.terminal_light.color4,
+                    pal.terminal_light.color5,
+                    pal.terminal_light.color6,
+                    pal.terminal_light.color9,
+                    pal.terminal_light.color10,
+                    pal.terminal_light.color11,
+                    pal.terminal_light.color12,
+                    pal.terminal_light.color13,
+                    pal.terminal_light.color14,
+                ];
+                for c in light_slots {
+                    let ratio = c.contrast_ratio(&pal.terminal_light.background);
+                    assert!(
+                        ratio >= min_expected,
+                        "Light ANSI failed floor {min_expected:.1}:1 for seed={seed:?} variant={variant:?} contrast={contrast}: got {ratio:.2}:1 ({c:?} vs {:?})",
+                        pal.terminal_light.background
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_ansi_vibrant_has_higher_chroma_than_neutral() {
+    let seed = MaterialRgb::new(0x1f, 0x77, 0xd4);
+    let chroma_of = |c: RgbColor| Hct::new(MaterialRgb::from(c)).get_chroma();
+
+    let neutral = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Neutral,
+            contrast_level: 0.0,
+        },
+    );
+    let content = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: 0.0,
+        },
+    );
+    let vibrant = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Vibrant,
+            contrast_level: 0.0,
+        },
+    );
+
+    assert!(chroma_of(vibrant.terminal.color4) > chroma_of(content.terminal.color4));
+    assert!(chroma_of(content.terminal.color4) > chroma_of(neutral.terminal.color4));
+}
+
+#[test]
+fn test_ansi_light_bright_slots_are_not_weaker_than_normal() {
+    let seed = MaterialRgb::new(0x38, 0x5e, 0x72);
+    let pal = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        PaletteOptions {
+            variant: SchemeVariant::Content,
+            contrast_level: 0.0,
+        },
+    );
+    let bg = pal.terminal_light.background;
+    let pairs = [
+        (pal.terminal_light.color1, pal.terminal_light.color9),
+        (pal.terminal_light.color2, pal.terminal_light.color10),
+        (pal.terminal_light.color3, pal.terminal_light.color11),
+        (pal.terminal_light.color4, pal.terminal_light.color12),
+        (pal.terminal_light.color5, pal.terminal_light.color13),
+        (pal.terminal_light.color6, pal.terminal_light.color14),
+    ];
+    for (normal, bright) in pairs {
+        let nr = normal.contrast_ratio(&bg);
+        let br = bright.contrast_ratio(&bg);
+        assert!(nr >= 4.5, "Light normal slot below AA: {nr:.2}:1");
+        assert!(br >= 4.5, "Light bright slot below AA: {br:.2}:1");
+        assert!(
+            br >= nr,
+            "Light bright slot ({br:.2}:1) should be at least as readable as normal ({nr:.2}:1)"
+        );
+    }
+}
+
+#[test]
+fn test_ansi_hue_separation_prevents_channel_collapse() {
+    for seed_hue in [0.0, 24.0, 92.0, 142.0, 200.0, 258.0, 316.0, 355.0] {
+        for &variant in SchemeVariant::ALL {
+            let hues = harmonize_ansi_hues(seed_hue, variant);
+            for pos in 0..HUE_RING_ORDER.len() {
+                let curr = hues[HUE_RING_ORDER[pos]];
+                let next = hues[HUE_RING_ORDER[(pos + 1) % HUE_RING_ORDER.len()]];
+                let dist = (next - curr).rem_euclid(360.0);
+                assert!(
+                    dist >= 31.9,
+                    "Hue gap collapsed to {dist:.2}° for seed_hue={seed_hue} variant={variant:?}: {hues:?}"
+                );
+            }
+        }
+    }
+}
