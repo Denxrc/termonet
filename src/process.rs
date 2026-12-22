@@ -283,5 +283,5 @@ pub fn spawn_shell_detached_bounded(cmd: &str, timeout: Duration) -> bool {
 }
 
 #[cfg(test)]
-#[path = "process_tests.rs"]
+#[path = "process_test.rs"]
 mod tests;

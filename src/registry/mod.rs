@@ -11,6 +11,7 @@ mod repos;
 #[cfg(feature = "registry")]
 mod storage;
 #[cfg(all(test, feature = "registry"))]
+#[path = "mod_test.rs"]
 mod tests;
 pub mod types;
 #[cfg(feature = "registry")]

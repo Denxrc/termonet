@@ -6,12 +6,13 @@ mod loader;
 mod patch_ini;
 mod patch_json;
 #[cfg(test)]
-mod patch_json_tests;
+mod patch_json_test;
 mod patch_marker;
 #[cfg(test)]
-mod patch_tests;
+mod patch_test;
 mod safety;
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;
 
 pub use inject::{inject_import, inject_import_cow};

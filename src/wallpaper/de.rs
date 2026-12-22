@@ -395,5 +395,5 @@ pub fn query_kde() -> Result<MonitorWallpapers> {
 }
 
 #[cfg(test)]
-#[path = "de_tests.rs"]
+#[path = "de_test.rs"]
 mod tests;

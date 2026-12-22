@@ -304,4 +304,5 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
 }
 
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;

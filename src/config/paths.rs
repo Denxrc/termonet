@@ -157,5 +157,5 @@ impl AppPaths {
 }
 
 #[cfg(test)]
-#[path = "paths_tests.rs"]
+#[path = "paths_test.rs"]
 mod tests;

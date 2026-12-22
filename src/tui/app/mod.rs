@@ -20,6 +20,7 @@ mod input;
 mod registry;
 mod settings_modal;
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;
 mod theme;
 mod types;

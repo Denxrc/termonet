@@ -458,5 +458,5 @@ impl AppStateCache {
 }
 
 #[cfg(test)]
-#[path = "state_tests.rs"]
+#[path = "state_test.rs"]
 mod tests;

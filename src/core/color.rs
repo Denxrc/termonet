@@ -281,5 +281,5 @@ impl From<material_colors::scheme::Scheme> for MaterialScheme {
 }
 
 #[cfg(test)]
-#[path = "color_tests.rs"]
+#[path = "color_test.rs"]
 mod tests;

@@ -181,5 +181,5 @@ impl PixelFont {
 }
 
 #[cfg(test)]
-#[path = "font_tests.rs"]
+#[path = "font_test.rs"]
 mod tests;

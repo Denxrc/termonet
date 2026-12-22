@@ -1,6 +1,7 @@
 //! Application configuration schemas and persistence.
 
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;
 mod toml;
 

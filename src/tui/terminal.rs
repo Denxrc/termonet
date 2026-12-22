@@ -91,5 +91,5 @@ impl Drop for TerminalGuard {
 }
 
 #[cfg(test)]
-#[path = "terminal_tests.rs"]
+#[path = "terminal_test.rs"]
 mod tests;

@@ -498,5 +498,5 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 #[cfg(all(test, feature = "registry"))]
-#[path = "types_tests.rs"]
+#[path = "types_test.rs"]
 mod tests;

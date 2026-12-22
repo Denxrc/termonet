@@ -193,4 +193,5 @@ pub fn run_all_diagnostics() -> String {
 }
 
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;

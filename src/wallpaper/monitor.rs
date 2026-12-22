@@ -103,5 +103,5 @@ impl Default for MonitorWallpapers {
 }
 
 #[cfg(test)]
-#[path = "monitor_tests.rs"]
-pub mod tests;
+#[path = "monitor_test.rs"]
+mod tests;

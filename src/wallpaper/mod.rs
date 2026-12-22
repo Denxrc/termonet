@@ -466,4 +466,5 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
 }
 
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;

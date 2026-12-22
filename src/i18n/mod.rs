@@ -2,6 +2,7 @@
 
 pub mod locales;
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;
 
 use crate::config::Language;

@@ -139,5 +139,5 @@ pub fn to_material_pixels(image: &DynamicImage) -> Vec<material_colors::color::R
 }
 
 #[cfg(test)]
-#[path = "image_tests.rs"]
+#[path = "image_test.rs"]
 mod tests;

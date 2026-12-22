@@ -247,5 +247,5 @@ pub fn safe_write<P: AsRef<Path>>(path: P, content: &str, create_backup: bool) -
 }
 
 #[cfg(test)]
-#[path = "backup_tests.rs"]
+#[path = "backup_test.rs"]
 mod tests;

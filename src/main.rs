@@ -493,5 +493,5 @@ fn main() -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "main_tests.rs"]
+#[path = "main_test.rs"]
 mod tests;

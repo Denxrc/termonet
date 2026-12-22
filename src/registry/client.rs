@@ -256,5 +256,5 @@ impl RegistryTransport for HttpTransport {
 }
 
 #[cfg(test)]
-#[path = "client_tests.rs"]
+#[path = "client_test.rs"]
 mod tests;

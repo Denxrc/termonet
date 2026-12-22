@@ -2115,5 +2115,5 @@ fn build_midnight_spark() -> GeneratedPalette {
 }
 
 #[cfg(test)]
-#[path = "presets_tests.rs"]
+#[path = "presets_test.rs"]
 mod tests;

@@ -522,5 +522,5 @@ impl GeneratedPalette {
 }
 
 #[cfg(test)]
-#[path = "palette_tests.rs"]
+#[path = "palette_test.rs"]
 mod tests;

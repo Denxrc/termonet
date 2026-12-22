@@ -304,5 +304,5 @@ pub fn clean_wallpaper_path(raw: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "path_tests.rs"]
+#[path = "path_test.rs"]
 mod tests;

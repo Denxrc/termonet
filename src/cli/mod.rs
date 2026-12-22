@@ -3,7 +3,7 @@
 pub mod help;
 pub mod parser;
 #[cfg(test)]
-mod parser_tests;
+mod parser_test;
 #[cfg(feature = "registry")]
 pub mod registry_cmd;
 
@@ -671,4 +671,5 @@ pub fn run_cli_mode_with_options(
 }
 
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;

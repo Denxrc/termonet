@@ -394,5 +394,5 @@ pub fn render_header_separator(frame: &mut Frame, area: Rect, state: &AppState) 
 }
 
 #[cfg(test)]
-#[path = "atmosphere_tests.rs"]
+#[path = "atmosphere_test.rs"]
 mod tests;

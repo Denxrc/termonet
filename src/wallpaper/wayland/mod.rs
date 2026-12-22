@@ -38,4 +38,5 @@ pub(super) fn retain_existing(mut map: HashMap<String, PathBuf>) -> HashMap<Stri
 }
 
 #[cfg(test)]
+#[path = "mod_test.rs"]
 mod tests;

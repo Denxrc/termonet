@@ -300,5 +300,5 @@ pub fn active_holiday(config_mode: HolidayMode) -> Option<HolidayId> {
 }
 
 #[cfg(test)]
-#[path = "holiday_tests.rs"]
+#[path = "holiday_test.rs"]
 mod tests;
