@@ -9,7 +9,7 @@
 **Fast, dynamic Material You system theme and palette generator for Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Denxrc/termonet/ci.yml?branch=master&label=CI&logo=githubactions&logoColor=white)](https://github.com/Denxrc/termonet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.4.0-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
+[![Release](https://img.shields.io/badge/release-v2.4.1-blue?logo=github&logoColor=white)](https://github.com/Denxrc/termonet/releases)
 [![Rust](https://img.shields.io/badge/rust-1.97%2B-orange?logo=rust&logoColor=white)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/linux-wayland_%7C_x11-blueviolet?logo=linux&logoColor=white)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -36,7 +36,7 @@
 Download the prebuilt static Linux archive (`x86_64` or `aarch64`, zero `glibc` version lock-in, built with all 8 default features enabled), verify `SHA256SUMS.txt`, and install to `~/.local/bin`:
 
 ```bash
-VERSION="v2.4.0" ARCH="$(uname -m)"
+VERSION="v2.4.1" ARCH="$(uname -m)"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/termonet-${VERSION}-linux-${ARCH}.tar.gz"
 curl -LO "https://github.com/Denxrc/termonet/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
@@ -86,7 +86,7 @@ cargo build --release --locked --no-default-features --features "tui,wayland"
 ### First Launch
 
 ```bash
-termonet --version       # termonet 2.4.0 (+tui +registry +images +video +wallpaper +wayland +x11 +de)
+termonet --version       # termonet 2.4.1 (+tui +registry +images +video +wallpaper +wayland +x11 +de)
 termonet                 # Launch interactive TUI (opens onboarding wizard on first run)
 termonet --apply         # Headless: apply theme from active wallpaper and exit
 termonet --toggle-theme  # Instantly toggle dark/light theme (< 5 ms from cache)
@@ -114,7 +114,7 @@ cargo test --locked --no-default-features --features "wayland,video"
 
 ## ▸ Design & Capabilities
 
-| Pillar | Implementation (`v2.4.0`) |
+| Pillar | Implementation (`v2.4.1`) |
 | :--- | :--- |
 | **Material You Core** | `material-colors` with 9 Material 3 variants (`content`..`fruit-salad`), continuous contrast (`-1.0..=1.0`), 19 MD3 semantic roles + contrast/monochrome-aware light/dark ANSI 16 palettes via HCT. |
 | **Dual-Mode Presets** | 13 built-in dual-mode presets (`catppuccin`, `dracula`, `everforest`, `gruvbox`, `kanagawa`, `midnight-spark`, `nord`, `one-dark`, `rose-pine`, `solarized`, `spruce-gold`, `tokyo-night`, `winter-frost`) plus custom partial-override TOML presets in `~/.config/termonet/presets/*.toml`. |
@@ -544,7 +544,7 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 
 ## ▸ Roadmap
 
-Released versions (`v0.1.0` – `v2.4.0`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
+Released versions (`v0.1.0` – `v2.4.1`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
 - [ ] **v3.0+ — Desktop Ecosystem & Bold Ideas**
   - [ ] XDG Desktop Portal synchronization (`org.freedesktop.appearance.color-scheme`) via D-Bus
