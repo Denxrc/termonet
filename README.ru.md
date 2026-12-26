@@ -54,7 +54,7 @@ cargo build --release --locked
 install -Dm755 target/release/termonet ~/.local/bin/termonet
 ```
 
-Все опциональные подсистемы можно включать и отключать при компиляции через Cargo `[features]` (без нарушения совместимости `config.toml` Schema v6):
+Все опциональные подсистемы можно включать и отключать при компиляции через Cargo `[features]` (без нарушения совместимости `config.toml` Schema v7):
 
 | Флаг | По умолчанию | Транзитивные / опциональные зависимости | Включаемая функциональность |
 | :--- | :---: | :--- | :--- |
@@ -118,13 +118,13 @@ cargo test --locked --no-default-features --features "wayland,video"
 | :--- | :--- |
 | **Ядро Material You** | `material-colors` с 9 вариантами Material 3 (`content`..`fruit-salad`), непрерывным контрастом (`-1.0..=1.0`), 19 семантическими ролями MD3 и светлой/тёмной ANSI 16 палитрами с учётом контраста и монохрома через HCT. |
 | **Двухрежимные пресеты** | 13 встроенных двухрежимных пресетов (`catppuccin`, `dracula`, `everforest`, `gruvbox`, `kanagawa`, `midnight-spark`, `nord`, `one-dark`, `rose-pine`, `solarized`, `spruce-gold`, `tokyo-night`, `winter-frost`) и свои TOML-пресеты с частичным переопределением в `~/.config/termonet/presets/*.toml`. |
-| **Быстрая обработка** | Сжатие в памяти до 128×128 (`image`), извлечение первого кадра GIF/WebP, квантование Celebi и zero-alloc сериализация HEX/RGB. |
+| **Быстрая обработка фото и видео** | Сжатие растра в памяти до 128×128 (`image`), извлечение первого кадра GIF/WebP, прямой YUV-даунсемплинг для pure-Rust видеообоев (без промежуточной аллокации 4K RGB), квантование Celebi и zero-alloc сериализация HEX/RGB. |
 | **Внешний реестр шаблонов** | Чистый бинарник без вшитых конфигов; официальный [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + свои `repos/*.toml` поверх `ureq`/`rustls`, проверка SHA-256 и еженедельное автообновление. |
-| **Адаптивный TUI v2 и атмосфера** | 4-вкладочный интерфейс на `ratatui` (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) со скруглёнными карточками `BorderType::Rounded`, расширяемой праздничной атмосферой шапки (`15 дек – 15 янв` новогодний снег и гирлянда с нулевой нагрузкой CPU вне сезона, переопределение через `TERMONET_HOLIDAY`), live-preview пикерами `Source`/`Variant` (откат по `Esc`, сезонная секция пресетов), перебором топ-5 seed-кандидатов обоев, мокапом терминала/кода/UI + аудитом контраста WCAG 2.1 (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), карточкой деталей приложений (`x` для хука), компактными настройками `s`/`F2` и мастером первого запуска, справкой `?` и локализацией `RU`/`EN`. |
-| **Поиск обоев везде** | Параллельный опрос (`std::thread::scope`) для Wayland (`awww`, `swww`, `hyprpaper` сокет/конфиг, `wpaperd`, `swaybg` `/proc`, `mpvpaper` `/proc` + IPC/`fd`), GNOME, KDE Plasma, X11 (`feh`, `nitrogen`) и универсальное разрешение относительных/`~` путей. |
+| **Адаптивный TUI v2 и атмосфера** | 4-вкладочный интерфейс на `ratatui` (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) со стилями поверхностей `Expressive` / `Classic` (`tui_style`), скруглёнными карточками `BorderType::Rounded`, расширяемой праздничной атмосферой шапки (`15 дек – 15 янв` новогодний снег и гирлянда с нулевой нагрузкой CPU вне сезона, переопределение через `TERMONET_HOLIDAY`), live-preview пикерами `Source`/`Variant` (откат по `Esc`, сезонная секция пресетов), модалкой ручного ввода контраста (`ContrastInput`), перебором топ-5 seed-кандидатов обоев, мокапом терминала/кода/UI + аудитом контраста WCAG 2.1 (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), карточкой деталей приложений (`x` для хука), 8-строчным окном системных настроек `s`/`F2` (+ запуск мастера), справкой `F1 / ?` и локализацией `RU`/`EN`. |
+| **Поиск обоев везде** | Параллельный опрос (`std::thread::scope`) с унифицированной маршрутизацией через `WallpaperProvider` и однопроходным сканированием `/proc` для `swaybg` + `mpvpaper`: Wayland (`awww`, `swww`, `hyprpaper` сокет/конфиг, `wpaperd`, `swaybg`, `mpvpaper`), GNOME, KDE Plasma, X11 (`feh`, `nitrogen`) и универсальное разрешение относительных/`~` путей. |
 | **Безопасные шаблоны** | Встроенный MiniJinja с многофайловыми правилами `[[files]]`, изолированными маркерами (`>>> termonet colors >>>`), структурными патчами `ini`/`json` (JSONC с сохранением комментариев через `serde_json`)/`marker_block` в `[[patches]]`, заменой импортов Pywal и вечным бэкапом `.original`. |
 | **Симлинки и кэш состояния** | `safe_write()` сохраняет симлинки и права доступа, пропускает лишние перезаписи, а `state.toml` исключает холостые срабатывания (`< 5 мс` на `--toggle-theme`). |
-| **Модульные feature-флаги** | 8 compile-time флагов Cargo (`tui`, `registry`, `images`, `video`, `wallpaper`, `wayland`, `x11`, `de`), отображаемых в `--version` (`+`/`-`) при сохранении инварианта схемы `config.toml` v6 во всех сборках (движок палитр, реестр праздников и пресеты работают даже при `--no-default-features`). |
+| **Модульные feature-флаги** | 8 compile-time флагов Cargo (`tui`, `registry`, `images`, `video`, `wallpaper`, `wayland`, `x11`, `de`), отображаемых в `--version` (`+`/`-`) при сохранении инварианта схемы `config.toml` v7 во всех сборках (движок палитр, реестр праздников и пресеты работают даже при `--no-default-features`). |
 
 ---
 
@@ -135,7 +135,7 @@ cargo test --locked --no-default-features --features "wayland,video"
         │
         ▼
 ┌─────────────────────────────────────────────┐
-│  Ядро Termonet (src/core · src/wallpaper)   │  Чистый Rust · Без root · ~10 МБ
+│  Ядро Termonet (src/core · src/wallpaper)   │  Чистый Rust · Без root · ~11 МБ
 │  · Параллельные провайдеры и санитайзер     │
 │  · 128x128 -> Celebi -> MD3 Variant/Contrast│
 │  · Встроенные и локальные 2-режимные пресеты│
@@ -157,17 +157,17 @@ cargo test --locked --no-default-features --features "wayland,video"
 
 ```text
 termonet/
-├── Cargo.toml                  # Манифест (Edition 2024, MSRV 1.97, 8 feature-флагов Cargo, Thin LTO, strip = true, panic = "abort")
+├── Cargo.toml                  # Манифест (Edition 2024, MSRV 1.97, 8 feature-флагов Cargo, Thin LTO, strip = true, panic = "unwind")
 └── src/
     ├── main.rs                 # Точка входа, маршрутизация CLI/реестра/TUI и недельная проверка обновлений
     ├── lib.rs & error.rs       # Корень крейта, feature-gated экспорты модулей и TermonetError (thiserror)
     ├── cli/                    # Строгий парсер CLI, справка/--version, headless-режим и команды реестра
-    ├── config/                 # Пути XDG (presets/, repos/), config.toml (Schema v6), детектор темы, state.toml
+    ├── config/                 # Пути XDG (presets/, repos/), config.toml (Schema v7), детектор темы, state.toml
     ├── core/                   # Обработка фото/видео ("images", "video"), реестр праздников, RgbColor, MD3 + ANSI 16, 13 пресетов
     ├── registry/               # Клиент реестра (флаг "registry"; типы каталога доступны также для "tui")
     ├── wallpaper/              # Трейт WallpaperProvider, бэкенды Wayland/DE/X11 (флаги "wallpaper", "wayland", "x11", "de")
     ├── template/               # Движок MiniJinja (SemiStrict), safe_write(), политика путей/хуков, маркеры и INI/JSON-патчинг
-    ├── process.rs              # Ограниченный запуск команд (таймаут 5с, процесс-группа SIGKILL, пул на 16 потоков)
+    ├── process.rs              # Ограниченный запуск команд (таймауты 1.5–2 с, процесс-группа SIGKILL, пул на 16 потоков)
     ├── tui/                    # Событийный цикл Ratatui, TerminalGuard с panic-hook, неблокирующий mpsc-воркер реестра
     └── i18n/                   # Словари локализации (русский и английский языки)
 ```
@@ -238,7 +238,7 @@ termonet --debug-wallpaper              # Вывести диагностиче�
   -y, --yes                Подтверждать установку/удаление без интерактивного запроса
 
 Общие параметры:
-  -w, --wallpaper <ПУТЬ>   Путь к изображению обоев (PNG, JPG, GIF, WebP)
+  -w, --wallpaper <ПУТЬ>   Путь к изображению или видео обоев (PNG, JPG, GIF, WebP, MP4/MKV/WebM/MOV/M4V)
   -i, --wizard, --init     Запустить мастер начальной настройки
       --no-backup          Отключить создание резервных копий (.bak, .original)
       --backup             Включить создание резервных копий (.bak, .original)
@@ -246,19 +246,19 @@ termonet --debug-wallpaper              # Вывести диагностиче�
   -V, --version            Показать версию программы
   -h, --help               Показать справочную информацию
 
-TUI Controls:
-  Left / Right (h / l)     Switch between tabs (1. Theme .. 4. Apply)
-  1, 2, 3, 4               Jump directly to Theme / Preview / Apps / Apply
-  Up / Down (k / j)        Navigate controls, apps, pickers, or summary
-  Enter / Space            Activate option, toggle app, or install [↓] app
-  Tab                      Toggle WCAG 2.1 Contrast / 16 ANSI table (in Preview)
-  x                        Toggle reload hook for selected app (in Apps)
-  u                        Sync repositories and update installed rules (in Apps)
-  d / Delete               Remove downloaded registry program files (in Apps)
-  r                        Auto-detect wallpaper from active daemon (in Theme)
-  s / F2                   Open compact System Settings modal
-  ?                        Show keyboard shortcuts help overlay
-  q / Esc                  Close modal or quit
+Управление в TUI:
+  ← / → (h / l)            Переключение между вкладками (1. Тема .. 4. Применить)
+  1, 2, 3, 4               Прямой переход к Тема / Предпросмотр / Приложения / Применить
+  ↑ / ↓ (k / j)            Навигация по контролам, приложениям, пикерам или сводке
+  Enter / Пробел           Активировать пункт, переключить или установить [↓] приложение
+  Tab                      Переключить контраст WCAG 2.1 / таблицу 16 ANSI (Предпросмотр)
+  x                        Переключить хук перезапуска для выбранного приложения (Приложения)
+  u                        Синхронизировать репозитории и обновить правила (Приложения)
+  d / Delete               Удалить скачанные файлы программы из реестра (Приложения)
+  r                        Автоопределить обои из активного демона (Тема)
+  s / F2                   Открыть компактное окно системных настроек
+  F1 / ?                   Показать справку по горячим клавишам
+  q / Esc                  Закрыть модальное окно или выйти
 ```
 
 </details>
@@ -275,8 +275,9 @@ TUI Controls:
 
 **Модальные окна и Live Preview**:
 - **`SourcePicker` и `VariantPicker`**: открываются из строк `Источник` и `Вариант` на вкладке `1. Тема`. Перемещение `↑`/`↓` мгновенно показывает превью в интерфейсе; `Enter` сохраняет в `config.toml`; `Esc` откатывает состояние без единой записи на диск.
-- **Компактные системные настройки (`s` / `F2`) vs мастер первого запуска**: `s` / `F2` открывает 7-строчное окно системных настроек без дублирования контролов темы (Язык, Шрифт шапки, Праздничный режим, Дисплейный сервер, Бэкенд обоев, Бэкапы, Автообновление правил) и пункт `Запустить мастер первичной настройки…`.
-- **Справка (`?`)**: выводит полную шпаргалку клавиш поверх текущего экрана.
+- **`ContrastInput`**: открывается из строки `Контраст` на вкладке `1. Тема` для ручного ввода значения в диапазоне `[-1.0, 1.0]` с валидацией и откатом без потерь по `Esc`.
+- **Компактные системные настройки (`s` / `F2`) vs мастер первого запуска**: `s` / `F2` открывает 8-строчное окно системных настроек без дублирования контролов темы (`Язык`, `Стиль TUI` (`Expressive`/`Classic`), `Шрифт шапки`, `Праздничный режим`, `Дисплейный сервер`, `Бэкенд обоев`, `Бэкапы`, `Автообновление правил`) и 9-ю строку `Запустить мастер первичной настройки…`.
+- **Справка (`F1` / `?`)**: выводит полную шпаргалку клавиш поверх текущего экрана.
 
 | Клавиша | Действие |
 | :--- | :--- |
@@ -291,7 +292,7 @@ TUI Controls:
 | `d` / `Delete` | Удалить скачанные файлы программы из реестра (на `3. Приложения`) |
 | `r` | Автоопределить обои из активного демона (на `1. Тема`) |
 | `s` / `F2` | Открыть компактное окно системных настроек |
-| `?` | Показать окно справки по горячим клавишам |
+| `F1` / `?` | Показать окно справки по горячим клавишам |
 | `q` / `Esc` / `Ctrl+C` | Закрыть модальное окно (с откатом live-preview) или выйти из Termonet |
 
 </details>
@@ -362,11 +363,12 @@ systemctl --user enable --now termonet.timer
 
 ## ▸ Конфигурация, репозитории и свои шаблоны
 
-Конфигурация с подробными комментариями хранится в `~/.config/termonet/config.toml` (схема v6; пропущенные ключи подставляются по умолчанию, а минимальные конфиги без автозаголовка не перезаписываются), пользовательские пресеты — в `~/.config/termonet/presets/*.toml`, источники шаблонов — в `~/.config/termonet/repos/*.toml`, а манифест установленных программ и кэш индексов — в `~/.local/state/termonet/installed.toml` и `~/.local/state/termonet/registry_cache/`:
+Конфигурация с подробными комментариями хранится в `~/.config/termonet/config.toml` (схема v7; пропущенные ключи подставляются по умолчанию, а минимальные конфиги без автозаголовка не перезаписываются), пользовательские пресеты — в `~/.config/termonet/presets/*.toml`, источники шаблонов — в `~/.config/termonet/repos/*.toml`, а манифест установленных программ и кэш индексов — в `~/.local/state/termonet/installed.toml` и `~/.local/state/termonet/registry_cache/`:
 
 ```toml
 language = "ru"              # "ru" | "en"
 tui_theme = "dark"           # "dark" | "light" | "system"
+tui_style = "expressive"     # "expressive" | "classic"
 font_mode = "pixel"          # "pixel" | "standard"
 holiday_mode = "auto"        # "auto" | "off" | "new-year" (переопределение: TERMONET_HOLIDAY)
 display_server = "wayland"   # "wayland" | "x11"
@@ -380,17 +382,18 @@ create_backups = false
 ```
 
 <details>
-<summary>Полная комментированная схема config.toml (Schema v6), свои пресеты и репозитории</summary>
+<summary>Полная комментированная схема config.toml (Schema v7), свои пресеты и репозитории</summary>
 
 ```toml
 # ==============================================================================
 # Termonet Configuration
 # Путь: ~/.config/termonet/config.toml
-# Schema Version: 6
+# Schema Version: 7
 # ==============================================================================
 
 language = "ru"
 tui_theme = "dark"
+tui_style = "expressive"
 font_mode = "pixel"
 holiday_mode = "auto"
 display_server = "wayland"
@@ -543,15 +546,6 @@ enabled = true
 
 История вышедших релизов (`v0.1.0` – `v2.4.0`) и подробные списки изменений доступны в [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
-- [x] **v2.0 — Продвинутая колористика, пресеты и визуальный контроль**
-  - [x] Расширенные многофайловые правила (`[[files]]`), контекст `is_dark`/`mode`, структурные патчи `ini` / `json` (JSONC) / `marker_block` в `[[patches]]` и Registry v2 `extra_templates`
-  - [x] Выбор варианта генерации Material 3 (все 9 вариантов: `content`..`fruit-salad`) и непрерывная настройка контрастности (`-1.0..=1.0`) через Schema v4 конфиг, `--variant`, `--contrast` и `--save`
-  - [x] Встроенные двухрежимные пресеты (13 тем, включая праздничные `winter-frost`, `spruce-gold`, `midnight-spark`), расширяемый реестр праздников (`holiday_mode`, `TERMONET_HOLIDAY`), праздничная шапка TUI и локальные `~/.config/termonet/presets/*.toml` с частичным переопределением через `--preset <name|none>` и `--list-presets`
-  - [x] Интерактивный TUI v2 (`Тема`, `Предпросмотр`, `Приложения`, `Применить`) с live-preview пикерами движка/пресетов, выбором из топ-5 seed-кандидатов обоев, мокапом терминала/кода/UI с аудитом контрастности WCAG 2.1, компактными настройками `s`/`F2` и справкой `?`
-- [x] **v2.3 — `mpvpaper` и pure-Rust видеообои**
-  - [x] Бэкенд Wayland `mpvpaper` (скан `/proc`, перестановка флагов GNU `getopt_long`, разбор `-o`, JSON-IPC с `request_id`, откат к `/proc/<pid>/fd` для папок/плейлистов, фильтрация сетевых URI)
-  - [x] Опциональная pure-Rust фича Cargo `video` (включена по умолчанию): декодирование первого кадра `MP4`, `M4V`, `MOV`, `MKV`, `WebM` (`H.264`, `H.265/HEVC`, `VP9`, `AV1`) без внешних бинарников (`ffmpeg`/`mpv`)
-  - [x] Универсальное разрешение относительных/`~` путей (`cwd` и `/proc/<pid>/cwd`), схема конфига v6 (миграция `v1..v5 -> v6`) и CI-проверки MSRV `1.97` / musl
 - [ ] **v3.0+ — Системная экосистема и смелые идеи**
   - [ ] Синхронизация с XDG Desktop Portal (`org.freedesktop.appearance.color-scheme`) через D-Bus
   - [ ] Независимые профили тем для разных мониторов при разных обоях

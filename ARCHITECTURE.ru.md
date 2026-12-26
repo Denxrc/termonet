@@ -44,7 +44,7 @@
 
 1. **Отсутствие зависимостей от интерпретаторов в рантайме**:
    - Написано полностью на Rust (Edition 2024).
-   - Сборка в `release` с Thin LTO, `opt-level = 3` и `strip = true` дает автономный бинарник без зависимостей от Python или Node.js; внешние системные утилиты (`gsettings`, `dbus-send`, `sh -c` для пользовательских хуков или CLI композиторов) вызываются только при опросе рабочего стола или перезагрузке тем.
+   - Сборка в `release` с Thin LTO, `opt-level = 3`, `strip = true` и `panic = "unwind"` (чтобы `catch_unwind` защищал от паник стороннего декодера `rusty_vp9`) дает автономный бинарник (~11 МБ) без зависимостей от Python или Node.js; внешние системные утилиты (`gsettings`, `dbus-send`, `sh -c` для пользовательских хуков или CLI композиторов) вызываются только при опросе рабочего стола или перезагрузке тем.
 2. **Безопасное и неразрушающее изменение файлов**:
    - **Неизменяемый эталонный бэкап**: при `create_backups = true` в `config.toml` перед первым изменением пользовательского конфига создается снимок `<filename>.original` (который никогда не перезаписывается).
    - **Изолированные блоки маркеров**: инъекции импортов строго ограничены комментариями-маркерами с учетом языка (`>>> termonet colors >>> ... <<< termonet colors <<<`). Всё содержимое за их пределами остается нетронутым.
@@ -66,8 +66,8 @@
 src/
 ├── main.rs                   # Точка входа бинарника, диспетчер CLI/реестра/TUI и недельный цикл
 ├── lib.rs                    # Корень библиотеки, feature-gated реэкспорты модулей, Result / TermonetError
-├── error.rs                  # Типизированный enum ошибок (TermonetError; вариант Image за флагом `images`)
-├── process.rs                # Ограниченный запуск команд (таймаут 5с, процесс-группа SIGKILL, пул на 16 потоков)
+├── error.rs                  # Типизированный enum ошибок (TermonetError; варианты Image/Video за флагами `images`/`video`)
+├── process.rs                # Ограниченный запуск команд (таймауты 1.5–2 с, процесс-группа SIGKILL, пул на 16 потоков)
 ├── cli/                      # Автономное CLI-применение, строгий парсер и команды реестра (компилируется всегда)
 │   ├── mod.rs                # Исполнитель headless-режима (run_cli_mode) и CliArgs (учёт флагов images/wallpaper)
 │   ├── parser.rs             # Строгий парсер CLI-флагов, проверка feature-флагов и валидация режима
@@ -78,9 +78,9 @@ src/
 │   ├── mod.rs                # Публичные реэкспорты конфигурации
 │   ├── paths.rs              # AppPaths: XDG-директории (presets/, repos/, registry_cache/, installed.toml) и ~
 │   ├── paths_test.rs         # Модульные тесты XDG-путей и разворота `~`
-│   ├── settings/             # Схема AppConfig (v6), validate(), миграции v1..v5 -> v6 и детектор темной темы
+│   ├── settings/             # Схема AppConfig (v7), validate(), миграции v1..v6 -> v7 и детектор темной темы
 │   │   ├── mod.rs            # Типы настроек, validate(), детектор темной темы, save/load
-│   │   ├── toml.rs           # Комментированный TOML-сериализатор Schema v6
+│   │   ├── toml.rs           # Комментированный TOML-сериализатор Schema v7
 │   │   └── mod_test.rs       # Модульные тесты схемы настроек и миграций
 │   ├── state.rs              # Персистентный кэш AppStateCache (~/.local/state/termonet/state.toml; CacheSource::Preset и last_seed_candidates)
 │   └── state_test.rs         # Модульные тесты кэша состояния
@@ -99,11 +99,11 @@ src/
 │   └── presets_test.rs       # Тесты встроенных и локальных пресетов, алиасов и валидации имён
 ├── registry/                 # [any(feature = "registry", feature = "tui")] Внешний реестр шаблонов
 │   ├── mod.rs                # [feature = "registry"] RegistryService, RegistryOps, 7-дневное автообновление
-│   ├── repos.rs              # Управление репозиториями и индексация каталогов (index.toml)
+│   ├── repos.rs              # Управление репозиториями и индексация каталогов (registry.toml)
 │   ├── catalog.rs            # Слияние каталогов и фильтрация установленных/доступных шаблонов
 │   ├── install.rs            # Пайплайн установки v2 (extra_templates, владение файлами, транзакционный откат)
 │   ├── update.rs             # Проверка обновлений, недельное автообновление и многофайловое удаление с откатом
-│   ├── storage.rs            # [feature = "registry"] Работа с `installed.toml` под `flock` и миграция v1.5
+│   ├── storage.rs            # [feature = "registry"] Работа с `installed.toml` под `flock` (общий acquire_advisory_lock_with_timeout)
 │   ├── client.rs             # [feature = "registry"] Трейт RegistryTransport и HTTPS-клиент (ureq + rustls)
 │   ├── client_test.rs        # Тесты HTTPS-транспорта и разбора ответов реестра
 │   ├── types.rs              # CatalogEntry/CatalogStatus (registry|tui); манифесты v1/v2, extra_templates и sha2 (registry)
@@ -141,7 +141,7 @@ src/
 │       ├── preview.rs        # Шаг 2 (`2. Предпросмотр`): мокап терминала/кода/UI + аудит контраста WCAG 2.1 / таблица 16 ANSI (`Tab`)
 │       ├── programs.rs       # Шаг 3 (`3. Приложения`): чистый список локальных/установленных/реестровых программ + карточка деталей (`[[files]]`/`[[patches]]`, `x` для хука)
 │       ├── apply.rs          # Шаг 4 (`4. Применить`): сводка активной темы, вложенные `extra_targets` и статус выполнения
-│       ├── modals.rs         # Глобальный рендерер стека `ActiveModal` (`SourcePicker`, `VariantPicker`, `Settings`, `WallpaperInput`, `Confirm`, `Help`)
+│       ├── modals.rs         # Глобальный рендерер стека `ActiveModal` (`SourcePicker`, `VariantPicker`, `ContrastInput`, `Settings`, `WallpaperInput`, `Confirm`, `Help`)
 │       └── wizard/           # Мастер первичной настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
 └── i18n/                     # Интернационализация и словари локализации
     ├── mod.rs                # Диспетчер get_translations
@@ -155,8 +155,8 @@ src/
 | :--- | :--- | :--- |
 | `src/main.rs` | Точка входа бинарника, маршрутизация CLI/реестра/TUI, недельный цикл | `main()`, `should_run_weekly_auto_update()` |
 | `src/lib.rs` | Корень крейта, реэкспорт модулей и типов ошибок | `Result<T>`, `TermonetError` |
-| `src/error.rs` | Типизированные ошибки ввода-вывода, изображений, TOML, шаблонов, реестра и IPC | `enum TermonetError` (`Io`, `Image`, `TomlDe`, `TomlSer`, `Template`, `WallpaperNotFound`, `Config`, `Registry`) |
-| `src/process.rs` | Ограниченный запуск команд (`5с` таймаут, `SIGKILL` группы процессов) и пул хуков | `run_command_with_timeout()`, фоновый запуск хуков |
+| `src/error.rs` | Типизированные ошибки ввода-вывода, изображений, видео, TOML, шаблонов, реестра и IPC | `enum TermonetError` (`Io`, `Image`, `Video`, `TomlDe`, `TomlSer`, `Template`, `WallpaperNotFound`, `Config`, `Registry`) |
+| `src/process.rs` | Ограниченный запуск команд (таймауты `1.5–2 с`, `SIGKILL` группы процессов) и пул хуков | `run_command_with_timeout()`, `run_shell_in_process_group()`, `spawn_shell_detached_bounded()` |
 | `src/cli/mod.rs` | Автономная оркестрация (`--apply`, `--toggle-theme`, `--theme`, `-c/--color`, `--preset`, `--save`, `--list-presets`) | `struct CliArgs`, `struct CliRunContext`, `enum PresetArg`, `run_cli_mode()`, `run_cli_mode_with_options()`, `handle_list_presets()` |
 | `src/cli/parser.rs` | Строгая проверка CLI-флагов, 4-категорийная матрица конфликтов и feature-проверки | `parse_cli_args()`, `enum CliAction` (`ListPresets`, `Run`, ...) |
 | `src/cli/help.rs` | Форматирование справочных текстов `--help` и `--version` (EN/RU) | `format_version_string()`, `format_help_string()`, `print_help()` |
@@ -165,7 +165,7 @@ src/
 | `src/config/mod.rs` | Реэкспорты модуля конфигурации (`AppPaths`, `AppConfig`, enum-ы) | Реэкспорты модуля |
 | `src/config/paths.rs` | Канонические директории XDG (`~/.config/termonet/`, `~/.local/state/termonet/`) и `~` | `struct AppPaths`, `presets_dir()`, `repos_dir()`, `registry_cache_dir()`, `installed_file()`, `expand_tilde()` |
 | `src/config/settings/mod.rs` | Схема настроек (`v7`), `validate()`, миграции v1..v6 -> v7, `tui_style`, `holiday_mode`, `auto_update_rules`, детектор темной темы | `struct AppConfig` (`tui_style`, `holiday_mode`, `scheme_variant`, `contrast_level`, `preset`, ...), `Language`, `TuiTheme`, `TuiStyle`, `FontMode`, `DisplayServer`, `WallpaperBackend` |
-| `src/config/settings/toml.rs` | Сериализатор комментированного `config.toml` (Schema v6) | `to_commented_toml()` |
+| `src/config/settings/toml.rs` | Сериализатор комментированного `config.toml` (Schema v7) | `to_commented_toml()` |
 | `src/core/mod.rs` | Реэкспорты доменного ядра (`GeneratedPalette`, `HolidayId`, `HolidayMode`, `PaletteOptions`, `SchemeVariant`, `MaterialScheme`, `RgbColor`, `presets`) | Реэкспорты модуля |
 | `src/core/holiday.rs` | Безусловный декларативный реестр праздников (`HOLIDAY_SPECS`), кросс-годовой `DateRange`, `libc::localtime_r`, `TERMONET_HOLIDAY` | `enum HolidayId`, `enum HolidayMode`, `struct HolidaySpec`, `resolve_active_holiday()`, `active_holiday()` |
 | `src/core/image.rs` | Загрузка изображений, извлечение первого кадра GIF/WebP, сжатие | `load_and_preprocess_image()`, `to_material_pixels()`, `EXTRACTION_SIZE = 128` |
@@ -174,7 +174,7 @@ src/
 | `src/core/presets.rs` | 13 встроенных двухрежимных пресетов (с опциональным тегом `holiday`), загрузчик `~/.config/termonet/presets/*.toml` (`deny_unknown_fields`), FNV-1a отпечатки | `struct PresetInfo`, `struct ResolvedPreset`, `resolve_preset_from()`, `list_presets_from()`, `validate_preset_name()` |
 | `src/registry/mod.rs` | Координатор реестра, 7-дневное автообновление и реэкспорты операций | `struct RegistryService`, `trait RegistryOps` |
 | `src/registry/{repos,catalog,install,update}.rs` | Репозитории, каталог, установка v2 (`extra_templates`, кросс-пакетное владение, откат), удаление | `prepare_install()`, `commit_install()`, `remove_program()` |
-| `src/registry/storage.rs` | Работа с `installed.toml` под блокировкой `flock` и миграция v1.5.2 | Блокируемое чтение/запись манифестов |
+| `src/registry/storage.rs` | Работа с `installed.toml` под блокировкой `flock` (через `acquire_advisory_lock_with_timeout`) | Блокируемое чтение/запись манифестов |
 | `src/registry/client.rs` | Ограниченный HTTPS-клиент (`ureq` + `rustls`), таймауты, лимиты размера | `trait RegistryTransport`, `struct HttpTransport`, `MAX_MANIFEST_BYTES`, `MAX_ASSET_BYTES` |
 | `src/registry/types.rs` | Схемы реестра (v1/v2), `extra_templates`, санитайзеры ID/путей, semver, SHA-256 | `RepoConfig`, `RegistryManifest`, `RegistryTemplateAsset`, `InstalledTemplateAsset`, `PreviewFileTarget`, `PreviewPatchTarget` |
 | `src/wallpaper/mod.rs` | Определение пути к обоям с учетом бэкенда и мультимониторной политики | `get_current_wallpaper()`, `get_wallpaper_monitors()`, `query_auto_monitors()` |
@@ -184,10 +184,10 @@ src/
 | `src/wallpaper/wayland/mod.rs` | Интеграции `awww`/`swww`, `hyprpaper` (UNIX-сокет + конфиг), `mpvpaper`, `swaybg`, `wpaperd` | `query_awww_or_swww()`, `query_hyprpaper()`, `query_mpvpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Интеграции GNOME (`gsettings`) и KDE Plasma (парсер `appletsrc` и пакетов тем) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Реэкспорты модуля шаблонов | Реэкспорты модуля |
-| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `PaletteContextObject` в `views.rs` с `is_dark`/`mode`, `mod_test.rs`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string()` |
-| `src/template/backup.rs` | Защита конфигов: вечный `.original`, временный `.bak`, атомарная запись | `ensure_master_backup()`, `create_safety_backup()`, `safe_write()` |
+| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `PaletteContextObject` в `views.rs` с `is_dark`/`mode`, `mod_test.rs`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string_with_context()` |
+| `src/template/backup.rs` | Защита конфигов: атомарный вечный `.original`, временный `.bak`, общий advisory lock, атомарная запись | `ensure_master_backup()`, `create_safety_backup()`, `acquire_advisory_lock_with_timeout()`, `safe_write()` |
 | `src/template/rules/` | Схема правил (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`) | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
-| `src/template/rules/safety.rs` | Контекст проверки путей, блокировка опасных `reload_cmd` и классификация хуков | `PathSafetyContext`, `check_target_path_safety()`, `classify_reload_cmd()` |
+| `src/template/rules/safety.rs` | Контекст проверки путей, блокировка опасных `reload_cmd` (разбор обёрток Linux) и классификация хуков | `PathSafetyContext::check_target_path()`, `classify_reload_cmd()` |
 | `src/tui/mod.rs` | Драйвер цикла событий TUI v2 (с условным 160 мс тиком анимации праздника), глобальная 1-строчная панель статуса/уведомлений, 80-col width-budgeted футер и модалки (`mod_test.rs` рядом) | `run_tui()`, `render_status_bar()`, `render_footer()` |
 | `src/tui/atmosphere.rs` | Zero-idle-CPU движок праздничной атмосферы TUI (снег в полях баннера, гирлянда, компактные акценты, бейдж) | `struct AtmosphereState`, `struct AtmosphereColors`, `render_pixel_header_atmosphere()`, `render_header_separator()` |
 | `src/tui/terminal.rs` | RAII-обертка для безопасного входа/выхода из raw mode и alternate screen | `struct TerminalGuard`, `struct TuiTerminal` |
@@ -360,17 +360,18 @@ flowchart TD
   - `Step::Apply (3)` (`src/tui/views/apply.rs`): сводка активной темы (источник, режим, вариант/контраст, список файлов с вложенными `extra_targets` и активные хуки). Нажатие `Enter` записывает палитры/импорты на диск, обновляет `state.toml` (включая `last_seed_candidates`) и запускает хуки в отвязанных фоновых потоках (`spawn_reload_hook_detached()`).
 - **Глобальный стек модальных окон `ActiveModal` (`src/tui/views/modals.rs`)**: рендерится глобально поверх **и основных вкладок, и мастера первого запуска** (`views::render_active_modal(frame, total_area, &state)`):
   - `ActiveModal::SourcePicker(SourcePickerState)` и `ActiveModal::VariantPicker(VariantPickerState)`: при открытии снимают снимок `PalettePreviewSnapshot`. Навигация `↑`/`↓` (`k`/`j`) мгновенно обновляет превью интерфейса; `Enter` сохраняет выбор в `config.toml`; `Esc` восстанавливает `PalettePreviewSnapshot` **без единой записи на диск**.
-  - `ActiveModal::Settings(SettingsModalState)` (`s` / `F2`, `src/tui/app/settings_modal.rs`): компактная модалка недублируемых системных настроек (7 настроек с индексами `0..=6`: `Язык`, `Шрифт шапки`, `Праздничный режим`, `Дисплейный сервер`, `Бэкенд обоев`, `Бэкапы`, `Автообновление правил`) + 8-я строка (индекс 7: `Запустить мастер первичной настройки…`) для вызова полного мастера.
+  - `ActiveModal::ContrastInput(ContrastInputState)`: открывается из строки `Контраст` на вкладке `1. Тема` для ручного ввода значения в `[-1.0, 1.0]` с живой валидацией и откатом `PalettePreviewSnapshot` по `Esc`.
+  - `ActiveModal::Settings(SettingsModalState)` (`s` / `F2`, `src/tui/app/settings_modal.rs`): компактная модалка недублируемых системных настроек (8 настроек с индексами `0..=7`: `Язык`, `Стиль TUI` (`Expressive`/`Classic`), `Шрифт шапки`, `Праздничный режим`, `Дисплейный сервер`, `Бэкенд обоев`, `Бэкапы`, `Автообновление правил`) + 9-я строка (индекс `8`: `Запустить мастер первичной настройки…`) для вызова полного мастера.
   - `ActiveModal::WallpaperInput(WallpaperInputState)`: ввод пути к обоям или HEX-цвета (`#385e72`, `0x...`, `abc`).
   - `ActiveModal::Confirm(ConfirmModalState)`: модалка подтверждения установки/обновления/удаления пакетов реестра (работает поверх `Step::Apps` и `WizardStep::Finish`; для жёлтых хуков фокус по умолчанию на «Отмена»).
-  - `ActiveModal::Help` (`?`): справочное окно всех горячих клавиш.
+  - `ActiveModal::Help` (`F1` / `?`): справочное окно всех горячих клавиш.
 - **Глобальный хром (`src/tui/mod.rs`)**:
-  - **1-строчная панель статуса / уведомлений (`render_status_bar`)**: динамически занимает 1 строку сразу под шапкой при наличии `status_message` или `registry_notice` (`✔` статус, `✗` ошибка, `⚠` уведомление реестра).
+  - **1-строчная панель статуса / уведомлений (`render_status_bar`)**: динамически занимает 1 строку сразу под шапкой при наличии `status_message` или `registry_notice` (`●` статус, `✕` ошибка, `▲` уведомление реестра в стиле `Expressive`; `[ok]`, `[!]`, `⚠` в стиле `Classic`).
   - **Width-budgeted футер под 80 колонок (`render_footer`)**: приоритизированные контекстные подсказки клавиш, которые корректно отбрасывают второстепенные пункты на узких терминалах без переносов и обрезки.
-- **`is_wizard` и `wizard_step` (мастер первого запуска)**: предназначен для первичной настройки (отсутствующий `config.toml`, флаг `-i`/`--wizard` или запуск из 8-й строки (индекс 7) `Settings`): `WizardStep::{Language, Appearance, Environment (ServerAndBackend / Monitors), Programs, Finish}`.
+- **`is_wizard` и `wizard_step` (мастер первого запуска)**: предназначен для первичной настройки (отсутствующий `config.toml`, флаг `-i`/`--wizard` или запуск из 9-й строки (индекс `8`) `Settings`): `WizardStep::{Language, Appearance, Environment (ServerAndBackend / Monitors), Programs, Finish}`.
 - **`TerminalGuard` (RAII и panic-hook)**: `TerminalGuard::new()` устанавливает обработчик паник с флагом активности `TERMINAL_ACTIVE` (`AtomicBool`), а `Drop` вызывает `restore_terminal_best_effort()` при любом возврате ошибки или панике.
 - **Единый контракт взаимодействия и персистентности TUI**:
-  - **Немедленное сохранение (`save_config_target()`)**: `Mode` и `Contrast` на вкладке `1. Тема`, подтверждённый выбор в `SourcePicker`/`VariantPicker`, ручной ввод пути к файлу обоев, автоопределение обоев по `r`, все 7 строк настроек (`0..=6`) в `SettingsModal`, а также коммиты установки/удаления из реестра сразу сохраняются в `config.toml`.
+  - **Немедленное сохранение (`save_config_target()`)**: `Mode` и `Contrast` на вкладке `1. Тема`, подтверждённый выбор в `SourcePicker`/`VariantPicker`/`ContrastInput`, ручной ввод пути к файлу обоев, автоопределение обоев по `r`, все 8 строк настроек (`0..=7`) в `SettingsModal`, а также коммиты установки/удаления из реестра сразу сохраняются в `config.toml`.
   - **Сохранение при применении (`4. Применить`, `apply_theme()`)**: переключение монитора (`primary_monitor`) и включение/отключение программ на `3. Приложения` (`enabled_programs`) записываются в `config.toml` при применении темы.
   - **Только в памяти текущей сессии**: переключение хука перезапуска на `3. Приложения` (`x`, `ProgramItem::hook_enabled`) действует только для текущего применения и не изменяет `config.toml`.
   - **Откат live-preview без потерь**: открытие `SourcePicker` или `VariantPicker` сохраняет состояние палитры/источника/сессии в `PalettePreviewSnapshot`; `Esc` восстанавливает все поля без записи на диск.
@@ -392,14 +393,13 @@ flowchart TD
     subgraph ParallelWorkers ["Параллельные потоки опроса"]
         Par --> W1["Поток 1: awww / swww query"]
         Par --> W2["Поток 2: hyprpaper сокет IPC"]
-        Par --> W3["Поток 3: swaybg скан /proc"]
-        Par --> W3B["Поток 4: mpvpaper /proc + IPC/fd"]
-        Par --> W4["Поток 5: wpaperctl CLI и симлинки"]
-        Par --> W5["Поток 6: GNOME gsettings (если GNOME)"]
-        Par --> W6["Поток 7: KDE Plasma appletsrc (если KDE)"]
+        Par --> W3["Поток 3: единый скан /proc для swaybg + mpvpaper"]
+        Par --> W4["Поток 4: wpaperctl CLI и симлинки"]
+        Par --> W5["Поток 5: GNOME gsettings (если GNOME)"]
+        Par --> W6["Поток 6: KDE Plasma appletsrc (если KDE)"]
     end
     
-    W1 & W2 & W3 & W3B & W4 & W5 & W6 --> Join["Сбор результатов потоков"]
+    W1 & W2 & W3 & W4 & W5 & W6 --> Join["Сбор результатов потоков"]
     
     Join --> Prio{"Приоритет под текущую сессию"}
     
@@ -426,15 +426,18 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    Img["Изображение (PNG/JPG/GIF/WebP)"] --> Dec["ImageReader::open & guess_format"]
+    Img["Растр (PNG/JPG/GIF/WebP)"] --> Dec["ImageReader::open & guess_format"]
     Dec --> Frame["Извлечение 1-го кадра (если анимация)"]
-    Frame --> Scale["thumbnail_exact(128, 128)"]
+    Frame --> Scale["thumbnail(128, 128)"]
+    Vid["Видео (MP4/MKV/WebM/MOV/M4V)"] --> Demux["Потоковый демукс MP4/MKV + H.264/HEVC/VP9/AV1"]
+    Demux --> Yuv["Прямой YUV-даунсемплинг (<= 256, без 4K RGB)"]
+    Yuv --> Scale
     Scale --> Pix["to_material_pixels (RGB-срезы)"]
     Pix --> Quant["QuantizerCelebi::quantize"]
     Quant --> Score["Score::score (отбор доминантного цвета)"]
     Score --> Seed["RgbColor seed_color"]
     
-    Seed --> Theme["ThemeBuilder::with_source(seed) Variant::Content"]
+    Seed --> Theme["ThemeBuilder::with_source(seed).variant(options.variant)"]
     Theme --> MLight["Светлая схема (19 ролей MD3)"]
     Theme --> MDark["Темная схема (19 ролей MD3)"]
     
@@ -444,6 +447,8 @@ flowchart LR
     
     MLight & MDark & TermDark & TermLight & Seed --> Pack["GeneratedPalette"]
 ```
+
+Декодирование видео соблюдает жёсткие границы безопасности для всех кодеков (заглушенный логгер `rav1d` + `frame_size_limit`, zero-copy чтение плоскостей HEVC, проверка размеров H.264 SPS и изоляция `rusty_vp9` через `catch_unwind`).
 
 #### Роли палитры (`MaterialScheme`):
 Структура `MaterialScheme` содержит ровно **19 семантических ролей**:
@@ -458,16 +463,18 @@ flowchart LR
 #### Параметры движка (`SchemeVariant` и `PaletteOptions` в `src/core/palette.rs`):
 - **`SchemeVariant`**: поддерживает все 9 одноисточниковых алгоритмов Material 3 (`Content` *(по умолчанию)*, `TonalSpot`, `Vibrant`, `Expressive`, `Fidelity`, `Monochrome`, `Neutral`, `Rainbow`, `FruitSalad`) с регистронезависимым парсингом и алиасами `tonal_spot`/`fruit_salad`.
 - **`PaletteOptions`**: объединяет `(variant: SchemeVariant, contrast_level: f64)`; `validate_contrast()` проверяет конечность и диапазон `-1.0..=1.0`, нормализует `-0.0` в `0.0`, а `contrast_milli()` (`i32`) обеспечивает детерминированное сравнение кэша.
-- **Побайтовая совместимость при `(Content, 0.0)`**: `from_seed_color_with_options()` не вызывает `.contrast_level()` на `ThemeBuilder` при `contrast == 0.0`, а формулы тонов ANSI 16 при `contrast == 0.0` вычисляются в точные исторические константы (тёмная тема: `normal = 72.0`, `bright = 86.0`, `muted_black = 45.0`, `bright_white = 95.0`; светлая: `normal = 38.0`, `bright = 52.0`, `dark_gray = 20.0`, `soft_gray = 50.0`).
-- **Масштабирование ANSI 16 по контрасту и монохрому**:
-  - `Monochrome` обнуляет хрому (`0.0`) во всех 16 слотах ANSI; `Neutral` ограничивает хрому диапазоном `4.0..=14.0`; остальные варианты — `16.0..=36.0`.
-  - Непрерывный `contrast_level` сдвигает тона тёмного терминала вверх (`+contrast * 12 / 8 / 10 / 3`), а светлого — вниз (`-contrast * 14 / 12 / 8 / 10`) в пределах безопасных границ читаемости.
+- **Побайтовая совместимость при `(Content, 0.0)`**: `from_seed_color_with_options()` не вызывает `.contrast_level()` на `ThemeBuilder` при `contrast == 0.0`, сохраняя точные дефолтные роли `material-colors`.
+- **Гармонизация ANSI 16, профиль хромы и нижний порог контраста (`src/core/palette.rs`)**:
+  - `ansi_chroma_profile(variant, seed_chroma)` масштабирует хрому под вариант схемы (`Monochrome`: `0.0`; `Neutral`: `8.0..=18.0`; `Content`/`TonalSpot`: `24.0..=44.0`; `Fidelity`: `22.0..=52.0`; `Vibrant`/`Expressive`/`Rainbow`/`FruitSalad`: `36.0..=62.0`).
+  - `harmonize_ansi_hues(seed_hue, variant)` мягко сдвигает 6 базовых семантических оттенков (`[24.0, 142.0, 92.0, 258.0, 316.0, 200.0]`) к `seed_hue`, гарантируя минимальный угловой зазор `MIN_HUE_GAP = 32.0` градуса между соседями.
+  - `hct_with_contrast_floor()` бинарным поиском подбирает тон HCT (вверх на тёмном фоне, вниз на светлом) до выполнения `target_ansi_contrast(contrast)` (`4.5..=7.0` при `contrast >= 0.0`, `3.0..=4.5` при `contrast < 0.0`, `+0.5 <= 7.5` для ярких слотов, `comment_floor` = `3.0 + contrast * 1.5` / `2.4`).
+  - На светлой теме яркие слоты намеренно делаются глубже обычных (`normal_tone_light = (41.0 - contrast * 13.0).clamp(22.0, 54.0)`, `bright_tone_light = (normal_tone_light - 6.0).clamp(16.0, 48.0)`), чтобы они не выцветали на светлом фоне.
 - **Топ-5 seed-кандидатов обоев (`extract_seed_candidates` и `from_image_path_with_candidates`)**: под `#[cfg(feature = "images")]` метод `GeneratedPalette::extract_seed_candidates()` запускает `QuantizerCelebi::quantize` + `Score::score(..., Some(5), ...)` и возвращает до 5 уникальных кандидатов `MaterialRgb` с гарантией, что индекс `0` совпадает с `extract_best_seed()` (приоритет первого яркого кандидата с `HCT chroma >= 25.0`). `from_image_path_with_candidates()` декодирует изображение за один проход и возвращает `(GeneratedPalette, Vec<RgbColor>)` для перебора в TUI v2 и кэширования в `state.toml`.
-- **Безусловная математика контраста WCAG 2.1 (`src/core/color.rs`)**: компилируется всегда (включая `--no-default-features`). Методы `RgbColor::relative_luminance()`, `RgbColor::contrast_ratio(other)` и `RgbColor::wcag_level(other)` реализуют стандарт W3C WCAG 2.1, возвращая `WcagLevel::{Aaa (>= 7.0), Aa (>= 4.5), AaLarge (>= 3.0), Fail (< 3.0)}` и компактные бейджи (`AAA`, `AA`, `AA-L`, `LOW`).
+- **Безусловная математика контраста WCAG 2.1 (`src/core/color.rs`)**: компилируется всегда (включая `--no-default-features`). `RgbColor::relative_luminance()` использует 256-элементную `LazyLock`-таблицу линеаризации sRGB, а `contrast_ratio()` / `wcag_level()` / `WcagLevel::from_ratio()` вычисляют оценку W3C WCAG 2.1 за один проход, возвращая `WcagLevel::{Aaa (>= 7.0), Aa (>= 4.5), AaLarge (>= 3.0), Fail (< 3.0)}` и компактные бейджи (`AAA`, `AA`, `AA-L`, `LOW`).
 
 #### Встроенные и локальные двухрежимные пресеты (`src/core/presets.rs`):
 - **13 встроенных двухрежимных пресетов**: `catppuccin` (Mocha/Latte; алиасы `catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (Dracula/Alucard; `dracula-dark`, `alucard`), `everforest` (Dark/Light Medium; `everforest-dark`, `everforest-light`), `gruvbox` (Dark/Light Medium; `gruvbox-dark`, `gruvbox-light`), `kanagawa` (Wave/Lotus; `kanagawa-wave`, `kanagawa-lotus`), `midnight-spark` (New Year Midnight/Champagne; `midnight_spark`, `champagne`, `nye`), `nord` (Polar Night/Snow Storm; `nord-dark`, `nord-light`), `one-dark` (One Dark/One Light; `onedark`, `one_dark`, `one-light`), `rose-pine` (Main/Dawn; `rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (Dark/Light; `solarized-dark`, `solarized-light`), `spruce-gold` (New Year Evergreen/Frosty Pine; `spruce`, `spruce_gold`, `evergreen-gold`, `new-year`), `tokyo-night` (Night/Day; `tokyonight`, `tokyo_night`, `tokyo-night-day`) и `winter-frost` (New Year Polar Frost/Snow Crystal; `frost`, `winter_frost`, `winter-frost-dark`, `winter-frost-light`). Каждый задаёт полные `dark`, `light`, `terminal` и `terminal_light` с корректной тонировкой контейнеров Material 3 и контрастом ANSI. Праздничные пресеты доступны круглый год и автоматически поднимаются в верхнюю секцию `SourcePicker`, когда активен соответствующий `HolidayId` (`src/core/holiday.rs`).
-- **Локальный TOML-загрузчик с частичным переопределением**: сканирует `~/.config/termonet/presets/*.toml` (`AppPaths::presets_dir()`) со схемой `version = 1` и `#[serde(deny_unknown_fields)]`. Строит базовую `GeneratedPalette` от `seed` (с опциональными `variant`/`contrast`), затем накатывает опциональные секции `[dark]`, `[light]`, `[terminal]` и `[terminal_light]` (синхронизируя `background`/`foreground`/`cursor` терминала при переопределении ролей схемы). Локальный файл перекрывает встроенный пресет с тем же каноническим ID.
+- **Локальный TOML-загрузчик с частичным переопределением**: сканирует `~/.config/termonet/presets/*.toml` (`AppPaths::presets_dir()`) со схемой `version = 1` и `#[serde(deny_unknown_fields)]`. Строит базовую `GeneratedPalette` от `seed` (с опциональными `variant`/`contrast`), затем накатывает опциональные секции `[dark]`, `[light]`, `[terminal]` и `[terminal_light]` (синхронизируя `background`/`foreground`/`cursor` терминала при переопределении ролей схемы). Локальный файл перекрывает встроенный пресет с тем же каноническим ID. Однопроходный `list_resolved_presets_from()` читает и разрешает все пресеты за один раз, чтобы открытие `SourcePicker` не парсило локальные TOML-файлы повторно.
 - **Валидация и content-фингерпринтинг**: `validate_preset_name()` нормализует ASCII lowercase, ограничивает длину 64 символами, резервирует `"none"`/`"off"` для сброса и отклоняет path traversal (`/`, `\`, `..`) и символы вне `[a-z0-9_-]`. Отпечатки кэша формируются как `"builtin:<id>:v2"` для встроенных и через 64-битный FNV-1a от сырых байтов файла (`"local:<id>:<fnv1a:016x>"`) для локальных, так что любая правка файла мгновенно инвалидирует `state.toml`.
 
 ---
@@ -526,7 +533,7 @@ pub trait WallpaperProvider: Send + Sync {
 }
 ```
 
-Реестр всех зарегистрированных провайдеров доступен через `all_providers() -> Vec<Box<dyn WallpaperProvider>>`.
+Реестр всех зарегистрированных провайдеров доступен через `all_providers() -> Vec<Box<dyn WallpaperProvider>>`. `get_wallpaper_monitors()` маршрутизирует все бэкенды через единый путь `provider::*Provider.query()`, а `awww`, `hyprpaper`, `wpaperd` и `gnome` используют общие `query_*_detailed()` с возвратом `DetailedQueryResult`, чтобы `query()` и `query_diagnostic()` выполняли идентичную валидацию (`retain_existing`). `mpvpaper` и X11 (`feh`/`nitrogen`) переиспользуют общий `tokenize_shell_words()` из `src/wallpaper/path.rs`, а `awww` определяет сокет через `runtime_dir_or_fallback()`.
 
 ---
 
@@ -537,17 +544,18 @@ pub trait WallpaperProvider: Send + Sync {
    - Отбрасывает заливки цветом (`color: 000000`), отдает приоритет дефолтному неймспейсу (`: DP-1:`), очищает фильтры вроде `crop:center Lanczos3`.
 2. **`hyprpaper` (`src/wallpaper/wayland/mod.rs`)**:
    - Прямой UNIX-сокет `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.hyprpaper.sock` с таймаутами чтения/записи **150 мс** (`listactive\n`, и дочитка многомониторных строк с коротким таймаутом **25 мс** после первого `\n`), откат на CLI `hyprctl hyprpaper listactive`, затем парсинг `$XDG_CONFIG_HOME/hypr/hyprpaper.conf` (поддерживает и старый строчный синтаксис `wallpaper = ...`, и новый блочный `wallpaper { monitor = ... path = ... }`).
-3. **`swaybg` (`src/wallpaper/wayland/mod.rs`)**:
-   - Сканирует `/proc/[0-9]*/cmdline` процессов текущего UID, извлекает пары `-o`/`--output` и `-i`/`--image` (с учетом разделителей `\0` и нескольких запущенных процессов).
+3. **`swaybg` и `mpvpaper` — единый скан `/proc` (`src/wallpaper/wayland/mod.rs`)**:
+   - В режиме `auto` функция `query_swaybg_and_mpvpaper()` проходит по `/proc/[0-9]*/` за один проход (проверка UID + `/proc/<pid>/comm`), одновременно собирая кандидатов для `swaybg` и `mpvpaper` без повторного обхода `/proc`.
+   - `swaybg`: извлекает пары `-o`/`--output` и `-i`/`--image` из `cmdline` (с учетом разделителей `\0` и нескольких запущенных процессов).
 4. **`wpaperd` (`src/wallpaper/wayland/mod.rs`)**:
    - Запускает `wpaperctl all-wallpapers`, при откате читает симлинки из `$XDG_STATE_HOME/wpaperd/wallpapers` (`~/.local/state/wpaperd/wallpapers`) и `~/.cache/wpaperd`.
 5. **`mpvpaper` (`src/wallpaper/wayland/mpvpaper.rs`)**:
    - Сканирует `/proc/[0-9]*/` (совпадение UID + fast-path по `/proc/<pid>/comm`, сортировка PID по возрастанию), парсит `cmdline` по правилам перестановки GNU `getopt_long` (`hdvfpsa:n:l:o:Z:` и длинные флаги в любом месте до `--`), раскрывает `*` / `ALL` / `all` и мультимониторные списки, разрешает относительные/`~` пути через `/proc/<pid>/cwd`.
    - Запрашивает `input-ipc-server` (из `-o` / `--mpv-options`) по JSON-IPC с `request_id: 1` (бюджет `150 мс` / `64 КиБ`, пропуск асинхронных `{"event":...}`), а для директорий и плейлистов (`.m3u`/`.m3u8`/`.pls`) сканирует `/proc/<pid>/fd` в порядке убывания дескрипторов (лимит `4096`). Отклоняет сетевые/виртуальные URI (`https://`, `ytdl://`, `-`).
 6. **GNOME (`src/wallpaper/de.rs`)**:
-   - Проверяет `picture-options != 'none'`, читает `color-scheme` через `gsettings`, в зависимости от темы запрашивает `picture-uri-dark` или `picture-uri` с взаимным откатом.
+   - `query_gnome_detailed()` параллельно в 2 потоках выполняет `gsettings list-recursively org.gnome.desktop.background` и запрос `color-scheme`, поэтому `query()` и `query_diagnostic()` используют единый быстрый путь.
 7. **KDE Plasma (`src/wallpaper/de.rs`)**:
-   - Парсит `$XDG_CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc` (или `~/.config/...`) через построчный автомат секций (`parse_kde_containments`), фильтруя панели и отключенные экраны (`lastScreen=-1`), а неактуальные ключи `usersWallpapers` игнорируются.
+   - Использует общий список `kde_config_candidates()` (`$XDG_CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc` и `~/.config/...`) в `KdeProvider::is_available()` и `query_kde()`, парсит секции через построчный автомат (`parse_kde_containments`), фильтруя панели и отключенные экраны (`lastScreen=-1`).
    - Если путь указывает на директорию пакета темы KDE, `resolve_kde_theme_package()` выбирает светлый/темный каталог (`contents/images/` или `contents/images_dark/`) и изображение максимального разрешения.
 8. **X11 (`feh` и `nitrogen`) (`src/wallpaper/provider/mod.rs`)**:
    - `feh`: shell-парсинг `~/.fehbg` с поддержкой кавычек, пробелов и комментариев.
@@ -596,7 +604,7 @@ flowchart TD
 
 ### 4.5 Фреймворк диагностики (`--debug-wallpaper`)
 
-Команда `termonet --debug-wallpaper` вызывает `run_all_diagnostics()` и печатает сырые ответы каждого провайдера, ошибки и итоговую карту мониторов для быстрой отладки проблем на системах пользователей.
+Команда `termonet --debug-wallpaper` вызывает `run_all_diagnostics()` и печатает сырые ответы каждого провайдера со статусами `[OK] ACTIVE & DETECTED`, `[WAIT] AVAILABLE (Daemon/binary present, no active wallpaper)` и `[OFF] NOT FOUND / INACTIVE`, ошибки и итоговую карту мониторов для быстрой отладки проблем на системах пользователей.
 
 ---
 
@@ -607,7 +615,7 @@ flowchart TD
 | Назначение | Стандартный путь | Описание |
 | :--- | :--- | :--- |
 | **Директория конфигов** | `~/.config/termonet/` | Базовый каталог (`$XDG_CONFIG_HOME/termonet`) |
-| **Файл конфигурации** | `~/.config/termonet/config.toml` | Основные настройки пользователя (Schema v6) |
+| **Файл конфигурации** | `~/.config/termonet/config.toml` | Основные настройки пользователя (Schema v7) |
 | **Пресеты** | `~/.config/termonet/presets/` | Локальные двухрежимные TOML-пресеты (`AppPaths::presets_dir()`) |
 | **Репозитории** | `~/.config/termonet/repos/` | Источники шаблонов (`official.toml` + свои `*.toml`) |
 | **Шаблоны** | `~/.config/termonet/templates/` | Установленные и свои шаблоны MiniJinja (`*.tmpl`) |
@@ -621,13 +629,13 @@ flowchart TD
 
 ### 5.2 Версионирование схемы конфигурации и миграции
 
-Конфигурация в `src/config/settings/mod.rs` (генерация TOML — в `toml.rs`) использует схему версии `CONFIG_SCHEMA_VERSION = 6`:
-* `AppConfig` хранит поля: `language`, `tui_theme`, `font_mode`, `holiday_mode` (`"auto"` по умолчанию, `"off"`, `"new-year"`; переопределяется переменной `TERMONET_HOLIDAY`), `display_server`, `wallpaper_backend`, `primary_monitor`, `enabled_programs` (по умолчанию `[]`), `manual_wallpaper_path`, `create_backups`, `auto_update_rules` (по умолчанию `true`, раз в 7 дней), `scheme_variant` (по умолчанию `Content`), `contrast_level` (`-1.0..=1.0`, по умолчанию `0.0`) и `preset` (`Option<String>`, по умолчанию `None`).
+Конфигурация в `src/config/settings/mod.rs` (генерация TOML — в `toml.rs`) использует схему версии `CONFIG_SCHEMA_VERSION = 7`:
+* `AppConfig` хранит поля: `language`, `tui_theme`, `tui_style` (`"expressive"` по умолчанию | `"classic"`), `font_mode`, `holiday_mode` (`"auto"` по умолчанию, `"off"`, `"new-year"`; переопределяется переменной `TERMONET_HOLIDAY`), `display_server`, `wallpaper_backend`, `primary_monitor`, `enabled_programs` (по умолчанию `[]`), `manual_wallpaper_path`, `create_backups`, `auto_update_rules` (по умолчанию `true`, раз в 7 дней), `scheme_variant` (по умолчанию `Content`), `contrast_level` (`-1.0..=1.0`, по умолчанию `0.0`) и `preset` (`Option<String>`, по умолчанию `None`).
 * `AppConfig::validate()` при загрузке проверяет `contrast_level` в `[-1.0, 1.0]` (нормализуя `-0.0` в `0.0`) и валидирует/нормализует `preset` (пустая строка или `"none"`/`"off"` -> `None`; некорректные/traversal ID отклоняются через `TermonetError::Config`).
-* Устаревшие автогенерированные конфиги (`Schema Version: N` при `N < 6`, включая миграцию v1..v5 -> v6) автоматически обновляются до Schema v6 с сохранением существующих настроек и `enabled_programs`.
+* Устаревшие автогенерированные конфиги (`Schema Version: N` при `N < 7`, включая миграцию v1..v6 -> v7) автоматически обновляются до Schema v7 с сохранением существующих настроек и `enabled_programs` (подставляя `tui_style = "expressive"` и `holiday_mode = "auto"`).
 * Все строковые значения в `to_commented_toml()` экранируются через `toml::Value::String(...).to_string()`, исключая поломку TOML при кавычках или обратных слешах в путях.
 * Минимальные пользовательские конфиги без автогенерированного заголовка `Termonet Configuration` не перезаписываются принудительно (`needs_migration()` возвращает `false`).
-* **Инвариант стабильности схемы при разных feature-флагах**: `AppConfig` и все перечисления (`Language`, `TuiTheme`, `FontMode`, `HolidayMode`, `DisplayServer`, `WallpaperBackend`, `SchemeVariant`) компилируются **безусловно** независимо от флагов Cargo. Любой `config.toml` (например, с `wallpaper_backend = "swww"`, `"kde"` или `"feh"`) обязан корректно парситься и сохраняться даже при `--no-default-features`. Фильтрация на этапе компиляции происходит только в `DisplayServer::supported_backends(&self)` через `cfg!(feature = ...)` (для UI/мастера) и в `is_system_dark()` (опрос `gsettings`/`dbus-send` только под `#[cfg(all(feature = "de", target_os = "linux"))]`, иначе возвращается `true`).
+* **Инвариант стабильности схемы при разных feature-флагах**: `AppConfig` и все перечисления (`Language`, `TuiTheme`, `TuiStyle`, `FontMode`, `HolidayMode`, `DisplayServer`, `WallpaperBackend`, `SchemeVariant`) компилируются **безусловно** независимо от флагов Cargo. Любой `config.toml` (например, с `wallpaper_backend = "swww"`, `"kde"` или `"feh"`) обязан корректно парситься и сохраняться даже при `--no-default-features`. Фильтрация на этапе компиляции происходит только в `DisplayServer::supported_backends(&self)` через `cfg!(feature = ...)` (для UI/мастера) и в `is_system_dark()` (опрос `gsettings`/`dbus-send` только под `#[cfg(all(feature = "de", target_os = "linux"))]`, иначе возвращается `true`).
 
 ---
 
@@ -650,19 +658,19 @@ flowchart TD
 
 Любое изменение в коде Termonet обязано соблюдать 8 базовых инвариантов:
 
-1. **Zero-Panic в рабочем коде**: в production-коде запрещены `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, `unimplemented!()`. Все ошибки пробрасываются через `crate::error::Result<T>` и `TermonetError`.
+1. **Zero-Panic в рабочем коде**: в production-коде запрещены `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, `unimplemented!()`. Все ошибки пробрасываются через `crate::error::Result<T>` и `TermonetError`. В `[profile.release]` используется `panic = "unwind"`, чтобы `std::panic::catch_unwind` безопасно изолировал возможные паники стороннего декодера `rusty_vp9` на повреждённых видеопотоках.
 2. **Неизменяемость эталонного бэкапа (`.original`)**: при `create_backups = true` файл `<name>.original` создается строго один раз при первой модификации `target_config` и никогда не перезаписывается.
 3. **Изоляция блоков маркеров**: содержимое вне `# >>> termonet colors >>> ... # <<< termonet colors <<<` (и аналогов для CSS/JS/Lua) никогда не изменяется и не удаляется.
-4. **Безопасная атомарная запись (`safe_write`) и политика путей**: `atomic_write_bytes()` создает временный файл эксклюзивно (`O_EXCL`), выставляет права до записи, вызывает `sync_all()` + атомарный `rename()` и очищает временный файл через RAII-гард; `safe_write()` разрешает симлинки через `symlink_metadata()` + `canonicalize()` (отклоняя битые симлинки и каталоги) и пропускает запись при побайтовом совпадении; `PathSafetyContext` проверяет все активные пути (основной, `[[files]]`, `[[patches]]`) через `check_target_path_safety()` до первой записи, ограничивая их директорией `$HOME` и блокируя конфиги оболочек, ключи (`~/.ssh`, `~/.gnupg`), автозапуск и собственные файлы Termonet. Структурные `[[patches]]` (`ini`, `json`, `marker_block`) также вызывают `ensure_master_backup()` до первого изменения при `create_backups = true`.
+4. **Безопасная атомарная запись (`safe_write`) и политика путей**: `atomic_write_bytes()` создает временный файл эксклюзивно (`O_EXCL`), выставляет права до записи, вызывает `sync_all()` + атомарный `rename()` и очищает временный файл через RAII-гард; `ensure_master_backup()` использует атомарный временный файл `O_CREAT | O_EXCL` + `hard_link`/`rename` без TOCTOU-гонки, а файловые блокировки сведены в общий `acquire_advisory_lock_with_timeout()` (`src/template/backup.rs`). `safe_write()` разрешает симлинки через `symlink_metadata()` + `canonicalize()` (отклоняя битые симлинки и каталоги) и пропускает запись при побайтовом совпадении; `PathSafetyContext::check_target_path()` проверяет все активные пути (основной, `[[files]]`, `[[patches]]`) до первой записи, ограничивая их директорией `$HOME` и блокируя конфиги оболочек, ключи (`~/.ssh`, `~/.gnupg`), автозапуск и собственные файлы Termonet. Структурные `[[patches]]` (`ini`, `json`, `marker_block`) также вызывают `ensure_master_backup()` до первого изменения при `create_backups = true`.
 5. **Обязательная санитизация путей**: ни один внешний путь из демонов или ввода не передается в декодер изображений напрямую — только через `clean_wallpaper_path()` / `validate_wallpaper_path()` с побайтовым percent-декодированием (сохраняющим non-UTF-8 пути Unix через `OsString::from_vec`) и проверкой существования файла на диске.
-6. **Неблокирующий IPC и изоляция подпроцессов**: UNIX-сокеты используют таймаут `<= 150 мс` (с коротким дочитыванием `25 мс` после `\n`, чтобы не терять многомониторные ответы и не зависать без EOF); внешние команды (`sh -c`, `gsettings`, `dbus-send`, запросы демонов) выполняются через `src/process.rs` в изолированной процесс-группе (`process_group(0)`), с лимитом вывода `1 MiB`, жёстким таймаутом (`2 с` для хуков, `1.5–5 с` для прочих подпроцессов) и завершением группы (`libc::kill(-pgid, SIGKILL)`). Фоновые TUI-хуки ограничены пулом из 16 потоков, а сетевые операции реестра в TUI работают через фоновые `std::thread` + `mpsc::Receiver`.
+6. **Неблокирующий IPC и изоляция подпроцессов**: UNIX-сокеты используют таймаут `<= 150 мс` (с коротким дочитыванием `25 мс` после `\n`, чтобы не терять многомониторные ответы и не зависать без EOF); внешние команды (`sh -c`, `gsettings`, `dbus-send`, запросы демонов) выполняются через `src/process.rs` в изолированной процесс-группе (`process_group(0)`), с лимитом вывода `1 MiB`, жёстким таймаутом (`1.5 с` для запросов обоев/DE, `2 с` для хуков), `EAGAIN`-безопасной передачей `Child` в заранее созданный поток и безопасным завершением группы (`libc::kill(-pgid, SIGKILL)`) без переиспользования PID после `wait()`. Фоновые TUI-хуки ограничены пулом из 16 потоков, а сетевые операции реестра в TUI работают через фоновые `std::thread` + `mpsc::Receiver`.
 7. **Безопасность внешнего реестра, pre-flight валидация и Universal Install Guard**:
-   - **Транспорт и защита от SSRF**: удалённые репозитории используют регистронезависимый HTTPS (`https_only(true)`). HTTP разрешён только для loopback (`localhost`, `127.0.0.1`, `[::1]` с портом `> 0`) через `is_allowed_local_http()` с запретом userinfo (`@`); редиректы проверяются вручную до 3 переходов (без даунгрейда с HTTPS на HTTP). Объём ограничен `2 MiB` (`registry.toml`) и `512 KiB` (правила/шаблоны), пустые ответы отклоняются, действует общий таймаут 30с (5с connect / 10с read), а userinfo/query/fragment вырезаются из текстов ошибок (`sanitize_url_for_error`).
+   - **Транспорт и защита от SSRF**: удалённые репозитории используют регистронезависимый HTTPS (`https_only(true)`). HTTP разрешён только для loopback (`localhost`, `127.0.0.1`, `[::1]` с портом `> 0`) через `is_allowed_local_http()` с запретом userinfo (`@`); редиректы проверяются вручную до 3 переходов (без даунгрейда с HTTPS на HTTP). Объём ограничен `2 MiB` (`registry.toml`) и `512 KiB` (правила/шаблоны), пустые ответы отклоняются, действует общий таймаут 30с (5с connect / 10с read), многорепозиторный `sync_indexes` и загрузка ассетов в `prepare_install` выполняются параллельно через `std::thread::scope` (до `6` одновременных HTTP-запросов поверх общего потокобезопасного `ureq::Agent`), а userinfo/query/fragment вырезаются из текстов ошибок (`sanitize_url_for_error`).
    - **Санитизация идентификаторов и имён файлов**: все ID и пути проходят `validate_program_id()`, `sanitize_relative_repo_path()` и `sanitize_single_filename()` (запрещены `.`, `..`, `/`, `\`, NUL, `%`, `?`, `#` и управляющие символы).
-   - **Registry v2 (`schema_version` 1 | 2) и pre-flight валидация**: `RegistryManifest` поддерживает `schema_version` `1` (требует верхнеуровневые `template` и `template_sha256`) и `2` (опциональный основной шаблон и `extra_templates: Vec<RegistryTemplateAsset>`). `prepare_install()` проверяет `min_termonet_version`, загружает ассеты в память, сверяет SHA-256 без учёта регистра, проверяет наличие всех шаблонов из `referenced_extra_template_names()`, валидирует MiniJinja (`SemiStrict`, включая встроенный `content` и значения `patch.set` через `validate_toml_value_jinja()`), проверяет `PathSafetyContext` по всем путям основного, `[[files]]` и `[[patches]]` блоков и классифицирует `reload_cmd` (`HookTrustLevel::Red` блокируется глобально).
+   - **Registry v2 (`schema_version` 1 | 2) и pre-flight валидация**: `RegistryManifest` поддерживает `schema_version` `1` (требует верхнеуровневые `template` и `template_sha256`) и `2` (опциональный основной шаблон и `extra_templates: Vec<RegistryTemplateAsset>`). `prepare_install()` проверяет `min_termonet_version`, загружает ассеты в память, сверяет SHA-256 без учёта регистра, проверяет наличие всех шаблонов из `referenced_extra_template_names()`, валидирует MiniJinja (`SemiStrict`, включая встроенный `content` и значения `patch.set` через `validate_toml_value_jinja()`), проверяет `PathSafetyContext` по всем путям основного, `[[files]]` и `[[patches]]` блоков и классифицирует `reload_cmd` (разворачивая обёртки Linux `nice`, `ionice`, `timeout`, `setsid`, `stdbuf`, `chrt`; `HookTrustLevel::Red` блокируется глобально).
    - **Блокировки, кросс-пакетное владение и многофайловый откат**: изменения `installed.toml` и `state.toml` сериализуются через `flock` (`.toml.lock`, таймаут 5с), повреждённый `installed.toml` возвращает явную ошибку. `commit_install()` гарантирует эксклюзивное владение именами файлов внутри `templates/` между всеми установленными пакетами, удаляет устаревшие шаблоны предыдущей версии обновляемого пакета и ведёт журнал многофайлового отката (правила, шаблоны, `extra_templates`, `installed.toml`), а `remove_program()` использует аналогичный откат при удалении.
    - **Universal Install Guard и жёлтые предупреждения**: CLI (`--install` с `PreviewFileTarget`/`PreviewPatchTarget`, `--update-rules` со `skipped_hook_changed`), `Step::Apps` (карточка деталей в `views/programs.rs` и модалки v2), `Step::Apply` (`extra_targets`) и `WizardStep::Finish` выводят `output_path`, `target_config`, дополнительные файлы/патчи, `reload_cmd` и конфликты; для нестандартных хуков (`Yellow`) и обновлений с изменённым хуком фокус модального окна TUI по умолчанию устанавливается на **Отмена**.
-8. **Стабильность схемы конфигурации и матрицы фич**: отключение любого подмножества флагов Cargo не должно ломать совместимость `config.toml` / `state.toml` или приводить к паникам и тихим пропускам. `AppConfig` и его enum-ы всегда доступны под `--no-default-features`, вызов отключённого CLI-флага или бэкенда обоев возвращает явный `TermonetError::Config` / `TermonetError::WallpaperNotFound` с указанием недостающего флага, а `--version` выводит точное состояние `+`/`-` всех 7 флагов.
+8. **Стабильность схемы конфигурации и матрицы фич**: отключение любого подмножества флагов Cargo не должно ломать совместимость `config.toml` / `state.toml` или приводить к паникам и тихим пропускам. `AppConfig` и его enum-ы всегда доступны под `--no-default-features`, вызов отключённого CLI-флага или бэкенда обоев возвращает явный `TermonetError::Config` / `TermonetError::WallpaperNotFound` с указанием недостающего флага, а `--version` выводит точное состояние `+`/`-` всех 8 флагов.
 
 ---
 
@@ -670,13 +678,14 @@ flowchart TD
 
 ### 7.1 Добавление нового бэкенда обоев
 
-1. **Реализуйте структуру провайдера** в `src/wallpaper/provider/mod.rs` (используя внутренний `PATH`-хелпер `which()`, без вызова `Command::new("which")`) или в `src/wallpaper/wayland/mod.rs`:
-   - реализуйте `id()`, `display_name()`, `is_available()`, `query()` и `query_diagnostic()`, пропуская пути через `clean_wallpaper_path()`.
+1. **Реализуйте структуру провайдера** (например, условного `MybgProvider`) в `src/wallpaper/provider/mod.rs` (используя внутренний `PATH`-хелпер `which()`, без вызова `Command::new("which")`) или в `src/wallpaper/wayland/mod.rs`:
+   - вынесите общий `query_mybg_detailed()` (с возвратом `DetailedQueryResult`), чтобы `query()` и `query_diagnostic()` шли по одному пути и применяли `sanitize_wallpaper_path()`;
+   - реализуйте `id()`, `display_name()`, `is_available()`, `query()` и `query_diagnostic()`.
 2. **Зарегистрируйте провайдер** в `all_providers()` в `src/wallpaper/provider/mod.rs`.
 3. **Добавьте вариант в enum и мастер настройки** в `src/config/settings/mod.rs`:
    - добавьте вариант в `WallpaperBackend`,
    - включите его в `DisplayServer::supported_backends()`, чтобы он появился в мастере для Wayland и/или X11.
-4. **Подключите маршрутизацию** в `get_wallpaper_monitors()` и `get_current_wallpaper()` в `src/wallpaper/mod.rs`.
+4. **Подключите маршрутизацию** в `get_wallpaper_monitors()` (через `provider::MybgProvider.query()`) и `get_current_wallpaper()` в `src/wallpaper/mod.rs`.
 
 ### 7.2 Добавление или обновление правила и шаблона программы
 
@@ -688,8 +697,8 @@ flowchart TD
 
 ### 7.3 Добавление нового CLI-флага или режима работы
 
-1. Добавьте поле в `CliArgs` (`src/cli/mod.rs`).
-2. Добавьте ветку в `parse_cli_args()` (`src/cli/parser.rs`) со строгой проверкой аргумента (поддерживая `--` и конфликт `--backup`/`--no-backup`) и возвратом `TermonetError::Config` при ошибке.
+1. Добавьте поле `export_json: Option<PathBuf>` в `CliArgs` (`src/cli/mod.rs`).
+2. Добавьте ветку в `parse_cli_args()` (`src/cli/parser.rs`) с поддержкой `--export-json <PATH>` и `--export-json=<PATH>` (отклоняя пустые или отсутствующие значения, но не отбрасывая отрицательные числа для числовых флагов по префиксу `'-'`) и возвратом `TermonetError::Config` при ошибке.
 3. Обновите `format_help_string()` в `src/cli/help.rs`, а также `README.md` и `README.ru.md`.
 
 ### 7.4 Добавление нового экрана, настройки или клавиши TUI
@@ -707,6 +716,10 @@ flowchart TD
 3. **Изоляция тестов ФС**: тесты записи, бэкапов и миграций используют уникальные подкаталоги в `std::env::temp_dir()` с очисткой после завершения.
 4. **Строгий линтинг, форматирование и проверка матрицы фич**:
    ```bash
+   ./scripts/ci-check.sh --release
+   ```
+   Либо отдельные проверки матрицы фич:
+   ```bash
    cargo fmt --all -- --check
    cargo clippy --all-targets -- -D warnings
    cargo clippy --all-targets --no-default-features -- -D warnings
@@ -714,7 +727,9 @@ flowchart TD
    cargo test --locked
    cargo test --locked --no-default-features
    cargo test --locked --no-default-features --features "tui,images"
+   cargo test --locked --no-default-features --features video
    cargo test --locked --no-default-features --features wayland
+   cargo test --locked --no-default-features --features "wayland,video"
    ```
 5. **Ускоренный профиль разработки**: в `Cargo.toml` включен `[profile.dev.package."*"] opt-level = 3`, чтобы декодирование изображений и квантование в тестах выполнялись с релизной скоростью.
 

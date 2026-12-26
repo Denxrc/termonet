@@ -54,7 +54,7 @@ cargo build --release --locked
 install -Dm755 target/release/termonet ~/.local/bin/termonet
 ```
 
-All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v6 compatibility):
+All optional subsystems can be toggled at compile time via Cargo `[features]` (without breaking `config.toml` Schema v7 compatibility):
 
 | Feature | Default | Transitive / Optional Dependencies | Enabled Capabilities |
 | :--- | :---: | :--- | :--- |
@@ -118,13 +118,13 @@ cargo test --locked --no-default-features --features "wayland,video"
 | :--- | :--- |
 | **Material You Core** | `material-colors` with 9 Material 3 variants (`content`..`fruit-salad`), continuous contrast (`-1.0..=1.0`), 19 MD3 semantic roles + contrast/monochrome-aware light/dark ANSI 16 palettes via HCT. |
 | **Dual-Mode Presets** | 13 built-in dual-mode presets (`catppuccin`, `dracula`, `everforest`, `gruvbox`, `kanagawa`, `midnight-spark`, `nord`, `one-dark`, `rose-pine`, `solarized`, `spruce-gold`, `tokyo-night`, `winter-frost`) plus custom partial-override TOML presets in `~/.config/termonet/presets/*.toml`. |
-| **Fast Image Pipeline** | In-memory 128×128 downscaling (`image`), frame-0 GIF/WebP extraction, Celebi quantization, and stack-allocated HEX/RGB serialization. |
+| **Fast Image & Video Pipeline** | In-memory 128×128 downscaling (`image`), frame-0 GIF/WebP extraction, direct YUV downsampling for pure-Rust video wallpapers (avoiding intermediate 4K RGB allocation), Celebi quantization, and stack-allocated HEX/RGB serialization. |
 | **External Apps Registry** | Zero built-in templates in the binary; official [`termonet-apps`](https://github.com/Denxrc/termonet-apps) + custom `repos/*.toml` with `ureq`/`rustls`, SHA-256 verification, in-memory pre-validation, and weekly auto-updates. |
-| **Responsive TUI v2 & Atmosphere** | `ratatui` 4-workspace dashboard (`Theme`, `Preview`, `Apps`, `Apply`) with `BorderType::Rounded` Material cards, extensible seasonal/holiday header atmosphere (`Dec 15 – Jan 15` New Year snowfall & garland with zero idle CPU when inactive, `TERMONET_HOLIDAY` override), live-preview `Source`/`Variant` pickers (`Esc` lossless rollback, seasonal section highlight), top-5 wallpaper seed candidate cycling, terminal/code/UI mockup + WCAG 2.1 contrast audit (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), unified Apps + Details card (`x` hook toggle), compact `s`/`F2` System Settings modal vs First-Run Wizard, `?` Help overlay, and `EN`/`RU` localization. |
-| **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing across Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg` `/proc`, `mpvpaper` `/proc` + IPC/`fd`), GNOME, KDE Plasma, X11 (`feh`, `nitrogen`), and universal relative/`~` path resolution. |
+| **Responsive TUI v2 & Atmosphere** | `ratatui` 4-workspace dashboard (`Theme`, `Preview`, `Apps`, `Apply`) with `Expressive` / `Classic` surface styles (`tui_style`), `BorderType::Rounded` Material cards, extensible seasonal/holiday header atmosphere (`Dec 15 – Jan 15` New Year snowfall & garland with zero idle CPU when inactive, `TERMONET_HOLIDAY` override), live-preview `Source`/`Variant` pickers (`Esc` lossless rollback, seasonal section highlight), manual contrast input modal (`ContrastInput`), top-5 wallpaper seed candidate cycling, terminal/code/UI mockup + WCAG 2.1 contrast audit (`[AAA]`/`[AA]`/`[AA-L]`/`[LOW]`), unified Apps + Details card (`x` hook toggle), 8-row compact `s`/`F2` System Settings modal (+ Wizard launch), `F1 / ?` Help overlay, and `EN`/`RU` localization. |
+| **Broad Wallpaper Discovery** | Concurrent `std::thread::scope` probing with unified `WallpaperProvider` routing and single-pass `/proc` scanning for `swaybg` + `mpvpaper`, covering Wayland (`awww`, `swww`, `hyprpaper` socket/conf, `wpaperd`, `swaybg`, `mpvpaper`), GNOME, KDE Plasma, X11 (`feh`, `nitrogen`), and universal relative/`~` path resolution. |
 | **Non-Destructive Templates** | Embedded MiniJinja engine with `[[files]]` multi-file rules, isolated marker blocks (`>>> termonet colors >>>`), structured `ini`/`json` (comment-preserving JSONC via `serde_json`)/`marker_block` `[[patches]]`, legacy Pywal replacement, and `.original` master backups. |
 | **Symlink-Safe & Idempotent** | `safe_write()` resolves symlinks, preserves POSIX permissions, skips no-op writes, and `state.toml` fingerprints prevent idle reloads (`< 5 ms` on `--toggle-theme`). |
-| **Modular Feature Flags** | 8 compile-time Cargo flags (`tui`, `registry`, `images`, `video`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v6 invariant across all builds (color engine, holiday registry & presets work even with `--no-default-features`). |
+| **Modular Feature Flags** | 8 compile-time Cargo flags (`tui`, `registry`, `images`, `video`, `wallpaper`, `wayland`, `x11`, `de`) surfaced via `--version` (`+`/`-`) while keeping `config.toml` Schema v7 invariant across all builds (color engine, holiday registry & presets work even with `--no-default-features`). |
 
 ---
 
@@ -135,7 +135,7 @@ Wallpaper Daemon / -w PATH / -c #HEX / --preset NAME
         │
         ▼
 ┌─────────────────────────────────────────────┐
-│  Termonet Core (src/core · src/wallpaper)   │  Pure Rust · No Root · ~10 MB
+│  Termonet Core (src/core · src/wallpaper)   │  Pure Rust · No Root · ~11 MB
 │  · Concurrent providers + path sanitizer    │
 │  · 128x128 -> Celebi -> MD3 Variant/Contrast│
 │  · Built-in & local dual-mode presets       │
@@ -157,17 +157,17 @@ Wallpaper Daemon / -w PATH / -c #HEX / --preset NAME
 
 ```text
 termonet/
-├── Cargo.toml                  # Package manifest (Edition 2024, MSRV 1.97, 8 Cargo features, LTO, strip = true, panic = "abort")
+├── Cargo.toml                  # Package manifest (Edition 2024, MSRV 1.97, 8 Cargo features, LTO, strip = true, panic = "unwind")
 └── src/
     ├── main.rs                 # Entry point, CLI/registry/TUI dispatch, weekly update check
     ├── lib.rs & error.rs       # Crate root, feature-gated module exports, and typed TermonetError (thiserror)
     ├── cli/                    # Strict CLI parser, help/version formatting, headless apply & registry commands
-    ├── config/                 # XDG paths (presets/, repos/), Schema v6 config.toml, system dark detector, state.toml
+    ├── config/                 # XDG paths (presets/, repos/), Schema v7 config.toml, system dark detector, state.toml
     ├── core/                   # Image/video preprocessing ("images", "video"), holiday registry, RgbColor, MD3 + ANSI 16, 13 presets
     ├── registry/               # Remote registry client (feature "registry"; types shared with "tui")
     ├── wallpaper/              # WallpaperProvider trait, Wayland/DE/X11 backends (features "wallpaper", "wayland", "x11", "de")
     ├── template/               # MiniJinja (SemiStrict), symlink-safe safe_write(), path/hook safety policies, marker & INI/JSON patching
-    ├── process.rs              # Bounded subprocess runner (5s timeout, process-group SIGKILL, 16-slot detached pool)
+    ├── process.rs              # Bounded subprocess runner (1.5s–2s timeouts, process-group SIGKILL, 16-slot detached pool)
     ├── tui/                    # Event-driven Ratatui loop, TerminalGuard panic-hook RAII, non-blocking mpsc registry worker
     └── i18n/                   # English and Russian localization catalogs
 ```
@@ -238,7 +238,7 @@ Registry & Template Management:
   -y, --yes                Confirm install/remove prompts non-interactively
 
 General Options:
-  -w, --wallpaper <PATH>   Path to wallpaper image (PNG, JPG, GIF, WebP)
+  -w, --wallpaper <PATH>   Path to wallpaper image/video (PNG, JPG, GIF, WebP, MP4/MKV/WebM/MOV/M4V)
   -i, --wizard, --init     Launch first-run configuration wizard
       --no-backup          Disable creation of backup copies (.bak, .original)
       --backup             Enable creation of backup copies (.bak, .original)
@@ -257,7 +257,7 @@ TUI Controls:
   d / Delete               Remove downloaded registry program files (in Apps)
   r                        Auto-detect wallpaper from active daemon (in Theme)
   s / F2                   Open compact System Settings modal
-  ?                        Show keyboard shortcuts help overlay
+  F1 / ?                   Show keyboard shortcuts help overlay
   q / Esc                  Close modal or quit
 ```
 
@@ -275,8 +275,9 @@ TUI Controls:
 
 **Modals & Live Preview**:
 - **`SourcePicker` & `VariantPicker`**: Opened from `Source` / `Variant` in `1. Theme`. Navigating with `↑`/`↓` previews changes live across the UI; `Enter` persists to `config.toml`; `Esc` rolls back losslessly without touching disk.
-- **Compact System Settings (`s` / `F2`) vs First-Run Wizard**: `s` / `F2` opens a 7-row modal for non-duplicated system settings (Language, Header Font, Holiday Effects, Display Server, Wallpaper Backend, Backups, Auto-update rules) plus `Run Initial Setup Wizard…` for full onboarding.
-- **Help Overlay (`?`)**: Displays all contextual shortcuts at any time.
+- **`ContrastInput`**: Opened from `Contrast` in `1. Theme` for direct numeric entry in `[-1.0, 1.0]`, with live validation and lossless `Esc` rollback.
+- **Compact System Settings (`s` / `F2`) vs First-Run Wizard**: `s` / `F2` opens an 8-row modal for non-duplicated system settings (`Language`, `TUI Style` (`Expressive`/`Classic`), `Header Font`, `Holiday Effects`, `Display Server`, `Wallpaper Backend`, `Backups`, `Auto-update rules`) plus a 9th row (`Run Initial Setup Wizard…`) for full onboarding.
+- **Help Overlay (`F1` / `?`)**: Displays all contextual shortcuts at any time.
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -291,7 +292,7 @@ TUI Controls:
 | `d` / `Delete` | Remove downloaded registry program files (in `3. Apps`) |
 | `r` | Auto-detect wallpaper from active daemon (in `1. Theme`) |
 | `s` / `F2` | Open compact System Settings modal |
-| `?` | Show keyboard shortcuts help overlay |
+| `F1` / `?` | Show keyboard shortcuts help overlay |
 | `q` / `Esc` / `Ctrl+C` | Close active modal (rolling back live pickers) or quit Termonet |
 
 </details>
@@ -362,11 +363,12 @@ systemctl --user enable --now termonet.timer
 
 ## ▸ Configuration, Repositories & Custom Templates
 
-Termonet stores its commented configuration at `~/.config/termonet/config.toml` (Schema v6; missing keys use defaults, and minimal user configs without the generated header are preserved untouched), custom color presets in `~/.config/termonet/presets/*.toml`, repository sources in `~/.config/termonet/repos/*.toml`, and registry state/cache in `~/.local/state/termonet/installed.toml` and `~/.local/state/termonet/registry_cache/`:
+Termonet stores its commented configuration at `~/.config/termonet/config.toml` (Schema v7; missing keys use defaults, and minimal user configs without the generated header are preserved untouched), custom color presets in `~/.config/termonet/presets/*.toml`, repository sources in `~/.config/termonet/repos/*.toml`, and registry state/cache in `~/.local/state/termonet/installed.toml` and `~/.local/state/termonet/registry_cache/`:
 
 ```toml
 language = "en"              # "ru" | "en"
 tui_theme = "dark"           # "dark" | "light" | "system"
+tui_style = "expressive"     # "expressive" | "classic"
 font_mode = "pixel"          # "pixel" | "standard"
 holiday_mode = "auto"        # "auto" | "off" | "new-year" (override via TERMONET_HOLIDAY)
 display_server = "wayland"   # "wayland" | "x11"
@@ -380,17 +382,18 @@ create_backups = false
 ```
 
 <details>
-<summary>Full commented config.toml reference (Schema v6), custom presets & repositories</summary>
+<summary>Full commented config.toml reference (Schema v7), custom presets & repositories</summary>
 
 ```toml
 # ==============================================================================
 # Termonet Configuration
 # Path: ~/.config/termonet/config.toml
-# Schema Version: 6
+# Schema Version: 7
 # ==============================================================================
 
 language = "en"
 tui_theme = "dark"
+tui_style = "expressive"
 font_mode = "pixel"
 holiday_mode = "auto"
 display_server = "wayland"
@@ -543,15 +546,6 @@ Each custom target consists of a rule file (`~/.config/termonet/rules/<app>.toml
 
 Released versions (`v0.1.0` – `v2.4.0`) and detailed changelogs are available on [GitHub Releases](https://github.com/Denxrc/termonet/releases).
 
-- [x] **v2.0 — Advanced Color Science, Presets & Visual UX**
-  - [x] Extended multi-file rules (`[[files]]`), `is_dark`/`mode` template context, structured `ini` / `json` (JSONC) / `marker_block` `[[patches]]`, and Registry v2 `extra_templates`
-  - [x] Material 3 scheme variant customization (all 9 variants: `content`..`fruit-salad`) & continuous contrast (`-1.0..=1.0`) via Schema v4 config, `--variant`, `--contrast`, and `--save`
-  - [x] Built-in dual-mode presets (13 themes including seasonal `winter-frost`, `spruce-gold`, `midnight-spark`), extensible holiday registry (`holiday_mode`, `TERMONET_HOLIDAY`), TUI atmosphere header, and custom `~/.config/termonet/presets/*.toml` partial overrides via `--preset <name|none>` and `--list-presets`
-  - [x] Interactive TUI v2 (`Theme`, `Preview`, `Apps`, `Apply`) with live-preview engine/preset pickers, top-5 wallpaper seed candidate cycling, terminal/code/UI mockup with WCAG 2.1 contrast audit, compact `s`/`F2` System Settings modal, and `?` Help overlay
-- [x] **v2.3 — `mpvpaper` & Pure-Rust Video Wallpapers**
-  - [x] `mpvpaper` Wayland backend (`/proc` + GNU `getopt_long` permutation, `-o` options parser, `request_id` JSON IPC, `/proc/<pid>/fd` fallback for directories/playlists, network URI filtering)
-  - [x] Optional pure-Rust `video` Cargo feature (enabled by default) decoding first frame of `MP4`, `M4V`, `MOV`, `MKV`, `WebM` (`H.264`, `H.265/HEVC`, `VP9`, `AV1`) with zero external binaries (`ffmpeg`/`mpv`)
-  - [x] Universal relative/`~` path resolution (`cwd` and `/proc/<pid>/cwd`), Config Schema v6 (`v1..v5 -> v6` migration), and MSRV `1.97` / musl CI checks
 - [ ] **v3.0+ — Desktop Ecosystem & Bold Ideas**
   - [ ] XDG Desktop Portal synchronization (`org.freedesktop.appearance.color-scheme`) via D-Bus
   - [ ] Independent per-monitor theme profiles for distinct wallpapers

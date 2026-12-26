@@ -122,6 +122,9 @@ jobs:
       - name: Check MSRV compilation
         run: cargo check --locked --all-targets
 
+      - name: Run MSRV tests
+        run: cargo test --locked
+
   musl-check:
     name: Static Musl Target Check (x86_64-unknown-linux-musl)
     runs-on: ubuntu-latest

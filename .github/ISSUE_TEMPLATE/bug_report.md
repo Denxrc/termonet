@@ -19,7 +19,7 @@ A clear description of what you expected to happen.
 - **Termonet version** (`termonet --version`):
 - **OS / Distro** (e.g. Gentoo, Arch, Ubuntu):
 - **Display Server & Compositor / DE** (e.g. Hyprland, Sway, GNOME, KDE Plasma, i3):
-- **Wallpaper Manager** (e.g. `awww`, `swww`, `hyprpaper`, `swaybg`, `wpaperd`, `feh`, `nitrogen`):
+- **Wallpaper Manager** (e.g. `awww`, `swww`, `hyprpaper`, `swaybg`, `mpvpaper`, `wpaperd`, `feh`, `nitrogen`):
 - **Terminal Emulator** (e.g. Kitty, Foot, Alacritty):
 
 ## Diagnostics (`termonet --debug-wallpaper`)
