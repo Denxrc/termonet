@@ -34,6 +34,69 @@ fn strip_block_comments_on_line<'a>(line: &'a str, in_block_comment: &mut bool) 
     Cow::Owned(active)
 }
 
+/// Replaces an existing marker-delimited block in place, returning `Ok(Some(Cow::Borrowed(content)))`
+/// when identical or `Ok(None)` when the opening marker is absent.
+pub(super) fn replace_marker_block_in_place<'a>(
+    content: &'a str,
+    begin_marker: &str,
+    end_marker: &str,
+    block: &str,
+) -> Result<Option<Cow<'a, str>>> {
+    let Some(begin_idx) = content.find(begin_marker) else {
+        return Ok(None);
+    };
+    let Some(end_rel_idx) = content[begin_idx..].find(end_marker) else {
+        return Err(TermonetError::Template(format!(
+            "Found opening marker '{begin_marker}' without matching closing marker '{end_marker}'"
+        )));
+    };
+    let end_idx = begin_idx + end_rel_idx + end_marker.len();
+    if content[begin_idx..end_idx] == *block {
+        return Ok(Some(Cow::Borrowed(content)));
+    }
+    let old_block_len = end_idx - begin_idx;
+    let mut result = String::with_capacity(content.len() + block.len() - old_block_len);
+    result.push_str(&content[..begin_idx]);
+    result.push_str(block);
+    result.push_str(&content[end_idx..]);
+    Ok(Some(Cow::Owned(result)))
+}
+
+/// Inserts a fresh marker block at `Top` (preserving a leading `#!` shebang) or `Bottom`.
+pub(super) fn insert_block_at_position(
+    content: &str,
+    block: &str,
+    eol: &str,
+    position: ImportPosition,
+) -> String {
+    match position {
+        ImportPosition::Top => {
+            if content.starts_with("#!") {
+                if let Some(first_nl) = content.find('\n') {
+                    let shebang = &content[..=first_nl];
+                    let rest = &content[first_nl + 1..];
+                    return format!("{shebang}{block}{eol}{rest}");
+                }
+                return format!("{content}{eol}{block}{eol}");
+            }
+            if content.is_empty() {
+                format!("{block}{eol}")
+            } else {
+                format!("{block}{eol}{content}")
+            }
+        }
+        ImportPosition::Bottom => {
+            if content.is_empty() {
+                format!("{block}{eol}")
+            } else if content.ends_with('\n') {
+                format!("{content}{block}{eol}")
+            } else {
+                format!("{content}{eol}{block}{eol}")
+            }
+        }
+    }
+}
+
 /// Injects or updates an import line within the content string, returning `Cow::Borrowed(content)`
 /// with zero full-file allocations when an identical Termonet marker block already exists.
 ///
@@ -55,23 +118,9 @@ pub fn inject_import_cow<'a>(
     let block = format!("{begin_marker}{eol}{import_line}{eol}{end_marker}");
 
     // Case 1: Termonet block already exists -> short-circuit if identical, else replace in-place
-    if let Some(begin_idx) = content.find(begin_marker) {
-        let Some(end_rel_idx) = content[begin_idx..].find(end_marker) else {
-            return Err(TermonetError::Template(format!(
-                "Found opening marker '{begin_marker}' without matching closing marker '{end_marker}'"
-            )));
-        };
-        let end_idx = begin_idx + end_rel_idx + end_marker.len();
-        if content[begin_idx..end_idx] == block {
-            return Ok(Cow::Borrowed(content));
-        }
-        let old_block_len = end_idx - begin_idx;
-        let needed_cap = content.len() + block.len() - old_block_len;
-        let mut result = String::with_capacity(needed_cap);
-        result.push_str(&content[..begin_idx]);
-        result.push_str(&block);
-        result.push_str(&content[end_idx..]);
-        return Ok(Cow::Owned(result));
+    if let Some(updated) = replace_marker_block_in_place(content, begin_marker, end_marker, &block)?
+    {
+        return Ok(updated);
     }
 
     // Case 2: Check for foreign / legacy color imports (e.g. pywal, old color includes)
@@ -138,49 +187,7 @@ pub fn inject_import_cow<'a>(
     }
 
     // Case 3: Fresh insertion at Top or Bottom
-    let out = match position {
-        ImportPosition::Top => {
-            if content.starts_with("#!") {
-                // Keep shebang at line 0 if present
-                if let Some(first_nl) = content.find('\n') {
-                    let shebang = &content[..=first_nl];
-                    let rest = &content[first_nl + 1..];
-                    return Ok(Cow::Owned(format!("{shebang}{block}{eol}{rest}")));
-                }
-                return Ok(Cow::Owned(format!("{content}{eol}{block}{eol}")));
-            }
-            if content.is_empty() {
-                format!("{block}{eol}")
-            } else {
-                format!("{block}{eol}{content}")
-            }
-        }
-        ImportPosition::Bottom => {
-            if content.is_empty() {
-                format!("{block}{eol}")
-            } else if content.ends_with('\n') {
-                format!("{content}{block}{eol}")
-            } else {
-                format!("{content}{eol}{block}{eol}")
-            }
-        }
-    };
-    Ok(Cow::Owned(out))
-}
-
-/// Injects or updates an import line within the content string, enclosed in Termonet marker comments.
-///
-/// If a Termonet block already exists, it is updated in-place.
-/// If an existing legacy/pywal color import line exists, it is replaced with the Termonet block.
-/// Otherwise, the block is prepended or appended according to `position`.
-///
-/// # Errors
-/// Returns `TermonetError::Template` if an opening Termonet marker exists without a matching closing marker.
-pub fn inject_import(
-    content: &str,
-    import_line: &str,
-    position: ImportPosition,
-    style: CommentStyle,
-) -> Result<String> {
-    inject_import_cow(content, import_line, position, style).map(Cow::into_owned)
+    Ok(Cow::Owned(insert_block_at_position(
+        content, &block, eol, position,
+    )))
 }

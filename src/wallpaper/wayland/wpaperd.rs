@@ -10,6 +10,7 @@ use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::non_empty_env_path;
 use crate::wallpaper::path::{sanitize_wallpaper_path, validate_wallpaper_path};
+use crate::wallpaper::provider::DetailedQueryResult;
 
 use super::{WAYLAND_CMD_TIMEOUT, retain_existing};
 
@@ -49,34 +50,62 @@ pub(crate) fn wpaperd_state_dir_candidates() -> Vec<PathBuf> {
     candidates
 }
 
-/// Queries active wallpapers from `wpaperd` by trying `wpaperctl all-wallpapers` first,
-/// falling back to inspecting symlinks in its state/cache directory.
-pub fn query_wpaperd() -> Result<MonitorWallpapers> {
+/// Queries active wallpapers from `wpaperd` via `wpaperctl` or state symlinks with diagnostics.
+pub(crate) fn query_wpaperd_detailed() -> DetailedQueryResult {
+    let mut raw = None;
+    let mut error = None;
+    let mut resolved = None;
+
     // 1. Try wpaperctl all-wallpapers CLI
     let mut wpaper_cmd = Command::new("wpaperctl");
     wpaper_cmd.arg("all-wallpapers");
-    if let Ok(output) = run_command_with_timeout(&mut wpaper_cmd, WAYLAND_CMD_TIMEOUT)
-        && output.status.success()
-    {
+    if let Ok(output) = run_command_with_timeout(&mut wpaper_cmd, WAYLAND_CMD_TIMEOUT) {
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed = retain_existing(parse_wpaperctl_output(&stdout));
-        if !parsed.is_empty() {
-            return Ok(MonitorWallpapers { outputs: parsed });
+        raw = Some(format!(
+            "Command 'wpaperctl all-wallpapers':\n{}",
+            stdout.trim()
+        ));
+        if output.status.success() {
+            let parsed = retain_existing(parse_wpaperctl_output(&stdout));
+            if !parsed.is_empty() {
+                resolved = Some(MonitorWallpapers { outputs: parsed });
+            }
+        } else {
+            error = Some(String::from_utf8_lossy(&output.stderr).to_string());
         }
     }
 
     // 2. Fallback: inspect symlinks in state directory
-    for dir in wpaperd_state_dir_candidates() {
-        if dir.is_dir()
-            && let Ok(monitors) = query_wpaperd_from_dir(&dir)
-        {
-            return Ok(monitors);
+    if resolved.is_none() {
+        for dir in wpaperd_state_dir_candidates() {
+            if dir.is_dir()
+                && let Ok(monitors) = query_wpaperd_from_dir(&dir)
+            {
+                raw = Some(format!(
+                    "Symlinks in {}: {} output(s)",
+                    dir.display(),
+                    monitors.outputs.len()
+                ));
+                resolved = Some(monitors);
+                error = None;
+                break;
+            }
         }
     }
 
-    Err(TermonetError::WallpaperNotFound(
-        "No active wpaperd wallpapers found".into(),
-    ))
+    DetailedQueryResult {
+        monitors: resolved,
+        raw_output: raw,
+        error,
+    }
+}
+
+/// Queries active wallpapers from `wpaperd` by trying `wpaperctl all-wallpapers` first,
+/// falling back to inspecting symlinks in its state/cache directory.
+pub fn query_wpaperd() -> Result<MonitorWallpapers> {
+    query_wpaperd_detailed().monitors.ok_or_else(|| {
+        TermonetError::WallpaperNotFound("No active wpaperd wallpapers found".into())
+    })
 }
 
 /// Helper function to inspect symlinks in a wpaperd output directory.

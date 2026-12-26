@@ -357,11 +357,12 @@ fn test_cli_theme_persists_even_on_cache_hit() {
     let rgb = crate::core::RgbColor::new(0x11, 0x22, 0x33);
     let fp = AppStateCache::compute_config_fingerprint(&config.enabled_programs, None, None);
     let mut cache = AppStateCache::default();
-    cache.update_source_with_fingerprint(
+    cache.update_source_with_options(
         &crate::config::CacheSource::Color(rgb),
         false,
         &rgb,
         Some(fp),
+        crate::core::PaletteOptions::default(),
     );
     cache.save_to_path(&state_file).unwrap();
 

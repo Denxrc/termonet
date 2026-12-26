@@ -9,7 +9,7 @@ use crate::template::safe_write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) fn current_epoch_secs() -> u64 {
     SystemTime::now()
@@ -141,35 +141,18 @@ pub(super) fn acquire_lock_file_with_timeout(
     lock_path: &Path,
     timeout: Duration,
 ) -> Result<fs::File> {
-    if let Some(parent) = lock_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(lock_path)?;
-
-    let start = Instant::now();
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(fs::TryLockError::WouldBlock) => {
-                if start.elapsed() >= timeout {
-                    return Err(TermonetError::Registry(format!(
-                        "Timed out after {:?} waiting for lock file {}",
-                        timeout,
-                        lock_path.display()
-                    )));
-                }
-                std::thread::sleep(Duration::from_millis(15));
-            }
-            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+    crate::template::backup::acquire_advisory_lock_with_timeout(
+        lock_path,
+        timeout,
+        Duration::from_millis(15),
+    )
+    .map_err(|err| {
+        if err.kind() == ErrorKind::TimedOut {
+            TermonetError::Registry(err.to_string())
+        } else {
+            err.into()
         }
-    }
+    })
 }
 
 pub(super) fn acquire_lock_file(lock_path: &Path) -> Result<fs::File> {

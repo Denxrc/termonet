@@ -203,7 +203,10 @@ fn test_cycle_monitor_wallpaper_caches_palette_and_invalidates_on_file_change() 
 
     // Seed cache for p2 with a distinctive palette for its current fingerprint
     let sentinel_seed = crate::core::RgbColor::new(0x12, 0x34, 0x56);
-    let sentinel_pal = GeneratedPalette::from_seed_color(sentinel_seed.into());
+    let sentinel_pal = GeneratedPalette::from_seed_color_with_options(
+        sentinel_seed.into(),
+        crate::core::PaletteOptions::default(),
+    );
     let p2_hash = crate::config::AppStateCache::compute_hash(&p2).unwrap();
     state
         .monitor_palettes
@@ -239,7 +242,10 @@ fn test_cycle_monitor_wallpaper_noop_when_active_preset_is_some() {
     state.config.primary_monitor = Some("DP-1".into());
     state.active_preset = Some("catppuccin".into());
     let initial_seed = crate::core::RgbColor::new(0x1e, 0x1e, 0x2e);
-    state.palette = Some(GeneratedPalette::from_seed_color(initial_seed.into()));
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
+        initial_seed.into(),
+        crate::core::PaletteOptions::default(),
+    ));
 
     state.cycle_monitor_wallpaper_dir(true);
     state.cycle_monitor_wallpaper_dir(false);
@@ -582,8 +588,9 @@ fn test_transactional_apply_theme_fallback_cache_and_manual_hex_preset_clear() {
     state.custom_config_path = Some(cfg_path.clone());
     state.custom_state_path = Some(state_path.clone());
     state.custom_templates_dir = Some(tpl_dir);
-    state.palette = Some(GeneratedPalette::from_seed_color(
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
         material_colors::color::Rgb::new(0x38, 0x5e, 0x72),
+        crate::core::PaletteOptions::default(),
     ));
     state.programs = vec![crate::tui::app::ProgramItem {
         id: "broken-app".to_string(),
@@ -770,8 +777,9 @@ fn test_apply_theme_preserves_unloaded_enabled_programs_and_deduplicates_hooks()
     state.custom_config_path = Some(cfg_path.clone());
     state.custom_state_path = Some(state_path);
     state.custom_templates_dir = Some(tpl_dir);
-    state.palette = Some(GeneratedPalette::from_seed_color(
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
         material_colors::color::Rgb::new(0x38, 0x5e, 0x72),
+        crate::core::PaletteOptions::default(),
     ));
     state.programs = vec![
         crate::tui::app::ProgramItem {

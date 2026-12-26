@@ -158,20 +158,6 @@ impl TemplateEngine {
         tmpl.render(ctx)
             .map_err(|e| TermonetError::Template(e.to_string()))
     }
-
-    /// Renders a template string in-memory using the provided palette and active theme mode.
-    ///
-    /// # Errors
-    /// Returns `TermonetError::Template` if rendering or template parsing fails.
-    pub fn render_string(
-        &self,
-        template_source: &str,
-        palette: &GeneratedPalette,
-        is_dark: bool,
-    ) -> Result<String> {
-        let ctx = self.build_context(palette, is_dark);
-        self.render_string_with_context(template_source, &ctx)
-    }
 }
 
 impl Default for TemplateEngine {

@@ -1,10 +1,23 @@
 use super::*;
 use material_colors::color::Rgb as MaterialRgb;
 
+fn render_with_palette(
+    engine: &TemplateEngine,
+    template_source: &str,
+    palette: &GeneratedPalette,
+    is_dark: bool,
+) -> Result<String> {
+    let ctx = engine.build_context(palette, is_dark);
+    engine.render_string_with_context(template_source, &ctx)
+}
+
 #[test]
 fn test_template_rendering_direct_fields_and_filters() {
     let seed = MaterialRgb::new(0x21, 0x96, 0xf3);
-    let palette = GeneratedPalette::from_seed_color(seed);
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    );
     let engine = TemplateEngine::new();
 
     let template = r#"
@@ -19,7 +32,7 @@ terminal_bg: {{ terminal.background.hex }}
 active_primary: {{ active.primary.hex }}
 "#;
 
-    let rendered_dark = engine.render_string(template, &palette, true).unwrap();
+    let rendered_dark = render_with_palette(&engine, template, &palette, true).unwrap();
     assert!(rendered_dark.contains("hex_field: #"));
     assert!(rendered_dark.contains("strip_field: "));
     assert!(!rendered_dark.contains("strip_field: #"));
@@ -32,7 +45,7 @@ active_primary: {{ active.primary.hex }}
         palette.dark.primary.to_hex()
     )));
 
-    let rendered_light = engine.render_string(template, &palette, false).unwrap();
+    let rendered_light = render_with_palette(&engine, template, &palette, false).unwrap();
     assert!(rendered_light.contains(&format!(
         "active_primary: {}",
         palette.light.primary.to_hex()
@@ -48,10 +61,11 @@ fn test_rgb_filter_fallback_extracts_g_correctly() {
     let engine = TemplateEngine::new();
     // Test rendering a template with custom context having distinct r, g, b without precomputed `rgb` string
     let custom_template = "{{ {'r': 12, 'g': 34, 'b': 56} | rgb }}";
-    let palette = GeneratedPalette::from_seed_color(MaterialRgb::new(1, 2, 3));
-    let rendered = engine
-        .render_string(custom_template, &palette, true)
-        .unwrap();
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        MaterialRgb::new(1, 2, 3),
+        crate::core::PaletteOptions::default(),
+    );
+    let rendered = render_with_palette(&engine, custom_template, &palette, true).unwrap();
     assert_eq!(rendered.trim(), "12, 34, 56");
 }
 
@@ -59,11 +73,20 @@ fn test_rgb_filter_fallback_extracts_g_correctly() {
 fn test_stress_template_engine_garbage_and_fuzzing() {
     let engine = TemplateEngine::new();
     let seed = MaterialRgb::new(128, 64, 32);
-    let palette = GeneratedPalette::from_seed_color(seed);
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    );
 
     // Plain text strings without template tags render verbatim
-    assert_eq!(engine.render_string("", &palette, true).unwrap(), "");
-    assert_eq!(engine.render_string("}}", &palette, true).unwrap(), "}}");
+    assert_eq!(
+        render_with_palette(&engine, "", &palette, true).unwrap(),
+        ""
+    );
+    assert_eq!(
+        render_with_palette(&engine, "}}", &palette, true).unwrap(),
+        "}}"
+    );
 
     // Syntax and filter errors must produce typed Template errors without panics
     let malformed_templates = [
@@ -75,8 +98,8 @@ fn test_stress_template_engine_garbage_and_fuzzing() {
     ];
 
     for tpl in malformed_templates {
-        let res_dark = engine.render_string(tpl, &palette, true);
-        let res_light = engine.render_string(tpl, &palette, false);
+        let res_dark = render_with_palette(&engine, tpl, &palette, true);
+        let res_light = render_with_palette(&engine, tpl, &palette, false);
         assert!(
             res_dark.is_err(),
             "Malformed template must return Err: {tpl}"
@@ -95,7 +118,10 @@ fn test_stress_concurrent_template_rendering() {
 
     let engine = Arc::new(TemplateEngine::new());
     let seed = MaterialRgb::new(0x42, 0x85, 0xF4);
-    let palette = Arc::new(GeneratedPalette::from_seed_color(seed));
+    let palette = Arc::new(GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    ));
 
     let template_str = "
         Primary: {{ active.primary | hex }}
@@ -111,9 +137,9 @@ fn test_stress_concurrent_template_rendering() {
         let pal = Arc::clone(&palette);
         let h = thread::spawn(move || {
             for _ in 0..200 {
-                let rendered_dark = eng.render_string(template_str, &pal, true);
+                let rendered_dark = render_with_palette(&eng, template_str, &pal, true);
                 assert!(rendered_dark.is_ok());
-                let rendered_light = eng.render_string(template_str, &pal, false);
+                let rendered_light = render_with_palette(&eng, template_str, &pal, false);
                 assert!(rendered_light.is_ok());
             }
         });
@@ -130,7 +156,10 @@ fn test_stress_concurrent_template_rendering() {
 fn test_stress_massive_template_rendering_throughput() {
     let engine = TemplateEngine::new();
     let seed = MaterialRgb::new(0x10, 0x20, 0x30);
-    let palette = GeneratedPalette::from_seed_color(seed);
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    );
 
     let mut massive_template = String::with_capacity(100_000);
     for i in 0..1_000 {
@@ -144,7 +173,7 @@ fn test_stress_massive_template_rendering_throughput() {
     }
 
     let start = std::time::Instant::now();
-    let rendered = engine.render_string(&massive_template, &palette, true);
+    let rendered = render_with_palette(&engine, &massive_template, &palette, true);
     let elapsed = start.elapsed();
 
     assert!(
@@ -161,54 +190,44 @@ fn test_stress_massive_template_rendering_throughput() {
 #[test]
 fn test_engine_rejects_undefined_var_and_invalid_hex_filter() {
     let engine = TemplateEngine::new();
-    let palette = GeneratedPalette::from_seed_color(MaterialRgb::new(0x21, 0x96, 0xf3));
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        MaterialRgb::new(0x21, 0x96, 0xf3),
+        crate::core::PaletteOptions::default(),
+    );
 
     // Direct field checks that RgbColorView still exposes hex/strip/rgb
-    let ok = engine
-        .render_string(
-            "{{ dark.primary.hex }} {{ dark.primary.strip }} {{ dark.primary.rgb }}",
-            &palette,
-            true,
-        )
-        .unwrap();
+    let ok = render_with_palette(
+        &engine,
+        "{{ dark.primary.hex }} {{ dark.primary.strip }} {{ dark.primary.rgb }}",
+        &palette,
+        true,
+    )
+    .unwrap();
     assert!(ok.starts_with('#'));
 
     // SemiStrict rejects undefined variable output
-    assert!(
-        engine
-            .render_string("{{ typo_var }}", &palette, true)
-            .is_err()
-    );
+    assert!(render_with_palette(&engine, "{{ typo_var }}", &palette, true).is_err());
     // SemiStrict allows truthiness check on missing optional keys
     assert_eq!(
-        engine
-            .render_string("{% if missing_opt %}x{% endif %}", &palette, true)
-            .unwrap(),
+        render_with_palette(&engine, "{% if missing_opt %}x{% endif %}", &palette, true).unwrap(),
         ""
     );
 
     // Invalid hex or alpha values passed to color filters must return errors
+    assert!(render_with_palette(&engine, "{{ 'not_hex' | hex }}", &palette, true).is_err());
+    assert!(render_with_palette(&engine, "{{ 'not_hex' | hypr_rgb }}", &palette, true).is_err());
     assert!(
-        engine
-            .render_string("{{ 'not_hex' | hex }}", &palette, true)
-            .is_err()
-    );
-    assert!(
-        engine
-            .render_string("{{ 'not_hex' | hypr_rgb }}", &palette, true)
-            .is_err()
-    );
-    assert!(
-        engine
-            .render_string("{{ '#112233' | hypr_rgba('zz') }}", &palette, true)
-            .is_err()
+        render_with_palette(&engine, "{{ '#112233' | hypr_rgba('zz') }}", &palette, true).is_err()
     );
 }
 
 #[test]
 fn test_lazy_object_context_reuse_and_enumeration() {
     let engine = TemplateEngine::new();
-    let palette = GeneratedPalette::from_seed_color(MaterialRgb::new(0x1a, 0x2b, 0x3c));
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        MaterialRgb::new(0x1a, 0x2b, 0x3c),
+        crate::core::PaletteOptions::default(),
+    );
     let ctx = engine.build_context(&palette, true);
 
     let t1 = "{{ seed_color.hex }}|{{ seed_color.strip }}|{{ seed_color.rgb }}|{{ seed_color.r }},{{ seed_color.g }},{{ seed_color.b }}";
@@ -233,7 +252,10 @@ fn test_lazy_object_context_reuse_and_enumeration() {
 #[test]
 fn test_template_context_exposes_is_dark_and_mode() {
     let engine = TemplateEngine::new();
-    let palette = GeneratedPalette::from_seed_color(MaterialRgb::new(0x21, 0x96, 0xf3));
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        MaterialRgb::new(0x21, 0x96, 0xf3),
+        crate::core::PaletteOptions::default(),
+    );
     let tpl = "{% if is_dark %}dark{% else %}light{% endif %}:{{ mode }}";
 
     let ctx_dark = engine.build_context(&palette, true);

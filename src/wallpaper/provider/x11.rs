@@ -7,74 +7,9 @@ use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::non_empty_env_path;
-use crate::wallpaper::path::clean_wallpaper_path;
+use crate::wallpaper::path::{clean_wallpaper_path, tokenize_shell_words};
 
 use super::{ProviderDiagnostic, WallpaperProvider};
-
-/// Tokenizes a shell command line respecting single quotes, double quotes, and backslash escapes.
-fn shell_tokenize(line: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    let mut has_token = false;
-
-    for ch in line.chars() {
-        if escaped {
-            current.push(ch);
-            escaped = false;
-            has_token = true;
-            continue;
-        }
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
-            } else {
-                current.push(ch);
-            }
-            has_token = true;
-            continue;
-        }
-        if in_double {
-            match ch {
-                '"' => in_double = false,
-                '\\' => escaped = true,
-                _ => current.push(ch),
-            }
-            has_token = true;
-            continue;
-        }
-        match ch {
-            '\'' => {
-                in_single = true;
-                has_token = true;
-            }
-            '"' => {
-                in_double = true;
-                has_token = true;
-            }
-            '\\' => {
-                escaped = true;
-                has_token = true;
-            }
-            c if c.is_whitespace() => {
-                if has_token {
-                    tokens.push(std::mem::take(&mut current));
-                    has_token = false;
-                }
-            }
-            c => {
-                current.push(c);
-                has_token = true;
-            }
-        }
-    }
-    if has_token {
-        tokens.push(current);
-    }
-    tokens
-}
 
 /// Parses `~/.fehbg` script content and extracts the first existing wallpaper file path.
 #[must_use]
@@ -84,7 +19,7 @@ pub fn parse_fehbg_content(content: &str) -> Option<PathBuf> {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let tokens = shell_tokenize(trimmed);
+        let tokens = tokenize_shell_words(trimmed);
         if tokens.is_empty() {
             continue;
         }

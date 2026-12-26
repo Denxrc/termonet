@@ -291,10 +291,69 @@ pub fn sanitize_wallpaper_path(raw: &str) -> Option<PathBuf> {
     sanitize_wallpaper_path_with_base(raw, None)
 }
 
-/// Sanitizes an input path and resolves relative paths against `base_dir` (normalizing `.`/`..`).
+/// Tokenizes a shell command line respecting single quotes, double quotes, and backslash escapes.
+#[cfg(any(feature = "wayland", feature = "x11"))]
 #[must_use]
-pub fn resolve_wallpaper_path_with_base(raw: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
-    sanitize_wallpaper_path_with_base(raw, base_dir)
+pub(crate) fn tokenize_shell_words(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut escape = false;
+
+    for ch in raw.chars() {
+        if escape {
+            current.push(ch);
+            in_token = true;
+            escape = false;
+            continue;
+        }
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+                in_token = true;
+            }
+            Some('"') => {
+                if ch == '"' {
+                    quote = None;
+                } else if ch == '\\' {
+                    escape = true;
+                } else {
+                    current.push(ch);
+                }
+                in_token = true;
+            }
+            None => {
+                if ch.is_whitespace() {
+                    if in_token {
+                        tokens.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                } else if ch == '\\' {
+                    escape = true;
+                    in_token = true;
+                } else if ch == '\'' || ch == '"' {
+                    quote = Some(ch);
+                    in_token = true;
+                } else {
+                    current.push(ch);
+                    in_token = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if escape {
+        current.push('\\');
+    }
+    if in_token {
+        tokens.push(current);
+    }
+    tokens
 }
 
 /// Validates whether a given path physically exists on disk and is a regular file.

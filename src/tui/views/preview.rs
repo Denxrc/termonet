@@ -47,7 +47,7 @@ pub fn render_preview(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     let t = get_translations(state.config.language);
-    let (primary_color, secondary_color) = state.ui_colors();
+    let (primary_color, _) = state.ui_colors();
 
     let Some(ref palette) = state.palette else {
         let warn_color = if state.is_dark_mode() {
@@ -75,7 +75,6 @@ pub fn render_preview(frame: &mut Frame, area: Rect, state: &AppState) {
     let is_dark = state.is_dark_mode();
     let scheme = palette.scheme_for(is_dark);
     let term = palette.terminal_for(is_dark);
-    let outline_color = Color::from(scheme.outline);
 
     let tokens = super::common::UiTokens::from_state(state);
     let (left, right) = if area.width >= 76 {
@@ -108,10 +107,10 @@ pub fn render_preview(frame: &mut Frame, area: Rect, state: &AppState) {
 
     match state.preview_right_pane {
         PreviewRightPane::Contrast => {
-            render_wcag_card(frame, right, scheme, term, outline_color, state, t);
+            render_wcag_card(frame, right, scheme, term, state, t);
         }
         PreviewRightPane::AnsiTable => {
-            render_ansi_table_card(frame, right, term, secondary_color, outline_color, state, t);
+            render_ansi_table_card(frame, right, term, state, t);
         }
     }
 }
@@ -275,7 +274,6 @@ fn render_wcag_card(
     area: Rect,
     scheme: &MaterialScheme,
     term: &TerminalPalette,
-    outline_color: Color,
     state: &AppState,
     t: &'static Translations,
 ) {
@@ -354,7 +352,6 @@ fn render_wcag_card(
         ]));
     }
 
-    let _ = outline_color;
     let title = format!(
         " {} {} ",
         t.preview_wcag_title.trim(),
@@ -370,8 +367,6 @@ fn render_ansi_table_card(
     frame: &mut Frame,
     area: Rect,
     term: &TerminalPalette,
-    secondary_color: Color,
-    outline_color: Color,
     state: &AppState,
     t: &'static Translations,
 ) {
@@ -403,7 +398,6 @@ fn render_ansi_table_card(
         &term.color15,
     ];
 
-    let _ = (outline_color, secondary_color);
     let title = format!(
         " {} {} ",
         t.preview_ansi_title.trim(),

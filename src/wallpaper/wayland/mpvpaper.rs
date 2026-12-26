@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use crate::error::{Result, TermonetError};
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::path::{
-    is_playlist_extension, is_supported_wallpaper_extension, resolve_wallpaper_path_with_base,
-    sanitize_wallpaper_path_with_base,
+    is_playlist_extension, is_supported_wallpaper_extension, sanitize_wallpaper_path_with_base,
+    tokenize_shell_words,
 };
 
 use super::retain_existing;
@@ -94,68 +94,6 @@ fn strip_file_scheme(raw: &str) -> &str {
     } else {
         trimmed
     }
-}
-
-fn tokenize_shell_words(raw: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_token = false;
-    let mut quote: Option<char> = None;
-    let mut escape = false;
-
-    for ch in raw.chars() {
-        if escape {
-            current.push(ch);
-            in_token = true;
-            escape = false;
-            continue;
-        }
-        match quote {
-            Some('\'') => {
-                if ch == '\'' {
-                    quote = None;
-                } else {
-                    current.push(ch);
-                }
-                in_token = true;
-            }
-            Some('"') => {
-                if ch == '"' {
-                    quote = None;
-                } else if ch == '\\' {
-                    escape = true;
-                } else {
-                    current.push(ch);
-                }
-                in_token = true;
-            }
-            None => {
-                if ch.is_whitespace() {
-                    if in_token {
-                        tokens.push(std::mem::take(&mut current));
-                        in_token = false;
-                    }
-                } else if ch == '\\' {
-                    escape = true;
-                    in_token = true;
-                } else if ch == '\'' || ch == '"' {
-                    quote = Some(ch);
-                    in_token = true;
-                } else {
-                    current.push(ch);
-                    in_token = true;
-                }
-            }
-            _ => {}
-        }
-    }
-    if escape {
-        current.push('\\');
-    }
-    if in_token {
-        tokens.push(current);
-    }
-    tokens
 }
 
 /// Extracts `--playlist` / `playlist` and `--input-ipc-server` / `input-ipc-server` from `-o` / `--mpv-options`.
@@ -393,9 +331,7 @@ fn scan_proc_fd_for_media(fd_dir: &Path, preferred_dir: Option<&Path>) -> Option
 }
 
 fn resolve_local_candidate(raw: &str, proc_cwd: Option<&Path>) -> Option<PathBuf> {
-    let stripped = strip_file_scheme(raw);
-    resolve_wallpaper_path_with_base(stripped, proc_cwd)
-        .or_else(|| sanitize_wallpaper_path_with_base(stripped, proc_cwd))
+    sanitize_wallpaper_path_with_base(strip_file_scheme(raw), proc_cwd)
 }
 
 /// Queries active wallpapers from `mpvpaper` by inspecting `/proc`, optional `mpv` IPC, and `/proc/<pid>/fd`.
@@ -457,7 +393,7 @@ pub(super) fn collect_mpvpaper_proc_entry(
 
     // 1. Live query via optional mpv `input-ipc-server` socket
     if let Some(ipc_raw) = parsed.ipc_socket.as_deref()
-        && let Some(sock_path) = resolve_wallpaper_path_with_base(ipc_raw, proc_cwd.as_deref())
+        && let Some(sock_path) = sanitize_wallpaper_path_with_base(ipc_raw, proc_cwd.as_deref())
         && let Some(ipc_target) = query_mpv_ipc_path(&sock_path)
     {
         if is_network_or_virtual_uri(&ipc_target) {

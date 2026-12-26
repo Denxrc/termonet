@@ -18,7 +18,8 @@ fn test_gif_decode() {
     ));
     std::fs::write(&temp_path, &gif_data).expect("write temp gif");
 
-    let p = GeneratedPalette::from_image_path(&temp_path).expect("gif decode failed");
+    let p = GeneratedPalette::from_image_path_with_options(&temp_path, PaletteOptions::default())
+        .expect("gif decode failed");
     assert_eq!(p.seed_color.to_hex().len(), 7);
     let _ = std::fs::remove_file(&temp_path);
 }
@@ -38,7 +39,7 @@ fn test_vibrant_seed_extraction() {
 #[test]
 fn test_palette_generation_from_seed() {
     let seed = MaterialRgb::new(0x2a, 0x85, 0x55);
-    let palette = GeneratedPalette::from_seed_color(seed);
+    let palette = GeneratedPalette::from_seed_color_with_options(seed, PaletteOptions::default());
 
     assert_eq!(palette.seed_color.r, 0x2a);
     assert_eq!(palette.seed_color.g, 0x85);
@@ -87,7 +88,7 @@ fn test_palette_generation_from_synthetic_image() {
 
     let dynamic_img = image::DynamicImage::ImageRgb8(img);
     let pixels = to_material_pixels(&dynamic_img);
-    let palette = GeneratedPalette::from_pixels(&pixels);
+    let palette = GeneratedPalette::from_pixels_with_options(&pixels, PaletteOptions::default());
 
     assert_eq!(palette.seed_color.to_hex().len(), 7);
     assert_eq!(palette.terminal.foreground.to_hex().len(), 7);
@@ -101,13 +102,14 @@ fn test_stress_directory_and_binary_garbage_as_wallpaper() {
     // 1. Target is a directory instead of a regular file
     let dir_path = temp_dir.join(format!("termonet_dir_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir_path);
-    let res = GeneratedPalette::from_image_path(&dir_path);
+    let res = GeneratedPalette::from_image_path_with_options(&dir_path, PaletteOptions::default());
     assert!(res.is_err(), "Palette from directory must fail cleanly");
     let _ = std::fs::remove_dir(&dir_path);
 
     // 2. Target is a non-existent file
     let non_existent = temp_dir.join("non_existent_123456789.png");
-    let res = GeneratedPalette::from_image_path(&non_existent);
+    let res =
+        GeneratedPalette::from_image_path_with_options(&non_existent, PaletteOptions::default());
     assert!(
         res.is_err(),
         "Palette from non-existent file must fail cleanly"
@@ -120,7 +122,8 @@ fn test_stress_directory_and_binary_garbage_as_wallpaper() {
         [0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x11, 0x22, 0x33],
     )
     .unwrap();
-    let res = GeneratedPalette::from_image_path(&garbage_file);
+    let res =
+        GeneratedPalette::from_image_path_with_options(&garbage_file, PaletteOptions::default());
     assert!(res.is_err(), "Palette from garbage bytes must fail cleanly");
     let _ = std::fs::remove_file(&garbage_file);
 }
@@ -230,7 +233,8 @@ fn test_default_options_match_legacy_from_seed_color_byte_for_byte() {
     ];
 
     for seed in seeds {
-        let legacy = GeneratedPalette::from_seed_color(seed);
+        let legacy =
+            GeneratedPalette::from_seed_color_with_options(seed, PaletteOptions::default());
         let with_default =
             GeneratedPalette::from_seed_color_with_options(seed, PaletteOptions::default());
         assert_eq!(
@@ -352,7 +356,10 @@ fn test_contrast_level_scales_dark_and_light_ansi_tones() {
             contrast_level: f64::NAN,
         },
     );
-    assert_eq!(nan_palette, GeneratedPalette::from_seed_color(seed));
+    assert_eq!(
+        nan_palette,
+        GeneratedPalette::from_seed_color_with_options(seed, PaletteOptions::default())
+    );
 }
 
 #[cfg(feature = "images")]
@@ -395,7 +402,10 @@ fn test_extract_seed_candidates_preserves_best_seed_at_zero_and_deduplicates() {
     // from_pixels_with_candidates must match from_pixels and align seed_color with candidates[0]
     let (palette, rgb_candidates) =
         GeneratedPalette::from_pixels_with_candidates(&pixels, PaletteOptions::default());
-    assert_eq!(palette, GeneratedPalette::from_pixels(&pixels));
+    assert_eq!(
+        palette,
+        GeneratedPalette::from_pixels_with_options(&pixels, PaletteOptions::default())
+    );
     assert_eq!(rgb_candidates.len(), candidates.len());
     assert_eq!(palette.seed_color, rgb_candidates[0]);
 

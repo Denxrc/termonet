@@ -12,8 +12,7 @@ pub use monitor::MonitorWallpapers;
 pub use path::{
     SUPPORTED_PLAYLIST_EXTENSIONS, SUPPORTED_RASTER_EXTENSIONS, SUPPORTED_VIDEO_EXTENSIONS,
     clean_wallpaper_path, is_playlist_extension, is_supported_wallpaper_extension, percent_decode,
-    resolve_wallpaper_path_with_base, sanitize_wallpaper_path, sanitize_wallpaper_path_with_base,
-    validate_wallpaper_path,
+    sanitize_wallpaper_path, sanitize_wallpaper_path_with_base, validate_wallpaper_path,
 };
 pub use provider::{WallpaperProvider, all_providers};
 
@@ -97,7 +96,7 @@ pub fn get_wallpaper_monitors(
         WallpaperBackend::Awww | WallpaperBackend::Swww => {
             #[cfg(feature = "wayland")]
             {
-                wayland::query_awww_or_swww()
+                provider::AwwwProvider.query()
             }
             #[cfg(not(feature = "wayland"))]
             {
@@ -107,7 +106,7 @@ pub fn get_wallpaper_monitors(
         WallpaperBackend::Hyprpaper => {
             #[cfg(feature = "wayland")]
             {
-                wayland::query_hyprpaper()
+                provider::HyprpaperProvider.query()
             }
             #[cfg(not(feature = "wayland"))]
             {
@@ -117,7 +116,7 @@ pub fn get_wallpaper_monitors(
         WallpaperBackend::Swaybg => {
             #[cfg(feature = "wayland")]
             {
-                wayland::query_swaybg()
+                provider::SwaybgProvider.query()
             }
             #[cfg(not(feature = "wayland"))]
             {
@@ -127,7 +126,7 @@ pub fn get_wallpaper_monitors(
         WallpaperBackend::Mpvpaper => {
             #[cfg(feature = "wayland")]
             {
-                wayland::query_mpvpaper()
+                provider::MpvpaperProvider.query()
             }
             #[cfg(not(feature = "wayland"))]
             {
@@ -137,7 +136,7 @@ pub fn get_wallpaper_monitors(
         WallpaperBackend::Wpaperd => {
             #[cfg(feature = "wayland")]
             {
-                wayland::query_wpaperd()
+                provider::WpaperdProvider.query()
             }
             #[cfg(not(feature = "wayland"))]
             {
@@ -147,7 +146,7 @@ pub fn get_wallpaper_monitors(
         WallpaperBackend::Gnome => {
             #[cfg(feature = "de")]
             {
-                de::query_gnome()
+                provider::GnomeProvider.query()
             }
             #[cfg(not(feature = "de"))]
             {
@@ -157,7 +156,7 @@ pub fn get_wallpaper_monitors(
         WallpaperBackend::Kde => {
             #[cfg(feature = "de")]
             {
-                de::query_kde()
+                provider::KdeProvider.query()
             }
             #[cfg(not(feature = "de"))]
             {

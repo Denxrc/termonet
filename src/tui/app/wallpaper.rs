@@ -51,7 +51,7 @@ impl AppState {
         let user_cwd = std::env::current_dir().ok();
         #[cfg(feature = "wallpaper")]
         let resolved_candidate =
-            crate::wallpaper::resolve_wallpaper_path_with_base(trimmed, user_cwd.as_deref())
+            crate::wallpaper::sanitize_wallpaper_path_with_base(trimmed, user_cwd.as_deref())
                 .filter(|p| crate::wallpaper::validate_wallpaper_path(p))
                 .unwrap_or_else(|| {
                     crate::config::paths::AppPaths::resolve_from_base(trimmed, user_cwd.as_deref())

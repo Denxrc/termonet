@@ -15,11 +15,9 @@ mod safety;
 #[path = "mod_test.rs"]
 mod tests;
 
-pub use inject::{inject_import, inject_import_cow};
+pub use inject::inject_import_cow;
 use safety::sanitize_rule_id;
-pub use safety::{
-    HookTrustLevel, PathSafetyContext, check_target_path_safety, classify_reload_cmd,
-};
+pub use safety::{HookTrustLevel, PathSafetyContext, classify_reload_cmd};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

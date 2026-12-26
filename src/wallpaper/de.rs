@@ -12,6 +12,7 @@ use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::non_empty_env_path;
 use crate::wallpaper::path::sanitize_wallpaper_path;
+use crate::wallpaper::provider::DetailedQueryResult;
 
 const DE_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
 
@@ -35,8 +36,8 @@ pub(crate) fn parse_gsettings_background_list(raw: &str) -> HashMap<&str, &str> 
     map
 }
 
-/// Queries active wallpaper in GNOME desktop via `gsettings`.
-pub fn query_gnome() -> Result<MonitorWallpapers> {
+/// Queries active wallpaper in GNOME desktop via `gsettings` with diagnostic metadata.
+pub(crate) fn query_gnome_detailed() -> DetailedQueryResult {
     // Query background keys and color-scheme concurrently (2 subprocesses instead of 3-4 sequential calls)
     let (bg_res, scheme_res) = std::thread::scope(|s| {
         let h_bg = s.spawn(|| {
@@ -57,9 +58,11 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
         bg_res.as_ref(),
         Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound
     ) {
-        return Err(TermonetError::WallpaperNotFound(
-            "gsettings binary not found in PATH".into(),
-        ));
+        return DetailedQueryResult {
+            monitors: None,
+            raw_output: None,
+            error: Some("gsettings binary not found in PATH".into()),
+        };
     }
 
     let bg_out = bg_res.and_then(std::result::Result::ok);
@@ -73,37 +76,51 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
         .map(parse_gsettings_background_list)
         .unwrap_or_default();
 
-    // 0. Check if wallpaper rendering is completely disabled (picture-options == 'none')
+    let mut raw_lines = Vec::new();
     let pic_opt_val = bg_map.get("picture-options").copied();
-    if let Some(val) = pic_opt_val {
-        if val.trim_matches(|c| c == '\'' || c == '"') == "none" {
-            return Err(TermonetError::WallpaperNotFound(
-                "GNOME wallpaper rendering is disabled (picture-options is 'none')".into(),
-            ));
-        }
-    } else {
+    let resolved_pic_opt = pic_opt_val.map(str::to_string).or_else(|| {
         let mut pic_cmd = Command::new("gsettings");
         pic_cmd.args(["get", "org.gnome.desktop.background", "picture-options"]);
-        if let Ok(out) = run_command_with_timeout(&mut pic_cmd, DE_CMD_TIMEOUT)
-            && out.status.success()
-        {
-            let opt = String::from_utf8_lossy(&out.stdout);
-            let trimmed_opt = opt.trim().trim_matches(|c| c == '\'' || c == '"');
-            if trimmed_opt == "none" {
-                return Err(TermonetError::WallpaperNotFound(
-                    "GNOME wallpaper rendering is disabled (picture-options is 'none')".into(),
-                ));
-            }
-        }
+        let out = run_command_with_timeout(&mut pic_cmd, DE_CMD_TIMEOUT).ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    });
+    if let Some(ref val) = resolved_pic_opt {
+        raw_lines.push(format!("picture-options: {val}"));
+    }
+
+    let scheme_val = scheme_out
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    if let Some(ref val) = scheme_val {
+        raw_lines.push(format!("color-scheme: {val}"));
+    }
+    if let Some(&val) = bg_map.get("picture-uri-dark") {
+        raw_lines.push(format!("picture-uri-dark: {val}"));
+    }
+    if let Some(&val) = bg_map.get("picture-uri") {
+        raw_lines.push(format!("picture-uri: {val}"));
+    }
+
+    let raw_output = (!raw_lines.is_empty()).then(|| raw_lines.join("\n"));
+
+    // 0. Check if wallpaper rendering is completely disabled (picture-options == 'none')
+    if resolved_pic_opt
+        .as_deref()
+        .is_some_and(|v| v.trim_matches(|c| c == '\'' || c == '"') == "none")
+    {
+        return DetailedQueryResult {
+            monitors: None,
+            raw_output,
+            error: Some("GNOME wallpaper rendering is disabled (picture-options is 'none')".into()),
+        };
     }
 
     // 1. Detect light vs dark preference
-    let is_dark = match scheme_out {
-        Some(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout).contains("prefer-dark")
-        }
-        _ => false,
-    };
+    let is_dark = scheme_val
+        .as_deref()
+        .is_some_and(|v| v.contains("prefer-dark"));
 
     let (primary_key, secondary_key) = if is_dark {
         ("picture-uri-dark", "picture-uri")
@@ -136,7 +153,11 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
     {
         let mut outputs = HashMap::new();
         outputs.insert("default".to_string(), path);
-        return Ok(MonitorWallpapers { outputs });
+        return DetailedQueryResult {
+            monitors: Some(MonitorWallpapers { outputs }),
+            raw_output,
+            error: None,
+        };
     }
 
     // 3. Fallback to secondary key
@@ -146,12 +167,30 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
     {
         let mut outputs = HashMap::new();
         outputs.insert("default".to_string(), path);
-        return Ok(MonitorWallpapers { outputs });
+        return DetailedQueryResult {
+            monitors: Some(MonitorWallpapers { outputs }),
+            raw_output,
+            error: None,
+        };
     }
 
-    Err(TermonetError::WallpaperNotFound(
-        "No active GNOME wallpaper found via gsettings or wallpaper file does not exist".into(),
-    ))
+    DetailedQueryResult {
+        monitors: None,
+        raw_output,
+        error: Some(
+            "No active GNOME wallpaper found via gsettings or wallpaper file does not exist".into(),
+        ),
+    }
+}
+
+/// Queries active wallpaper in GNOME desktop via `gsettings`.
+pub fn query_gnome() -> Result<MonitorWallpapers> {
+    let detail = query_gnome_detailed();
+    detail.monitors.ok_or_else(|| {
+        TermonetError::WallpaperNotFound(detail.error.unwrap_or_else(|| {
+            "No active GNOME wallpaper found via gsettings or wallpaper file does not exist".into()
+        }))
+    })
 }
 
 fn query_gsettings_key(key: &str) -> Option<PathBuf> {
@@ -338,8 +377,8 @@ fn parse_resolution(p: &Path) -> u64 {
     0
 }
 
-/// Queries active wallpaper in KDE Plasma via config parsing.
-pub fn query_kde() -> Result<MonitorWallpapers> {
+/// Returns candidate paths for KDE Plasma's `plasma-org.kde.plasma.desktop-appletsrc`.
+pub(crate) fn kde_config_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(config_dir) = non_empty_env_path("XDG_CONFIG_HOME") {
         candidates.push(config_dir.join("plasma-org.kde.plasma.desktop-appletsrc"));
@@ -347,6 +386,12 @@ pub fn query_kde() -> Result<MonitorWallpapers> {
     if let Some(home) = AppPaths::home_dir() {
         candidates.push(home.join(".config/plasma-org.kde.plasma.desktop-appletsrc"));
     }
+    candidates
+}
+
+/// Queries active wallpaper in KDE Plasma via config parsing.
+pub fn query_kde() -> Result<MonitorWallpapers> {
+    let candidates = kde_config_candidates();
 
     // Resolve dark/light preference lazily only if a KDE wallpaper resolves to a theme package directory
     let mut cached_is_dark: Option<bool> = None;

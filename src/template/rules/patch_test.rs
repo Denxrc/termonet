@@ -8,9 +8,65 @@ use crate::core::GeneratedPalette;
 use crate::error::TermonetError;
 use crate::template::TemplateEngine;
 
-use super::patch_ini::{apply_ini_patch, patch_ini_content};
-use super::patch_marker::{apply_marker_block_patch, inject_marker_block_cow};
-use super::{CommentStyle, ImportPosition, PatchFormat, RulePatch, ThemeCondition};
+use super::patch_ini::patch_ini_content;
+use super::patch_marker::inject_marker_block_cow;
+use super::{CommentStyle, ImportPosition, PatchFormat, ProgramRule, RulePatch, ThemeCondition};
+
+fn apply_ini_patch(
+    patch: &RulePatch,
+    dest: &std::path::Path,
+    engine: &TemplateEngine,
+    ctx: &minijinja::Value,
+    create_backups: bool,
+) -> crate::error::Result<()> {
+    let mut patched = patch.clone();
+    patched.path = dest.to_path_buf();
+    let rule = ProgramRule {
+        id: "test-ini-rule".to_string(),
+        version: 2,
+        name: "TestIniRule".to_string(),
+        template: String::new(),
+        output_path: PathBuf::new(),
+        target_config: None,
+        import_line: None,
+        import_position: ImportPosition::Bottom,
+        comment_style: None,
+        reload_cmd: None,
+        files: Vec::new(),
+        patches: vec![patched],
+    };
+    rule.apply_from_templates_dir_in_batch(engine, ctx, create_backups, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_marker_block_patch(
+    rule_id: &str,
+    patch: &RulePatch,
+    dest: &std::path::Path,
+    engine: &TemplateEngine,
+    ctx: &minijinja::Value,
+    templates_dir: Option<&std::path::Path>,
+    _canon_tpl_dir: Option<&std::path::Path>,
+    create_backups: bool,
+) -> crate::error::Result<()> {
+    let mut patched = patch.clone();
+    patched.path = dest.to_path_buf();
+    let rule = ProgramRule {
+        id: rule_id.to_string(),
+        version: 2,
+        name: "TestMarkerRule".to_string(),
+        template: String::new(),
+        output_path: PathBuf::new(),
+        target_config: None,
+        import_line: None,
+        import_position: ImportPosition::Bottom,
+        comment_style: None,
+        reload_cmd: None,
+        files: Vec::new(),
+        patches: vec![patched],
+    };
+    rule.apply_from_templates_dir_in_batch(engine, ctx, create_backups, templates_dir, None)
+}
 
 static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -39,8 +95,10 @@ impl Drop for TempTestDir {
 }
 
 fn test_engine_and_ctx(is_dark: bool) -> (TemplateEngine, minijinja::Value) {
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x33, 0x66, 0x99));
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        material_colors::color::Rgb::new(0x33, 0x66, 0x99),
+        crate::core::PaletteOptions::default(),
+    );
     let engine = TemplateEngine::new();
     let ctx = engine.build_context(&palette, is_dark);
     (engine, ctx)

@@ -605,7 +605,10 @@ fn test_render_palette_with_multi_monitors() {
     let config = AppConfig::default();
     let mut state = AppState::new(config);
     let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
-    state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+    state.palette = Some(crate::core::GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    ));
     state.active_monitors = vec![
         ("DP-1".into(), std::path::PathBuf::from("/path/to/dp.png")),
         (
@@ -639,7 +642,10 @@ fn test_render_palette_with_input_modal() {
     let config = AppConfig::default();
     let mut state = AppState::new(config);
     let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
-    state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+    state.palette = Some(crate::core::GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    ));
     state.open_wallpaper_input();
 
     terminal
@@ -699,7 +705,10 @@ fn test_apply_theme_execution() {
     state.custom_state_path = Some(temp_dir.join("state.toml"));
     state.custom_templates_dir = Some(temp_dir.clone());
     let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
-    state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+    state.palette = Some(crate::core::GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    ));
 
     state.programs = vec![ProgramItem {
         id: "testkitty".to_string(),
@@ -877,7 +886,10 @@ fn test_footer_hints_per_step() {
 #[test]
 fn test_ui_colors_respect_tui_theme() {
     let seed = material_colors::color::Rgb::new(0x21, 0x96, 0xf3);
-    let palette = GeneratedPalette::from_seed_color(seed);
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    );
 
     let dark_config = AppConfig {
         tui_theme: crate::config::TuiTheme::Dark,
@@ -1128,7 +1140,10 @@ fn test_render_palette_narrow_and_scrolling_modal_input() {
     };
     let mut state = AppState::new(config);
     let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
-    state.palette = Some(GeneratedPalette::from_seed_color(seed));
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    ));
     state.wallpaper_path = Some("/home/user/very/long/path/to/wallpapers/nature.png".into());
     state.open_wallpaper_input();
     if let Some(ActiveModal::WallpaperInput(ref mut inp)) = state.active_modal {
@@ -2088,7 +2103,10 @@ fn test_apply_theme_collects_errors_honors_custom_config_and_skips_state_on_part
     state.custom_templates_dir = Some(temp_dir.clone());
     state.wallpaper_path = Some(temp_dir.join("wall.png").display().to_string());
     let seed = material_colors::color::Rgb::new(0x11, 0x44, 0x88);
-    state.palette = Some(crate::core::GeneratedPalette::from_seed_color(seed));
+    state.palette = Some(crate::core::GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    ));
     state.programs = vec![
         ProgramItem {
             id: "bad".into(),
@@ -3327,7 +3345,10 @@ fn test_tui_v2_preview_renders_code_wcag_and_toggles_ansi_table() {
         ..Default::default()
     });
     let seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
-    state.palette = Some(GeneratedPalette::from_seed_color(seed));
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    ));
     state.current_step = Step::Preview;
     assert_eq!(state.preview_right_pane, PreviewRightPane::Contrast);
 
@@ -3589,7 +3610,10 @@ fn test_tui_v2_help_modal_and_narrow_terminal_stress_no_panic() {
             ..Default::default()
         });
         let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
-        state.palette = Some(GeneratedPalette::from_seed_color(seed));
+        state.palette = Some(GeneratedPalette::from_seed_color_with_options(
+            seed,
+            crate::core::PaletteOptions::default(),
+        ));
         state.wallpaper_path = Some("/tmp/wallpapers/sunset.png".into());
         state.seed_candidates = vec![
             RgbColor::new(0x42, 0x85, 0xf4),
@@ -3696,7 +3720,10 @@ fn test_tui_v2_lazy_seed_candidate_extraction_on_old_cache() {
     let mut state = AppState::new(AppConfig::default());
     state.current_step = Step::Theme;
     state.wallpaper_path = Some(wall_png.display().to_string());
-    state.palette = Some(GeneratedPalette::from_seed_color(initial_seed.into()));
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
+        initial_seed.into(),
+        crate::core::PaletteOptions::default(),
+    ));
     state.seed_candidates = vec![initial_seed];
     state.selected_seed_idx = 0;
 
@@ -3830,7 +3857,10 @@ fn test_tui_v2_f1_toggles_help_modal_and_footer_fits_80_cols() {
             ..Default::default()
         });
         let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
-        state.palette = Some(GeneratedPalette::from_seed_color(seed));
+        state.palette = Some(GeneratedPalette::from_seed_color_with_options(
+            seed,
+            crate::core::PaletteOptions::default(),
+        ));
 
         // F1 opens Help modal and F1 closes it
         state.handle_key(crossterm::event::KeyEvent::from(
@@ -3913,7 +3943,10 @@ fn test_tui_v2_source_picker_swatches_truncation_and_theme_surface_preview() {
     });
     state.custom_presets_dir = Some(presets_dir);
     let seed = material_colors::color::Rgb::new(0x42, 0x85, 0xf4);
-    state.palette = Some(GeneratedPalette::from_seed_color(seed));
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    ));
     state.current_step = Step::Theme;
 
     // Tall terminal (>= 24 height, >= 76 width) renders Live Surface Preview card
@@ -4313,8 +4346,9 @@ fn test_source_picker_seasonal_grouping_badge_rollback_and_local_override() {
     });
     state.custom_config_path = Some(temp_dir.join("config.toml"));
     state.custom_presets_dir = Some(presets_dir.clone());
-    state.palette = Some(GeneratedPalette::from_seed_color(
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
         material_colors::color::Rgb::new(0x42, 0x85, 0xf4),
+        crate::core::PaletteOptions::default(),
     ));
     state.active_holiday = Some(HolidayId::NewYear);
 
@@ -4466,7 +4500,10 @@ fn test_tui_expressive_vs_classic_surface_rendering() {
     use ratatui::style::Color;
 
     let seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
-    let palette = GeneratedPalette::from_seed_color(seed);
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    );
     let expected_canvas_bg = Color::from(palette.dark.background);
 
     for (width, height) in [(200u16, 50u16), (100u16, 30u16), (80u16, 24u16)] {
@@ -4590,7 +4627,10 @@ fn test_expressive_modals_and_wizard_use_consistent_markers() {
     use ratatui::style::Color;
 
     let seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
-    let palette = GeneratedPalette::from_seed_color(seed);
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        seed,
+        crate::core::PaletteOptions::default(),
+    );
     let surface_variant_bg = Color::from(palette.dark.surface_variant);
 
     let buffer_text = |term: &Terminal<TestBackend>| -> String {
@@ -4882,8 +4922,9 @@ fn test_cycle_contrast_step_advances_to_next_quarter_without_skipping() {
         std::process::id()
     ));
     state.custom_config_path = Some(temp_cfg.clone());
-    state.palette = Some(GeneratedPalette::from_seed_color(
+    state.palette = Some(GeneratedPalette::from_seed_color_with_options(
         material_colors::color::Rgb::new(0x42, 0x85, 0xf4),
+        crate::core::PaletteOptions::default(),
     ));
 
     state.cycle_contrast_step();

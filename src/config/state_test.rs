@@ -23,10 +23,17 @@ fn test_state_cache_roundtrip() -> Result<()> {
 
     let loaded = AppStateCache::load_from_path(&file)?;
     assert_eq!(loaded, cache);
-    assert!(loaded.is_up_to_date(&CacheSource::Wallpaper(&wall_file), true));
-    assert!(!loaded.is_up_to_date(
+    assert!(loaded.is_up_to_date_with_options(
+        &CacheSource::Wallpaper(&wall_file),
+        true,
+        None,
+        PaletteOptions::default(),
+    ));
+    assert!(!loaded.is_up_to_date_with_options(
         &CacheSource::Wallpaper(Path::new("/home/user/other.png")),
-        true
+        true,
+        None,
+        PaletteOptions::default(),
     ));
 
     let _ = fs::remove_file(&file);
@@ -45,19 +52,31 @@ fn test_state_cache_mtime_invalidation() -> Result<()> {
 
     let mut cache = AppStateCache::default();
     let source = CacheSource::Wallpaper(&img_file);
-    cache.update_source(&source, true, &RgbColor::new(0, 0, 0));
-    assert!(cache.is_up_to_date(&source, true));
+    cache.update_source_with_options(
+        &source,
+        true,
+        &RgbColor::new(0, 0, 0),
+        None,
+        PaletteOptions::default(),
+    );
+    assert!(cache.is_up_to_date_with_options(&source, true, None, PaletteOptions::default()));
 
     // Overwrite file with different size
     fs::write(
         &img_file,
         b"modified new wallpaper content with different size and data",
     )?;
-    assert!(!cache.is_up_to_date(&source, true));
+    assert!(!cache.is_up_to_date_with_options(&source, true, None, PaletteOptions::default()));
 
     // Update cache -> now up to date again
-    cache.update_source(&source, true, &RgbColor::new(0, 0, 0));
-    assert!(cache.is_up_to_date(&source, true));
+    cache.update_source_with_options(
+        &source,
+        true,
+        &RgbColor::new(0, 0, 0),
+        None,
+        PaletteOptions::default(),
+    );
+    assert!(cache.is_up_to_date_with_options(&source, true, None, PaletteOptions::default()));
 
     let _ = fs::remove_file(&img_file);
     let _ = fs::remove_dir(&temp_dir);
@@ -71,15 +90,21 @@ fn test_cache_invalidation_on_theme_mode_switch() {
     fs::write(&wall, b"fake_png_data").unwrap();
 
     let source = CacheSource::Wallpaper(&wall);
-    cache.update_source(&source, true, &crate::core::RgbColor::new(0x38, 0x5e, 0x72));
+    cache.update_source_with_options(
+        &source,
+        true,
+        &crate::core::RgbColor::new(0x38, 0x5e, 0x72),
+        None,
+        PaletteOptions::default(),
+    );
 
-    assert!(cache.is_up_to_date(&source, true));
+    assert!(cache.is_up_to_date_with_options(&source, true, None, PaletteOptions::default()));
     // Toggling to light mode (is_dark = false) must invalidate cache!
-    assert!(!cache.is_up_to_date(&source, false));
+    assert!(!cache.is_up_to_date_with_options(&source, false, None, PaletteOptions::default()));
 
     // Deleting the file on disk must also invalidate cache
     let _ = fs::remove_file(&wall);
-    assert!(!cache.is_up_to_date(&source, true));
+    assert!(!cache.is_up_to_date_with_options(&source, true, None, PaletteOptions::default()));
 }
 
 #[test]
@@ -90,15 +115,20 @@ fn test_cache_source_switching_from_wallpaper_to_color() {
 
     let wall_source = CacheSource::Wallpaper(&wall);
     let color = crate::core::RgbColor::new(0x11, 0x22, 0x33);
-    cache.update_source(&wall_source, true, &color);
+    cache.update_source_with_options(&wall_source, true, &color, None, PaletteOptions::default());
 
     // Switching to explicit standalone color must invalidate wallpaper cache
     let color_source = CacheSource::Color(color);
-    assert!(!cache.is_up_to_date(&color_source, true));
+    assert!(!cache.is_up_to_date_with_options(
+        &color_source,
+        true,
+        None,
+        PaletteOptions::default()
+    ));
 
     // Update with color source
-    cache.update_source(&color_source, true, &color);
-    assert!(cache.is_up_to_date(&color_source, true));
+    cache.update_source_with_options(&color_source, true, &color, None, PaletteOptions::default());
+    assert!(cache.is_up_to_date_with_options(&color_source, true, None, PaletteOptions::default()));
     assert_eq!(cache.last_wallpaper_path, None);
     assert_eq!(cache.last_wallpaper_hash, None);
     assert_eq!(cache.last_seed_color.as_deref(), Some("#112233"));
@@ -131,7 +161,12 @@ fn test_cache_invalidates_when_hash_missing_or_config_changes() {
         last_registry_sync_at: None,
         ..Default::default()
     };
-    assert!(!partial_cache.is_up_to_date(&source, true));
+    assert!(!partial_cache.is_up_to_date_with_options(
+        &source,
+        true,
+        None,
+        PaletteOptions::default()
+    ));
 
     let fp1 = AppStateCache::compute_config_fingerprint(
         &["kitty".into()],
@@ -139,8 +174,14 @@ fn test_cache_invalidates_when_hash_missing_or_config_changes() {
         Some(&tpl_dir),
     );
     let mut cache = AppStateCache::default();
-    cache.update_source_with_fingerprint(&source, true, &color, Some(fp1.clone()));
-    assert!(cache.is_up_to_date_with_config(&source, true, Some(&fp1)));
+    cache.update_source_with_options(
+        &source,
+        true,
+        &color,
+        Some(fp1.clone()),
+        PaletteOptions::default(),
+    );
+    assert!(cache.is_up_to_date_with_options(&source, true, Some(&fp1), PaletteOptions::default()));
 
     // Adding a program invalidates fingerprint
     let fp2 = AppStateCache::compute_config_fingerprint(
@@ -149,7 +190,12 @@ fn test_cache_invalidates_when_hash_missing_or_config_changes() {
         Some(&tpl_dir),
     );
     assert_ne!(fp1, fp2);
-    assert!(!cache.is_up_to_date_with_config(&source, true, Some(&fp2)));
+    assert!(!cache.is_up_to_date_with_options(
+        &source,
+        true,
+        Some(&fp2),
+        PaletteOptions::default()
+    ));
 
     // Modifying a template file invalidates fingerprint
     fs::write(tpl_dir.join("kitty.tmpl"), "background #000000").unwrap();
@@ -159,7 +205,12 @@ fn test_cache_invalidates_when_hash_missing_or_config_changes() {
         Some(&tpl_dir),
     );
     assert_ne!(fp1, fp3);
-    assert!(!cache.is_up_to_date_with_config(&source, true, Some(&fp3)));
+    assert!(!cache.is_up_to_date_with_options(
+        &source,
+        true,
+        Some(&fp3),
+        PaletteOptions::default()
+    ));
 
     let _ = fs::remove_dir_all(&temp_dir);
 }

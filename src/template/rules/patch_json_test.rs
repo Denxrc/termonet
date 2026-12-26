@@ -8,10 +8,34 @@ use crate::core::GeneratedPalette;
 use crate::error::TermonetError;
 use crate::template::TemplateEngine;
 
-use super::patch_json::{
-    apply_json_patch, patch_jsonc_content, render_toml_value_to_json, strip_jsonc_to_json,
-};
-use super::{ImportPosition, PatchFormat, RulePatch, ThemeCondition};
+use super::patch_json::{patch_jsonc_content, render_toml_value_to_json, strip_jsonc_to_json};
+use super::{ImportPosition, PatchFormat, ProgramRule, RulePatch, ThemeCondition};
+
+fn apply_json_patch(
+    patch: &RulePatch,
+    dest: &std::path::Path,
+    engine: &TemplateEngine,
+    ctx: &minijinja::Value,
+    create_backups: bool,
+) -> crate::error::Result<()> {
+    let mut patched = patch.clone();
+    patched.path = dest.to_path_buf();
+    let rule = ProgramRule {
+        id: "test-json-rule".to_string(),
+        version: 2,
+        name: "TestJsonRule".to_string(),
+        template: String::new(),
+        output_path: PathBuf::new(),
+        target_config: None,
+        import_line: None,
+        import_position: ImportPosition::Bottom,
+        comment_style: None,
+        reload_cmd: None,
+        files: Vec::new(),
+        patches: vec![patched],
+    };
+    rule.apply_from_templates_dir_in_batch(engine, ctx, create_backups, None, None)
+}
 
 static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -40,8 +64,10 @@ impl Drop for TempTestDir {
 }
 
 fn test_engine_and_ctx(is_dark: bool) -> (TemplateEngine, minijinja::Value) {
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x33, 0x66, 0x99));
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        material_colors::color::Rgb::new(0x33, 0x66, 0x99),
+        crate::core::PaletteOptions::default(),
+    );
     let engine = TemplateEngine::new();
     let ctx = engine.build_context(&palette, is_dark);
     (engine, ctx)

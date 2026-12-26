@@ -2,16 +2,8 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
-#[cfg(test)]
-use std::fs;
-#[cfg(test)]
-use std::io::ErrorKind;
-#[cfg(test)]
-use std::path::Path;
 
 use crate::error::{Result, TermonetError};
-#[cfg(test)]
-use crate::template::backup::{ensure_master_backup, safe_write};
 use crate::template::engine::TemplateEngine;
 
 use super::RulePatch;
@@ -219,46 +211,4 @@ pub(super) fn render_and_patch_ini<'a>(
     }
 
     patch_ini_content(original, patch.section.as_deref(), &rendered_updates)
-}
-
-/// Renders and applies a structured INI `[[patches]]` entry to `dest`.
-///
-/// Creates an immutable `.original` master backup prior to the first mutation when
-/// `create_backups` is `true`, and skips writing when the resulting file is byte-identical.
-#[cfg(test)]
-pub(super) fn apply_ini_patch(
-    patch: &RulePatch,
-    dest: &Path,
-    engine: &TemplateEngine,
-    ctx: &minijinja::Value,
-    create_backups: bool,
-) -> Result<()> {
-    let (existed, original) = match fs::symlink_metadata(dest) {
-        Ok(meta) => {
-            if meta.is_dir() || fs::metadata(dest).is_ok_and(|m| m.is_dir()) {
-                return Err(TermonetError::Config(format!(
-                    "Cannot patch INI file: destination {} is a directory",
-                    dest.display()
-                )));
-            }
-            (true, fs::read_to_string(dest)?)
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            if !patch.create_if_missing {
-                return Ok(());
-            }
-            (false, String::new())
-        }
-        Err(e) => return Err(e.into()),
-    };
-
-    let updated = render_and_patch_ini(&original, patch, engine, ctx)?;
-    if !(existed && matches!(updated, Cow::Borrowed(_))) {
-        if existed {
-            ensure_master_backup(dest, create_backups)?;
-        }
-        safe_write(dest, &updated, create_backups)?;
-    }
-
-    Ok(())
 }

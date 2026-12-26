@@ -1,9 +1,61 @@
 use std::fs;
 
-use crate::core::GeneratedPalette;
+use crate::core::{GeneratedPalette, PaletteOptions};
 use crate::template::TemplateEngine;
 
 use super::*;
+
+fn test_palette(r: u8, g: u8, b: u8) -> GeneratedPalette {
+    GeneratedPalette::from_seed_color_with_options(
+        material_colors::color::Rgb::new(r, g, b),
+        PaletteOptions::default(),
+    )
+}
+
+fn inject_import(
+    original: &str,
+    import_line: &str,
+    position: ImportPosition,
+    style: CommentStyle,
+) -> Result<String> {
+    inject_import_cow(original, import_line, position, style).map(std::borrow::Cow::into_owned)
+}
+
+fn check_target_path_safety(path: &Path) -> Result<()> {
+    PathSafetyContext::resolve_current()?.check_target_path(path)
+}
+
+fn apply_from_templates_dir(
+    rule: &ProgramRule,
+    engine: &TemplateEngine,
+    palette: &GeneratedPalette,
+    is_dark: bool,
+    create_backups: bool,
+    templates_dir: Option<&Path>,
+) -> Result<()> {
+    let ctx = engine.build_context(palette, is_dark);
+    rule.apply_from_templates_dir_in_batch(engine, &ctx, create_backups, templates_dir, None)
+}
+
+fn apply_with_hook_detached_from(
+    rule: &ProgramRule,
+    engine: &TemplateEngine,
+    palette: &GeneratedPalette,
+    is_dark: bool,
+    create_backups: bool,
+    run_hook: bool,
+    templates_dir: Option<&Path>,
+) -> Result<bool> {
+    apply_from_templates_dir(
+        rule,
+        engine,
+        palette,
+        is_dark,
+        create_backups,
+        templates_dir,
+    )?;
+    Ok(run_hook && rule.spawn_reload_hook_detached())
+}
 
 #[test]
 fn test_inject_fresh_bottom() {
@@ -173,7 +225,6 @@ fn test_execute_hook_command() {
         patches: vec![],
     };
     assert_eq!(rule_empty.effective_reload_cmd(), None);
-    assert!(!rule_empty.execute_reload_hook());
     assert!(!rule_empty.spawn_reload_hook_detached());
     assert!(!ProgramRule::spawn_hook_detached(""));
     assert!(!ProgramRule::spawn_hook_detached("   "));
@@ -208,8 +259,7 @@ fn test_spawn_hook_detached_is_non_blocking_and_apply_with_hook_detached() {
         patches: vec![],
     };
 
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x11, 0x22, 0x33));
+    let palette = test_palette(0x11, 0x22, 0x33);
     let engine = TemplateEngine::new();
     fs::write(
         temp_dir.join("kitty.tmpl"),
@@ -218,16 +268,23 @@ fn test_spawn_hook_detached_is_non_blocking_and_apply_with_hook_detached() {
     .unwrap();
 
     // run_hook = false -> returns Ok(false)
-    let ran_false = rule
-        .apply_with_hook_detached_from(&engine, &palette, true, false, false, Some(&temp_dir))
-        .unwrap();
+    let ran_false = apply_with_hook_detached_from(
+        &rule,
+        &engine,
+        &palette,
+        true,
+        false,
+        false,
+        Some(&temp_dir),
+    )
+    .unwrap();
     assert!(!ran_false);
 
     // run_hook = true -> spawns in background and returns Ok(true) immediately
     let t0 = std::time::Instant::now();
-    let ran_true = rule
-        .apply_with_hook_detached_from(&engine, &palette, true, false, true, Some(&temp_dir))
-        .unwrap();
+    let ran_true =
+        apply_with_hook_detached_from(&rule, &engine, &palette, true, false, true, Some(&temp_dir))
+            .unwrap();
     assert!(ran_true);
     assert!(t0.elapsed() < std::time::Duration::from_millis(250));
 
@@ -481,10 +538,9 @@ fn test_apply_handles_broken_symlink_without_toctou() {
         patches: vec![],
     };
     let engine = TemplateEngine::new();
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x11, 0x22, 0x33));
+    let palette = test_palette(0x11, 0x22, 0x33);
 
-    let res = rule.apply_from_templates_dir(&engine, &palette, true, false, Some(&temp_dir));
+    let res = apply_from_templates_dir(&rule, &engine, &palette, true, false, Some(&temp_dir));
     assert!(res.is_err());
     assert!(
         fs::symlink_metadata(&broken_target)
@@ -1122,12 +1178,10 @@ gtk-application-prefer-dark-theme = "{{% if is_dark %}}true{{% else %}}false{{% 
     );
     let rule = ProgramRule::from_toml(&rule_toml).unwrap();
     let engine = TemplateEngine::new();
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x33, 0x66, 0x99));
+    let palette = test_palette(0x33, 0x66, 0x99);
 
     // Apply in dark mode with backups enabled
-    rule.apply_from_templates_dir(&engine, &palette, true, true, Some(&tpl_dir))
-        .unwrap();
+    apply_from_templates_dir(&rule, &engine, &palette, true, true, Some(&tpl_dir)).unwrap();
 
     let rendered_css = fs::read_to_string(&colors_css).unwrap();
     assert!(rendered_css.contains("@define-color surface #"));
@@ -1156,8 +1210,7 @@ gtk-application-prefer-dark-theme = "{{% if is_dark %}}true{{% else %}}false{{% 
     );
 
     // Toggle to light mode and verify updated INI + immutable .original backup
-    rule.apply_from_templates_dir(&engine, &palette, false, true, Some(&tpl_dir))
-        .unwrap();
+    apply_from_templates_dir(&rule, &engine, &palette, false, true, Some(&tpl_dir)).unwrap();
 
     let light_ini = fs::read_to_string(&settings_ini).unwrap();
     assert!(light_ini.contains("gtk-theme-name=adw-gtk3\n"));
@@ -1230,12 +1283,10 @@ path = "{}"
 
     let rule = ProgramRule::from_toml(&rule_toml).unwrap();
     let engine = TemplateEngine::new();
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x22, 0x44, 0x88));
+    let palette = test_palette(0x22, 0x44, 0x88);
 
     // Initial dark apply creates theme, package.json, and patches settings.json
-    rule.apply_from_templates_dir(&engine, &palette, true, true, Some(&tpl_dir))
-        .unwrap();
+    apply_from_templates_dir(&rule, &engine, &palette, true, true, Some(&tpl_dir)).unwrap();
 
     assert!(
         fs::read_to_string(&theme_path)
@@ -1256,8 +1307,7 @@ path = "{}"
     let custom_pkg = "{ \"name\": \"user-customized\" }\n";
     fs::write(&package_path, custom_pkg).unwrap();
 
-    rule.apply_from_templates_dir(&engine, &palette, false, true, Some(&tpl_dir))
-        .unwrap();
+    apply_from_templates_dir(&rule, &engine, &palette, false, true, Some(&tpl_dir)).unwrap();
 
     assert_eq!(fs::read_to_string(&package_path).unwrap(), custom_pkg);
     assert!(
@@ -1285,7 +1335,8 @@ write_mode = "create_if_missing"
         dir_dest.display()
     ))
     .unwrap();
-    let dir_err = dir_rule.apply_from_templates_dir(&engine, &palette, true, false, Some(&tpl_dir));
+    let dir_err =
+        apply_from_templates_dir(&dir_rule, &engine, &palette, true, false, Some(&tpl_dir));
     assert!(matches!(
         dir_err,
         Err(crate::error::TermonetError::Config(_))
@@ -1329,10 +1380,8 @@ import_position = "top"
     .unwrap();
 
     let engine = TemplateEngine::new();
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x11, 0x22, 0x33));
-    rule.apply_from_templates_dir(&engine, &palette, true, true, None)
-        .unwrap();
+    let palette = test_palette(0x11, 0x22, 0x33);
+    apply_from_templates_dir(&rule, &engine, &palette, true, true, None).unwrap();
 
     // Existing output_path must remain untouched because write_mode = "create_if_missing"
     assert_eq!(fs::read_to_string(&extra_out).unwrap(), existing_extra);
@@ -1385,11 +1434,16 @@ output_path = "{}"
     .unwrap();
 
     let engine = TemplateEngine::new();
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x55, 0x22, 0x77));
+    let palette = test_palette(0x55, 0x22, 0x77);
 
-    let res_file =
-        bad_file_rule.apply_from_templates_dir(&engine, &palette, true, false, Some(&tpl_dir));
+    let res_file = apply_from_templates_dir(
+        &bad_file_rule,
+        &engine,
+        &palette,
+        true,
+        false,
+        Some(&tpl_dir),
+    );
     assert!(res_file.is_err(), "Forbidden [[files]][0] path must fail");
     assert!(
         !valid_output.exists(),
@@ -1414,8 +1468,14 @@ set = {{ key = "val" }}
     ))
     .unwrap();
 
-    let res_patch =
-        bad_patch_rule.apply_from_templates_dir(&engine, &palette, true, false, Some(&tpl_dir));
+    let res_patch = apply_from_templates_dir(
+        &bad_patch_rule,
+        &engine,
+        &palette,
+        true,
+        false,
+        Some(&tpl_dir),
+    );
     assert!(
         res_patch.is_err(),
         "Forbidden [[patches]][0] path must fail"
@@ -1479,13 +1539,10 @@ when = "light"
     .unwrap();
 
     let engine = TemplateEngine::new();
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x10, 0x80, 0x40));
+    let palette = test_palette(0x10, 0x80, 0x40);
 
     // Apply in dark mode: only dark file and dark patch execute
-    conditional_rule
-        .apply_from_templates_dir(&engine, &palette, true, false, None)
-        .unwrap();
+    apply_from_templates_dir(&conditional_rule, &engine, &palette, true, false, None).unwrap();
 
     assert_eq!(fs::read_to_string(&dark_file).unwrap(), "dark-only");
     assert!(!light_file.exists());
@@ -1516,18 +1573,14 @@ variant = "termonet-light"
     .unwrap();
 
     // Skipped in dark mode
-    pure_patch_rule
-        .apply_from_templates_dir(&engine, &palette, true, false, None)
-        .unwrap();
+    apply_from_templates_dir(&pure_patch_rule, &engine, &palette, true, false, None).unwrap();
     assert_eq!(
         fs::read_to_string(&ini_path).unwrap(),
         "[Theme]\nvariant=old\n"
     );
 
     // Applied cleanly in light mode
-    pure_patch_rule
-        .apply_from_templates_dir(&engine, &palette, false, false, None)
-        .unwrap();
+    apply_from_templates_dir(&pure_patch_rule, &engine, &palette, false, false, None).unwrap();
     assert_eq!(
         fs::read_to_string(&ini_path).unwrap(),
         "[Theme]\nvariant=termonet-light\n"
@@ -1626,11 +1679,9 @@ fn test_in_memory_patch_batching_for_nine_ini_patches_preserves_single_backup() 
     let rule = ProgramRule::from_toml(&rule_toml).unwrap();
 
     let engine = TemplateEngine::new();
-    let palette =
-        GeneratedPalette::from_seed_color(material_colors::color::Rgb::new(0x40, 0x70, 0xb0));
+    let palette = test_palette(0x40, 0x70, 0xb0);
 
-    rule.apply_from_templates_dir(&engine, &palette, true, true, None)
-        .unwrap();
+    apply_from_templates_dir(&rule, &engine, &palette, true, true, None).unwrap();
 
     let after_first = fs::read_to_string(&kdeglobals).unwrap();
     for idx in 1..=9 {
@@ -1655,8 +1706,7 @@ fn test_in_memory_patch_batching_for_nine_ini_patches_preserves_single_backup() 
     // Second apply with identical palette must be a complete no-op
     let mtime_before = fs::metadata(&kdeglobals).unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(20));
-    rule.apply_from_templates_dir(&engine, &palette, true, true, None)
-        .unwrap();
+    apply_from_templates_dir(&rule, &engine, &palette, true, true, None).unwrap();
     let mtime_after = fs::metadata(&kdeglobals).unwrap().modified().unwrap();
     assert_eq!(mtime_before, mtime_after);
     assert_eq!(

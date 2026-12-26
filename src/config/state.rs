@@ -5,10 +5,10 @@ use crate::core::color::RgbColor;
 use crate::core::{PaletteOptions, SchemeVariant};
 use crate::error::{Result, TermonetError};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, TryLockError};
+use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Source of color palette generation for state caching.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,32 +130,17 @@ impl AppStateCache {
     /// Acquires an exclusive advisory lock (`*.toml.lock`) for `state_path` with a 5s bounded wait.
     pub fn lock_for_path<P: AsRef<Path>>(state_path: P) -> Result<fs::File> {
         let lock_path = state_path.as_ref().with_extension("toml.lock");
-        if let Some(parent) = lock_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&lock_path)?;
-        let start = Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(file),
-                Err(TryLockError::WouldBlock) if start.elapsed() < Duration::from_secs(5) => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(err) => {
-                    return Err(TermonetError::Config(format!(
-                        "Failed locking state cache '{}': {err}",
-                        lock_path.display()
-                    )));
-                }
-            }
-        }
+        crate::template::backup::acquire_advisory_lock_with_timeout(
+            &lock_path,
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+        )
+        .map_err(|err| {
+            TermonetError::Config(format!(
+                "Failed locking state cache '{}': {err}",
+                lock_path.display()
+            ))
+        })
     }
 
     /// Stores up to 5 seed candidates as lowercase `#rrggbb` strings (`None` if empty).
@@ -180,34 +165,6 @@ impl AppStateCache {
                     .collect()
             })
             .unwrap_or_default()
-    }
-
-    /// Updates cache with a specific source, theme mode, and seed color.
-    pub fn update_source(&mut self, source: &CacheSource, is_dark: bool, seed_color: &RgbColor) {
-        self.update_source_with_options(
-            source,
-            is_dark,
-            seed_color,
-            None,
-            PaletteOptions::default(),
-        );
-    }
-
-    /// Updates cache with a specific source, theme mode, seed color, and config/rules fingerprint.
-    pub fn update_source_with_fingerprint(
-        &mut self,
-        source: &CacheSource,
-        is_dark: bool,
-        seed_color: &RgbColor,
-        config_fingerprint: Option<String>,
-    ) {
-        self.update_source_with_options(
-            source,
-            is_dark,
-            seed_color,
-            config_fingerprint,
-            PaletteOptions::default(),
-        );
     }
 
     /// Updates cache with a specific source, theme mode, seed color, config fingerprint, and palette engine options.
@@ -432,28 +389,6 @@ impl AppStateCache {
                     && self.last_preset_fingerprint.as_deref() == Some(*fingerprint)
             }
         }
-    }
-
-    /// Checks if source, theme mode, and optional config fingerprint match the cached state.
-    #[must_use]
-    pub fn is_up_to_date_with_config(
-        &self,
-        source: &CacheSource,
-        current_is_dark: bool,
-        config_fingerprint: Option<&str>,
-    ) -> bool {
-        self.is_up_to_date_with_options(
-            source,
-            current_is_dark,
-            config_fingerprint,
-            PaletteOptions::default(),
-        )
-    }
-
-    /// Checks if source and theme mode match the cached state.
-    #[must_use]
-    pub fn is_up_to_date(&self, source: &CacheSource, current_is_dark: bool) -> bool {
-        self.is_up_to_date_with_options(source, current_is_dark, None, PaletteOptions::default())
     }
 }
 

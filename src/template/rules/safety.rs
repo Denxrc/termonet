@@ -220,13 +220,6 @@ impl PathSafetyContext {
     }
 }
 
-/// Validates that a rule's destination (`output_path` or `target_config`) resolves inside
-/// the user's home directory and does not target forbidden system, credential, shell,
-/// autostart, or Termonet internal configuration/state paths.
-pub fn check_target_path_safety(path: &Path) -> Result<()> {
-    PathSafetyContext::resolve_current()?.check_target_path(path)
-}
-
 /// Security classification of a `reload_cmd` hook command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookTrustLevel {

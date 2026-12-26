@@ -11,6 +11,7 @@ use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::non_empty_env_path;
 use crate::wallpaper::path::{clean_wallpaper_path, sanitize_wallpaper_path};
+use crate::wallpaper::provider::DetailedQueryResult;
 
 use super::{WAYLAND_CMD_TIMEOUT, retain_existing};
 
@@ -53,47 +54,91 @@ pub(super) fn is_awww_daemon_running_in(runtime_dir: &Path) -> bool {
         || runtime_dir.join("awww").is_dir()
 }
 
-/// Queries active wallpapers from `awww` or `swww` CLI or disk cache.
-/// Prioritizes the modern `awww` binary, falling back to `swww` and finally inspecting cache directories.
-pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
+/// Queries active wallpapers from `awww` / `swww` CLI or disk cache with diagnostic metadata.
+pub(crate) fn query_awww_or_swww_detailed() -> DetailedQueryResult {
+    let mut raw = None;
+    let mut error = None;
+    let mut resolved = None;
+    let mut ran_any = false;
+
     // 1. Try awww query CLI (with --all to capture all namespaces)
     let mut awww_cmd = Command::new("awww");
     awww_cmd.args(["query", "--all"]);
-    if let Ok(output) = run_command_with_timeout(&mut awww_cmd, WAYLAND_CMD_TIMEOUT)
-        && output.status.success()
-    {
+    if let Ok(output) = run_command_with_timeout(&mut awww_cmd, WAYLAND_CMD_TIMEOUT) {
+        ran_any = true;
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed = retain_existing(parse_awww_or_swww_output(&stdout));
-        if !parsed.is_empty() {
-            return Ok(MonitorWallpapers { outputs: parsed });
+        raw = Some(format!("Command 'awww query --all':\n{}", stdout.trim()));
+        if output.status.success() {
+            let parsed = retain_existing(parse_awww_or_swww_output(&stdout));
+            if !parsed.is_empty() {
+                resolved = Some(MonitorWallpapers { outputs: parsed });
+            }
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            if !stderr.is_empty() {
+                error = Some(stderr);
+            }
         }
     }
 
     // 2. Try swww query fallback CLI
-    let mut swww_cmd = Command::new("swww");
-    swww_cmd.arg("query");
-    if let Ok(output) = run_command_with_timeout(&mut swww_cmd, WAYLAND_CMD_TIMEOUT)
-        && output.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed = retain_existing(parse_awww_or_swww_output(&stdout));
-        if !parsed.is_empty() {
-            return Ok(MonitorWallpapers { outputs: parsed });
+    if resolved.is_none() {
+        let mut swww_cmd = Command::new("swww");
+        swww_cmd.arg("query");
+        if let Ok(output) = run_command_with_timeout(&mut swww_cmd, WAYLAND_CMD_TIMEOUT) {
+            ran_any = true;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            raw = Some(format!("Command 'swww query':\n{}", stdout.trim()));
+            if output.status.success() {
+                let parsed = retain_existing(parse_awww_or_swww_output(&stdout));
+                if !parsed.is_empty() {
+                    resolved = Some(MonitorWallpapers { outputs: parsed });
+                    error = None;
+                }
+            } else if error.is_none() {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                if !stderr.is_empty() {
+                    error = Some(stderr);
+                }
+            }
         }
     }
 
     // 3. Fallback: inspect disk cache in $XDG_CACHE_HOME / ~/.cache only if runtime socket/dir exists
-    let runtime_dir = crate::wallpaper::runtime_dir_or_fallback();
-    if is_awww_daemon_running_in(&runtime_dir)
-        && let Ok(cached) = query_awww_or_swww_cache()
-    {
-        return Ok(cached);
+    if resolved.is_none() {
+        let runtime_dir = crate::wallpaper::runtime_dir_or_fallback();
+        if is_awww_daemon_running_in(&runtime_dir)
+            && let Ok(cached) = query_awww_or_swww_cache()
+        {
+            raw = Some(format!(
+                "Cache fallback: {} output(s)",
+                cached.outputs.len()
+            ));
+            resolved = Some(cached);
+            error = None;
+        }
     }
 
-    Err(TermonetError::WallpaperNotFound(
-        "No active awww or swww wallpaper detected (checked awww query, swww query, and cache)"
-            .into(),
-    ))
+    if !ran_any && resolved.is_none() && error.is_none() {
+        error = Some("Neither awww nor swww binary could be executed".into());
+    }
+
+    DetailedQueryResult {
+        monitors: resolved,
+        raw_output: raw,
+        error,
+    }
+}
+
+/// Queries active wallpapers from `awww` or `swww` CLI or disk cache.
+/// Prioritizes the modern `awww` binary, falling back to `swww` and finally inspecting cache directories.
+pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
+    query_awww_or_swww_detailed().monitors.ok_or_else(|| {
+        TermonetError::WallpaperNotFound(
+            "No active awww or swww wallpaper detected (checked awww query, swww query, and cache)"
+                .into(),
+        )
+    })
 }
 
 /// Fallback: scans `$XDG_CACHE_HOME/{awww,swww}` and `~/.cache/{awww,swww}` for cached active outputs.

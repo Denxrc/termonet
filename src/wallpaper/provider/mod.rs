@@ -4,8 +4,6 @@ use std::collections::HashMap;
 #[cfg(any(feature = "wayland", feature = "de"))]
 use std::ffi::OsStr;
 use std::path::PathBuf;
-#[cfg(any(feature = "wayland", feature = "de"))]
-use std::time::Duration;
 
 use crate::error::Result;
 use crate::wallpaper::monitor::MonitorWallpapers;
@@ -26,8 +24,14 @@ pub use wayland::{
 #[cfg(feature = "x11")]
 pub use x11::{FehProvider, NitrogenProvider, parse_fehbg_content, parse_nitrogen_cfg};
 
+/// Shared result produced by unified `query_*_detailed` helpers so `query()` and
+/// `query_diagnostic()` always follow identical detection, filtering, and fallback rules.
 #[cfg(any(feature = "wayland", feature = "de"))]
-pub(super) const PROVIDER_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
+pub(crate) struct DetailedQueryResult {
+    pub monitors: Option<MonitorWallpapers>,
+    pub raw_output: Option<String>,
+    pub error: Option<String>,
+}
 
 /// Diagnostic inspection details for an individual wallpaper provider.
 #[derive(Debug, Clone)]

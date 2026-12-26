@@ -2,10 +2,10 @@
 
 use crate::error::{Result, TermonetError};
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -304,6 +304,46 @@ pub fn create_safety_backup<P: AsRef<Path>>(path: P) -> Result<()> {
     let mode = None;
 
     atomic_write_bytes(&backup_path, &bytes, mode)
+}
+
+/// Acquires an exclusive advisory file lock on `lock_path`, retrying until `timeout`.
+pub(crate) fn acquire_advisory_lock_with_timeout(
+    lock_path: &Path,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> io::Result<fs::File> {
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path)?;
+
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) => {
+                if start.elapsed() >= timeout {
+                    return Err(io::Error::new(
+                        ErrorKind::TimedOut,
+                        format!(
+                            "Timed out after {:?} waiting for lock file {}",
+                            timeout,
+                            lock_path.display()
+                        ),
+                    ));
+                }
+                std::thread::sleep(poll_interval);
+            }
+            Err(fs::TryLockError::Error(err)) => return Err(err),
+        }
+    }
 }
 
 /// Safely writes content to disk by creating parent directories and writing atomically.

@@ -187,18 +187,6 @@ impl GeneratedPalette {
             &self.terminal_light
         }
     }
-    /// Extracts colors and generates a complete Material You palette from an image file.
-    ///
-    /// # Arguments
-    /// * `image_path` - Path to the image file (supports PNG, JPG, GIF, WebP).
-    ///
-    /// # Errors
-    /// Returns `TermonetError` if file reading or decoding fails.
-    #[cfg(feature = "images")]
-    pub fn from_image_path<P: AsRef<Path>>(image_path: P) -> Result<Self> {
-        Self::from_image_path_with_options(image_path, PaletteOptions::default())
-    }
-
     /// Extracts colors and generates a complete Material You palette from an image file using custom engine options.
     ///
     /// # Errors
@@ -226,13 +214,6 @@ impl GeneratedPalette {
         let image = load_and_preprocess_image(image_path)?;
         let pixels = to_material_pixels(&image);
         Ok(Self::from_pixels_with_candidates(&pixels, options))
-    }
-
-    /// Generates a palette directly from a slice of Material RGB pixels.
-    #[cfg(feature = "images")]
-    #[must_use]
-    pub fn from_pixels(pixels: &[MaterialRgb]) -> Self {
-        Self::from_pixels_with_options(pixels, PaletteOptions::default())
     }
 
     /// Generates a palette directly from a slice of Material RGB pixels using custom engine options.
@@ -315,12 +296,6 @@ impl GeneratedPalette {
             .first()
             .copied()
             .unwrap_or_else(|| MaterialRgb::new(0x3d, 0x66, 0x47))
-    }
-
-    /// Generates light/dark schemes and harmonized terminal colors from a given seed color.
-    #[must_use]
-    pub fn from_seed_color(seed: MaterialRgb) -> Self {
-        Self::from_seed_color_with_options(seed, PaletteOptions::default())
     }
 
     /// Generates light/dark schemes and harmonized terminal colors from a seed color and engine options.

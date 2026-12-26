@@ -6,7 +6,6 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::config::AppPaths;
-use crate::core::GeneratedPalette;
 use crate::error::{Result, TermonetError};
 use crate::template::backup::{ensure_master_backup, safe_write};
 use crate::template::engine::TemplateEngine;
@@ -85,52 +84,6 @@ fn render_file_target(
 }
 
 impl ProgramRule {
-    /// Renders the template in memory, writes the output color palette,
-    /// and safely injects the import directive into target configuration file.
-    /// If `create_backups` is true, creates `.bak` and `.original` files;
-    /// if false, updates target files cleanly and directly without backup clutter.
-    pub fn apply(
-        &self,
-        engine: &TemplateEngine,
-        palette: &GeneratedPalette,
-        is_dark: bool,
-        create_backups: bool,
-    ) -> Result<()> {
-        let templates_dir = AppPaths::templates_dir().ok();
-        self.apply_from_templates_dir(
-            engine,
-            palette,
-            is_dark,
-            create_backups,
-            templates_dir.as_deref(),
-        )
-    }
-
-    /// Renders and applies the template reading from an explicit templates directory.
-    pub fn apply_from_templates_dir(
-        &self,
-        engine: &TemplateEngine,
-        palette: &GeneratedPalette,
-        is_dark: bool,
-        create_backups: bool,
-        templates_dir: Option<&Path>,
-    ) -> Result<()> {
-        let ctx = engine.build_context(palette, is_dark);
-        self.apply_from_templates_dir_with_context(engine, &ctx, create_backups, templates_dir)
-    }
-
-    /// Renders and applies the template using a pre-built MiniJinja context `Value`
-    /// so batch applies avoid rebuilding the context on every program rule.
-    pub fn apply_from_templates_dir_with_context(
-        &self,
-        engine: &TemplateEngine,
-        ctx: &minijinja::Value,
-        create_backups: bool,
-        templates_dir: Option<&Path>,
-    ) -> Result<()> {
-        self.apply_from_templates_dir_in_batch(engine, ctx, create_backups, templates_dir, None)
-    }
-
     /// Renders and applies the template using a pre-built MiniJinja context and optional
     /// pre-resolved `PathSafetyContext` for batch execution.
     pub fn apply_from_templates_dir_in_batch(
@@ -376,16 +329,6 @@ impl ProgramRule {
         crate::process::spawn_shell_detached_bounded(trimmed, std::time::Duration::from_secs(2))
     }
 
-    /// Safely executes this rule's reload hook command synchronously if defined.
-    /// Returns `true` if the hook command was executed successfully.
-    pub fn execute_reload_hook(&self) -> bool {
-        if let Some(cmd) = self.effective_reload_cmd() {
-            Self::execute_hook_command(cmd)
-        } else {
-            false
-        }
-    }
-
     /// Spawns this rule's reload hook command without blocking the UI thread.
     /// Returns `true` if a non-empty hook command was spawned.
     pub fn spawn_reload_hook_detached(&self) -> bool {
@@ -393,53 +336,6 @@ impl ProgramRule {
             Self::spawn_hook_detached(cmd)
         } else {
             false
-        }
-    }
-
-    /// Renders and applies the template from an explicit templates directory,
-    /// optionally spawning the reload hook asynchronously.
-    pub fn apply_with_hook_detached_from(
-        &self,
-        engine: &TemplateEngine,
-        palette: &GeneratedPalette,
-        is_dark: bool,
-        create_backups: bool,
-        run_hook: bool,
-        templates_dir: Option<&Path>,
-    ) -> Result<bool> {
-        let ctx = engine.build_context(palette, is_dark);
-        self.apply_with_hook_detached_with_context(
-            engine,
-            &ctx,
-            create_backups,
-            run_hook,
-            templates_dir,
-            None,
-        )
-    }
-
-    /// Renders and applies the template using a pre-built MiniJinja context `Value`,
-    /// optionally spawning the reload hook asynchronously.
-    pub fn apply_with_hook_detached_with_context(
-        &self,
-        engine: &TemplateEngine,
-        ctx: &minijinja::Value,
-        create_backups: bool,
-        run_hook: bool,
-        templates_dir: Option<&Path>,
-        safety_ctx: Option<&PathSafetyContext>,
-    ) -> Result<bool> {
-        self.apply_from_templates_dir_in_batch(
-            engine,
-            ctx,
-            create_backups,
-            templates_dir,
-            safety_ctx,
-        )?;
-        if run_hook {
-            Ok(self.spawn_reload_hook_detached())
-        } else {
-            Ok(false)
         }
     }
 }

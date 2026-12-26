@@ -12,6 +12,7 @@ use crate::error::{Result, TermonetError};
 use crate::process::run_command_with_timeout;
 use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::path::sanitize_wallpaper_path;
+use crate::wallpaper::provider::DetailedQueryResult;
 use crate::wallpaper::{non_empty_env_path, runtime_dir_or_fallback};
 
 use super::{WAYLAND_CMD_TIMEOUT, retain_existing};
@@ -69,8 +70,12 @@ pub(crate) fn hyprpaper_conf_candidates() -> Vec<PathBuf> {
     conf_candidates
 }
 
-/// Queries active wallpapers from `hyprpaper` via UNIX IPC socket, `hyprctl`, or static config.
-pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
+/// Queries active wallpapers from `hyprpaper` via socket IPC, `hyprctl`, or config with diagnostics.
+pub(crate) fn query_hyprpaper_detailed() -> DetailedQueryResult {
+    let mut raw = None;
+    let mut error = None;
+    let mut resolved = None;
+
     // 1. Try direct Unix domain socket IPC if HYPRLAND_INSTANCE_SIGNATURE is set
     if let Some(socket_path) = hyprpaper_socket_path()
         && socket_path.exists()
@@ -82,43 +87,76 @@ pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
             let raw_bytes = read_hyprpaper_socket_response(&mut stream);
             if !raw_bytes.is_empty() {
                 let response = String::from_utf8_lossy(&raw_bytes);
+                raw = Some(format!(
+                    "Socket {}:\n{}",
+                    socket_path.display(),
+                    response.trim()
+                ));
                 let parsed = retain_existing(parse_hyprpaper_active_output(&response));
                 if !parsed.is_empty() {
-                    return Ok(MonitorWallpapers { outputs: parsed });
+                    resolved = Some(MonitorWallpapers { outputs: parsed });
                 }
             }
         }
     }
 
     // 2. Try hyprctl hyprpaper listactive CLI
-    let mut hypr_cmd = Command::new("hyprctl");
-    hypr_cmd.args(["hyprpaper", "listactive"]);
-    if let Ok(output) = run_command_with_timeout(&mut hypr_cmd, WAYLAND_CMD_TIMEOUT)
-        && output.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let parsed = retain_existing(parse_hyprpaper_active_output(&stdout));
-        if !parsed.is_empty() {
-            return Ok(MonitorWallpapers { outputs: parsed });
-        }
-    }
-
-    // 3. Fallback: Parse $XDG_CONFIG_HOME/hypr/hyprpaper.conf or ~/.config/hypr/hyprpaper.conf
-    for conf_path in hyprpaper_conf_candidates() {
-        if conf_path.is_file()
-            && let Ok(content) = std::fs::read_to_string(&conf_path)
-        {
-            let parsed = retain_existing(parse_hyprpaper_conf(&content));
-            if !parsed.is_empty() {
-                return Ok(MonitorWallpapers { outputs: parsed });
+    if resolved.is_none() {
+        let mut hypr_cmd = Command::new("hyprctl");
+        hypr_cmd.args(["hyprpaper", "listactive"]);
+        if let Ok(output) = run_command_with_timeout(&mut hypr_cmd, WAYLAND_CMD_TIMEOUT) {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            raw = Some(format!(
+                "Command 'hyprctl hyprpaper listactive':\n{}",
+                stdout.trim()
+            ));
+            if output.status.success() {
+                let parsed = retain_existing(parse_hyprpaper_active_output(&stdout));
+                if !parsed.is_empty() {
+                    resolved = Some(MonitorWallpapers { outputs: parsed });
+                }
+            } else {
+                error = Some(String::from_utf8_lossy(&output.stderr).to_string());
             }
         }
     }
 
-    Err(TermonetError::WallpaperNotFound(
-        "No active hyprpaper wallpaper detected (socket, hyprctl, and hyprpaper.conf failed)"
-            .into(),
-    ))
+    // 3. Fallback: Parse $XDG_CONFIG_HOME/hypr/hyprpaper.conf or ~/.config/hypr/hyprpaper.conf
+    if resolved.is_none() {
+        for conf_path in hyprpaper_conf_candidates() {
+            if conf_path.is_file()
+                && let Ok(content) = std::fs::read_to_string(&conf_path)
+            {
+                let parsed = retain_existing(parse_hyprpaper_conf(&content));
+                if !parsed.is_empty() {
+                    raw = Some(format!(
+                        "File {} ({} lines)",
+                        conf_path.display(),
+                        content.lines().count()
+                    ));
+                    resolved = Some(MonitorWallpapers { outputs: parsed });
+                    error = None;
+                    break;
+                }
+            }
+        }
+    }
+
+    DetailedQueryResult {
+        monitors: resolved,
+        raw_output: raw,
+        error,
+    }
+}
+
+/// Queries active wallpapers from `hyprpaper` via UNIX IPC socket, `hyprctl`, or static config.
+pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
+    query_hyprpaper_detailed().monitors.ok_or_else(|| {
+        TermonetError::WallpaperNotFound(
+            "No active hyprpaper wallpaper detected (socket, hyprctl, and hyprpaper.conf failed)"
+                .into(),
+        )
+    })
 }
 
 /// Parses output from `hyprpaper` IPC / `hyprctl hyprpaper listactive`.
