@@ -1974,3 +1974,260 @@ fn test_sync_indexes_if_empty_fetches_newly_added_uncached_enabled_repo() {
 
     let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
 }
+
+struct HookedTransport<F> {
+    responses: HashMap<String, std::result::Result<String, String>>,
+    on_fetch: Mutex<Option<F>>,
+}
+
+impl<F: FnMut(&str) + Send> HookedTransport<F> {
+    fn new(responses: HashMap<String, std::result::Result<String, String>>, on_fetch: F) -> Self {
+        Self {
+            responses,
+            on_fetch: Mutex::new(Some(on_fetch)),
+        }
+    }
+}
+
+impl<F: FnMut(&str) + Send> RegistryTransport for HookedTransport<F> {
+    fn fetch_text(&self, url: &str, max_bytes: usize) -> Result<String> {
+        if let Some(cb) = self.on_fetch.lock().unwrap().as_mut() {
+            cb(url);
+        }
+        match self.responses.get(url) {
+            Some(Ok(body)) if body.len() <= max_bytes => Ok(body.clone()),
+            Some(Ok(_)) => Err(TermonetError::Registry("exceeds max_bytes".into())),
+            Some(Err(msg)) => Err(TermonetError::Registry(msg.clone())),
+            None => Err(TermonetError::Registry(format!(
+                "404 mock not found: {url}"
+            ))),
+        }
+    }
+}
+
+#[test]
+fn test_update_skips_when_locally_modified_during_fetch() {
+    let paths = temp_registry_paths("update_toctou_mod");
+    let r1 = sample_rule("Foot", 1, "foot.tmpl");
+    let t1 = sample_tmpl(1);
+    let r2 = sample_rule("Foot", 2, "foot.tmpl");
+    let t2 = sample_tmpl(2);
+
+    let m1 = build_manifest(&[(
+        "foot",
+        "Foot",
+        1,
+        1,
+        "1.6.0",
+        &sha256_hex(r1.as_bytes()),
+        &sha256_hex(t1.as_bytes()),
+    )]);
+    let m2 = build_manifest(&[(
+        "foot",
+        "Foot",
+        2,
+        2,
+        "1.6.0",
+        &sha256_hex(r2.as_bytes()),
+        &sha256_hex(t2.as_bytes()),
+    )]);
+
+    let mut map1 = HashMap::new();
+    map1.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m1));
+    map1.insert(format!("{OFFICIAL_REPO_URL}/rules/foot.toml"), Ok(r1));
+    map1.insert(format!("{OFFICIAL_REPO_URL}/templates/foot.tmpl"), Ok(t1));
+
+    let svc1 = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map1),
+        "1.6.0".into(),
+    );
+    svc1.ensure_default_repo_config().unwrap();
+    svc1.sync_indexes().unwrap();
+    svc1.install_programs(&["foot".into()], false, false)
+        .unwrap();
+
+    let mut map2 = HashMap::new();
+    map2.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m2));
+    map2.insert(format!("{OFFICIAL_REPO_URL}/rules/foot.toml"), Ok(r2));
+    map2.insert(format!("{OFFICIAL_REPO_URL}/templates/foot.tmpl"), Ok(t2));
+
+    let tmpl_path = paths.templates_dir.join("foot.tmpl");
+    let tmpl_path_cb = tmpl_path.clone();
+    let user_edit = "# termonet-version: 1\n# concurrent user edit\n";
+    let fired = std::sync::atomic::AtomicBool::new(false);
+    let svc2 = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        HookedTransport::new(map2, move |url: &str| {
+            if url.ends_with("/templates/foot.tmpl")
+                && !fired.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                fs::write(&tmpl_path_cb, user_edit).unwrap();
+            }
+        }),
+        "1.6.0".into(),
+    );
+
+    let report = svc2.update_installed(false, false).unwrap();
+    assert!(report.updated.is_empty());
+    assert_eq!(report.skipped_modified, vec!["foot".to_string()]);
+    assert_eq!(fs::read_to_string(&tmpl_path).unwrap(), user_edit);
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}
+
+#[test]
+fn test_update_does_not_resurrect_package_removed_during_fetch() {
+    for force in [false, true] {
+        let paths = temp_registry_paths(&format!("update_toctou_remove_{force}"));
+        let r1 = sample_rule("Foot", 1, "foot.tmpl");
+        let t1 = sample_tmpl(1);
+        let r2 = sample_rule("Foot", 2, "foot.tmpl");
+        let t2 = sample_tmpl(2);
+
+        let m1 = build_manifest(&[(
+            "foot",
+            "Foot",
+            1,
+            1,
+            "1.6.0",
+            &sha256_hex(r1.as_bytes()),
+            &sha256_hex(t1.as_bytes()),
+        )]);
+        let m2 = build_manifest(&[(
+            "foot",
+            "Foot",
+            2,
+            2,
+            "1.6.0",
+            &sha256_hex(r2.as_bytes()),
+            &sha256_hex(t2.as_bytes()),
+        )]);
+
+        let mut map1 = HashMap::new();
+        map1.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m1));
+        map1.insert(format!("{OFFICIAL_REPO_URL}/rules/foot.toml"), Ok(r1));
+        map1.insert(format!("{OFFICIAL_REPO_URL}/templates/foot.tmpl"), Ok(t1));
+
+        let svc1 = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            MockTransport::new(map1),
+            "1.6.0".into(),
+        );
+        svc1.ensure_default_repo_config().unwrap();
+        svc1.sync_indexes().unwrap();
+        svc1.install_programs(&["foot".into()], false, false)
+            .unwrap();
+
+        let mut map2 = HashMap::new();
+        map2.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m2));
+        map2.insert(format!("{OFFICIAL_REPO_URL}/rules/foot.toml"), Ok(r2));
+        map2.insert(format!("{OFFICIAL_REPO_URL}/templates/foot.tmpl"), Ok(t2));
+
+        let paths_cb = paths.clone();
+        let fired = std::sync::atomic::AtomicBool::new(false);
+        let svc2 = RegistryService::with_paths_and_transport(
+            paths.clone(),
+            HookedTransport::new(map2, move |url: &str| {
+                if url.ends_with("/templates/foot.tmpl")
+                    && !fired.swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    let remover = RegistryService::with_paths_and_transport(
+                        paths_cb.clone(),
+                        MockTransport::new(HashMap::new()),
+                        "1.6.0".into(),
+                    );
+                    remover.remove_program("foot").unwrap();
+                }
+            }),
+            "1.6.0".into(),
+        );
+
+        let report = svc2.update_installed(force, false).unwrap();
+        assert!(
+            report.updated.is_empty(),
+            "Removed package must not be resurrected (force={force})"
+        );
+        assert!(!paths.rules_dir.join("foot.toml").exists());
+        assert!(
+            svc2.load_installed_manifest()
+                .unwrap()
+                .installed
+                .iter()
+                .all(|e| e.id != "foot")
+        );
+
+        let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+    }
+}
+
+#[test]
+fn test_update_skips_when_hook_changed_on_disk_during_fetch() {
+    let paths = temp_registry_paths("update_toctou_hook");
+    let r1 = sample_rule("Foot", 1, "foot.tmpl");
+    let t1 = sample_tmpl(1);
+    let r2 = sample_rule("Foot", 2, "foot.tmpl");
+    let t2 = sample_tmpl(2);
+
+    let m1 = build_manifest(&[(
+        "foot",
+        "Foot",
+        1,
+        1,
+        "1.6.0",
+        &sha256_hex(r1.as_bytes()),
+        &sha256_hex(t1.as_bytes()),
+    )]);
+    let m2 = build_manifest(&[(
+        "foot",
+        "Foot",
+        2,
+        2,
+        "1.6.0",
+        &sha256_hex(r2.as_bytes()),
+        &sha256_hex(t2.as_bytes()),
+    )]);
+
+    let mut map1 = HashMap::new();
+    map1.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m1));
+    map1.insert(format!("{OFFICIAL_REPO_URL}/rules/foot.toml"), Ok(r1));
+    map1.insert(format!("{OFFICIAL_REPO_URL}/templates/foot.tmpl"), Ok(t1));
+
+    let svc1 = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map1),
+        "1.6.0".into(),
+    );
+    svc1.ensure_default_repo_config().unwrap();
+    svc1.sync_indexes().unwrap();
+    svc1.install_programs(&["foot".into()], false, false)
+        .unwrap();
+
+    let mut map2 = HashMap::new();
+    map2.insert(format!("{OFFICIAL_REPO_URL}/registry.toml"), Ok(m2));
+    map2.insert(format!("{OFFICIAL_REPO_URL}/rules/foot.toml"), Ok(r2));
+    map2.insert(format!("{OFFICIAL_REPO_URL}/templates/foot.tmpl"), Ok(t2));
+
+    let svc2 = RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MockTransport::new(map2),
+        "1.6.0".into(),
+    );
+    svc2.sync_indexes().unwrap();
+    let prepared = svc2.prepare_install(&["foot".into()], true).unwrap();
+
+    // Update installed manifest hash to match a concurrently edited rule whose reload_cmd changed.
+    let edited_rule = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/app/colors.conf\"\ntarget_config = \"~/.config/app/app.conf\"\nimport_line = \"include colors.conf\"\nreload_cmd = \"pkill -USR2 app\"\n";
+    let rule_path = paths.rules_dir.join("foot.toml");
+    fs::write(&rule_path, edited_rule).unwrap();
+    let mut manifest = svc2.load_installed_manifest().unwrap();
+    manifest.installed[0].rule_sha256 = sha256_hex(edited_rule.as_bytes());
+    svc2.save_installed_manifest(&manifest).unwrap();
+
+    let outcome = svc2.commit_updates(&prepared, false, false).unwrap();
+    assert!(outcome.updated.is_empty());
+    assert_eq!(outcome.skipped_hook_changed, vec!["foot".to_string()]);
+    assert_eq!(fs::read_to_string(&rule_path).unwrap(), edited_rule);
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}

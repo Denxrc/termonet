@@ -51,16 +51,27 @@ impl AppState {
         };
         let config_snapshot = self.config.clone();
         if self.async_registry {
-            if self.pending_startup_task.is_some() {
+            if self.pending_startup_task.is_some()
+                || self.pending_registry_task.is_some()
+                || self.pending_queued_registry_task.is_some()
+            {
                 return;
             }
             let reg_c = Arc::clone(reg);
             let (tx, rx) = mpsc::channel();
-            self.pending_startup_task = Some(rx);
-            std::thread::spawn(move || {
-                let outcome = reg_c.maybe_auto_update(&config_snapshot, now_epoch_secs);
-                let _ = tx.send(RegistryTaskResult::StartupAutoUpdate(outcome));
-            });
+            match std::thread::Builder::new()
+                .name("termonet-startup-reg".into())
+                .spawn(move || {
+                    let outcome = reg_c.maybe_auto_update(&config_snapshot, now_epoch_secs);
+                    let _ = tx.send(RegistryTaskResult::StartupAutoUpdate(outcome));
+                }) {
+                Ok(_) => {
+                    self.pending_startup_task = Some(rx);
+                }
+                Err(_) => {
+                    self.pending_startup_task = None;
+                }
+            }
         } else {
             let outcome = reg.maybe_auto_update(&config_snapshot, now_epoch_secs);
             self.apply_registry_task_result(RegistryTaskResult::StartupAutoUpdate(outcome));
@@ -244,7 +255,9 @@ impl AppState {
     pub fn has_active_background_task(&self) -> bool {
         #[cfg(feature = "registry")]
         {
-            self.pending_registry_task.is_some() || self.pending_startup_task.is_some()
+            self.pending_registry_task.is_some()
+                || self.pending_startup_task.is_some()
+                || self.pending_queued_registry_task.is_some()
         }
         #[cfg(not(feature = "registry"))]
         {
@@ -263,10 +276,16 @@ impl AppState {
                     Ok(res) => {
                         self.pending_startup_task = None;
                         self.apply_registry_task_result(res);
+                        if let Some(queued_task) = self.pending_queued_registry_task.take() {
+                            self.run_or_spawn_registry(queued_task);
+                        }
                         updated = true;
                     }
                     Err(TryRecvError::Disconnected) => {
                         self.pending_startup_task = None;
+                        if let Some(queued_task) = self.pending_queued_registry_task.take() {
+                            self.run_or_spawn_registry(queued_task);
+                        }
                         updated = true;
                     }
                     Err(TryRecvError::Empty) => {}
@@ -313,18 +332,33 @@ impl AppState {
         };
 
         if self.async_registry {
-            if self.pending_registry_task.is_some() {
+            if self.pending_registry_task.is_some() || self.pending_queued_registry_task.is_some() {
+                self.set_status(t.registry_loading.to_string(), false);
+                return;
+            }
+            if self.pending_startup_task.is_some() {
+                // Serialize user registry operations behind startup auto-update so concurrent
+                // background updates cannot race with user install/remove/update actions.
+                self.pending_queued_registry_task = Some(Box::new(task_fn));
                 self.set_status(t.registry_loading.to_string(), false);
                 return;
             }
             let reg_c = Arc::clone(reg);
             let (tx, rx) = mpsc::channel();
-            self.pending_registry_task = Some(rx);
-            self.set_status(t.registry_loading.to_string(), false);
-            std::thread::spawn(move || {
-                let res = task_fn(reg_c);
-                let _ = tx.send(res);
-            });
+            match std::thread::Builder::new()
+                .name("termonet-registry".into())
+                .spawn(move || {
+                    let res = task_fn(reg_c);
+                    let _ = tx.send(res);
+                }) {
+                Ok(_) => {
+                    self.pending_registry_task = Some(rx);
+                    self.set_status(t.registry_loading.to_string(), false);
+                }
+                Err(err) => {
+                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                }
+            }
         } else {
             let res = task_fn(Arc::clone(reg));
             self.apply_registry_task_result(res);

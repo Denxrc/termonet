@@ -260,7 +260,8 @@ fn dequote_cmd_token(tok: &str) -> String {
 
 fn is_red_command_segment(seg: &str, is_piped_target: bool) -> bool {
     let mut tokens = seg.split_whitespace().peekable();
-    // Skip leading negation (`!`), env assignments (`FOO=bar`), and benign prefix wrappers (`env`, `command`, `nohup`)
+    // Skip leading negation (`!`), env assignments (`FOO=bar`), and benign prefix wrappers
+    // (`env`, `command`, `nohup`, `nice`, `setsid`, `stdbuf`, `ionice`, `timeout`, `chrt`).
     while let Some(&tok) = tokens.peek() {
         let dequoted = dequote_cmd_token(tok);
         if dequoted == "!" {
@@ -326,6 +327,148 @@ fn is_red_command_segment(seg: &str, is_piped_target: bool) -> bool {
             {
                 tokens.next();
             }
+            continue;
+        }
+        if base == "nice" {
+            tokens.next();
+            while let Some(&flag_tok) = tokens.peek() {
+                let flag = dequote_cmd_token(flag_tok);
+                if flag == "--" {
+                    tokens.next();
+                    break;
+                }
+                if matches!(flag.as_str(), "-n" | "--adjustment") {
+                    tokens.next();
+                    tokens.next();
+                    continue;
+                }
+                if flag.starts_with('-') {
+                    tokens.next();
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        if base == "setsid" {
+            tokens.next();
+            while let Some(&flag_tok) = tokens.peek() {
+                let flag = dequote_cmd_token(flag_tok);
+                if flag == "--" {
+                    tokens.next();
+                    break;
+                }
+                if flag.starts_with('-') {
+                    tokens.next();
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        if base == "stdbuf" {
+            tokens.next();
+            while let Some(&flag_tok) = tokens.peek() {
+                let flag = dequote_cmd_token(flag_tok);
+                if flag == "--" {
+                    tokens.next();
+                    break;
+                }
+                if matches!(
+                    flag.as_str(),
+                    "-i" | "-o" | "-e" | "--input" | "--output" | "--error"
+                ) {
+                    tokens.next();
+                    tokens.next();
+                    continue;
+                }
+                if flag.starts_with('-') {
+                    tokens.next();
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        if base == "ionice" {
+            tokens.next();
+            while let Some(&flag_tok) = tokens.peek() {
+                let flag = dequote_cmd_token(flag_tok);
+                if flag == "--" {
+                    tokens.next();
+                    break;
+                }
+                if matches!(
+                    flag.as_str(),
+                    "-c" | "--class"
+                        | "-n"
+                        | "--classdata"
+                        | "-p"
+                        | "--pid"
+                        | "-P"
+                        | "--pgid"
+                        | "-u"
+                        | "--uid"
+                ) {
+                    tokens.next();
+                    tokens.next();
+                    continue;
+                }
+                if flag.starts_with('-') {
+                    tokens.next();
+                    continue;
+                }
+                break;
+            }
+            continue;
+        }
+        if base == "timeout" {
+            tokens.next();
+            while let Some(&flag_tok) = tokens.peek() {
+                let flag = dequote_cmd_token(flag_tok);
+                if flag == "--" {
+                    tokens.next();
+                    break;
+                }
+                if matches!(flag.as_str(), "-k" | "--kill-after" | "-s" | "--signal") {
+                    tokens.next();
+                    tokens.next();
+                    continue;
+                }
+                if flag.starts_with('-') {
+                    tokens.next();
+                    continue;
+                }
+                break;
+            }
+            // Skip mandatory DURATION positional argument.
+            tokens.next();
+            continue;
+        }
+        if base == "chrt" {
+            tokens.next();
+            while let Some(&flag_tok) = tokens.peek() {
+                let flag = dequote_cmd_token(flag_tok);
+                if flag == "--" {
+                    tokens.next();
+                    break;
+                }
+                if matches!(
+                    flag.as_str(),
+                    "-T" | "--sched-runtime" | "-P" | "--sched-period" | "-D" | "--sched-deadline"
+                ) {
+                    tokens.next();
+                    tokens.next();
+                    continue;
+                }
+                if flag.starts_with('-') {
+                    tokens.next();
+                    continue;
+                }
+                break;
+            }
+            // Skip mandatory priority (or pid with -p) positional argument so trailing commands are inspected.
+            tokens.next();
             continue;
         }
         break;

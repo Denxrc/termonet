@@ -2,7 +2,8 @@
 
 use std::io::{self, ErrorKind, Read};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,6 +12,8 @@ use std::time::{Duration, Instant};
 const MAX_PIPE_BYTES: usize = 1024 * 1024;
 /// Maximum concurrent background threads allowed for detached reload hooks.
 const MAX_DETACHED_HOOKS: usize = 16;
+/// Minimum grace window granted to pipe reader threads after the child has already exited.
+const MIN_POST_EXIT_DRAIN: Duration = Duration::from_millis(50);
 
 static ACTIVE_DETACHED_HOOKS: AtomicUsize = AtomicUsize::new(0);
 
@@ -125,6 +128,35 @@ fn wait_child_in_group_with_timeout(mut child: Child, timeout: Duration) -> bool
     }
 }
 
+/// Waits for a pipe reader thread to deliver buffered output after the child has exited.
+/// Returns `Err(true)` if the pipe is still open past the grace window (grandchild holds it open,
+/// proving the process group is alive), or `Err(false)` if the pipe already hit EOF.
+fn drain_pipe_after_exit(
+    rx: &mpsc::Receiver<Vec<u8>>,
+    pipe_open: &AtomicBool,
+    deadline: Instant,
+) -> std::result::Result<Vec<u8>, bool> {
+    let wait = deadline
+        .saturating_duration_since(Instant::now())
+        .max(MIN_POST_EXIT_DRAIN);
+    match rx.recv_timeout(wait) {
+        Ok(buf) => Ok(buf),
+        Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+        Err(RecvTimeoutError::Timeout) => {
+            if pipe_open.load(Ordering::Acquire) {
+                Err(true)
+            } else {
+                // Reader already reached EOF and is delivering the buffer; never signal PGID.
+                match rx.recv_timeout(Duration::from_millis(250)) {
+                    Ok(buf) => Ok(buf),
+                    Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+                    Err(RecvTimeoutError::Timeout) => Err(false),
+                }
+            }
+        }
+    }
+}
+
 /// Runs `cmd` with piped stdio drained on concurrent reader threads and enforces `timeout`.
 /// Kills the spawned process group and reaps the child if the deadline expires.
 pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<BoundedOutput> {
@@ -137,21 +169,40 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
     let pgid = child.id();
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
+    let stdout_open = Arc::new(AtomicBool::new(stdout_pipe.is_some()));
+    let stderr_open = Arc::new(AtomicBool::new(stderr_pipe.is_some()));
 
     let (tx_out, rx_out) = mpsc::channel();
-    thread::spawn(move || {
-        let data = stdout_pipe
-            .map(|p| read_pipe_bounded(p, MAX_PIPE_BYTES))
-            .unwrap_or_default();
-        let _ = tx_out.send(data);
-    });
+    let stdout_open_reader = Arc::clone(&stdout_open);
+    if let Err(err) = thread::Builder::new()
+        .name("termonet-stdout-drain".into())
+        .spawn(move || {
+            let data = stdout_pipe
+                .map(|p| read_pipe_bounded(p, MAX_PIPE_BYTES))
+                .unwrap_or_default();
+            stdout_open_reader.store(false, Ordering::Release);
+            let _ = tx_out.send(data);
+        })
+    {
+        kill_process_tree(&mut child);
+        return Err(err);
+    }
+
     let (tx_err, rx_err) = mpsc::channel();
-    thread::spawn(move || {
-        let data = stderr_pipe
-            .map(|p| read_pipe_bounded(p, MAX_PIPE_BYTES))
-            .unwrap_or_default();
-        let _ = tx_err.send(data);
-    });
+    let stderr_open_reader = Arc::clone(&stderr_open);
+    if let Err(err) = thread::Builder::new()
+        .name("termonet-stderr-drain".into())
+        .spawn(move || {
+            let data = stderr_pipe
+                .map(|p| read_pipe_bounded(p, MAX_PIPE_BYTES))
+                .unwrap_or_default();
+            stderr_open_reader.store(false, Ordering::Release);
+            let _ = tx_err.send(data);
+        })
+    {
+        kill_process_tree(&mut child);
+        return Err(err);
+    }
 
     let start = Instant::now();
     let mut sleep_us = 500u64;
@@ -187,19 +238,12 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
     };
 
     let deadline = start + timeout;
-    let wait_pipe = |rx: &mpsc::Receiver<Vec<u8>>| -> std::result::Result<Vec<u8>, ()> {
-        let rem = deadline.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(rem) {
-            Ok(buf) => Ok(buf),
-            Err(RecvTimeoutError::Disconnected) => Ok(Vec::new()),
-            Err(RecvTimeoutError::Timeout) => Err(()),
-        }
-    };
-
-    let stdout = match wait_pipe(&rx_out) {
+    let stdout = match drain_pipe_after_exit(&rx_out, &stdout_open, deadline) {
         Ok(buf) => buf,
-        Err(()) => {
-            kill_pgid(pgid);
+        Err(still_open) => {
+            if still_open || stderr_open.load(Ordering::Acquire) {
+                kill_pgid(pgid);
+            }
             let _ = rx_out.recv_timeout(Duration::from_millis(250));
             let _ = rx_err.recv_timeout(Duration::from_millis(250));
             return Err(io::Error::new(
@@ -208,10 +252,12 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
             ));
         }
     };
-    let stderr = match wait_pipe(&rx_err) {
+    let stderr = match drain_pipe_after_exit(&rx_err, &stderr_open, deadline) {
         Ok(buf) => buf,
-        Err(()) => {
-            kill_pgid(pgid);
+        Err(still_open) => {
+            if still_open {
+                kill_pgid(pgid);
+            }
             let _ = rx_err.recv_timeout(Duration::from_millis(250));
             return Err(io::Error::new(
                 ErrorKind::TimedOut,
@@ -270,16 +316,26 @@ pub fn spawn_shell_detached_bounded(cmd: &str, timeout: Duration) -> bool {
         .stderr(Stdio::null());
     configure_process_group(&mut command);
 
+    let (tx, rx) = mpsc::channel();
+    if thread::Builder::new()
+        .name("termonet-hook".into())
+        .spawn(move || {
+            let _slot = slot;
+            if let Ok(child) = rx.recv() {
+                let _ = wait_child_in_group_with_timeout(child, timeout);
+            }
+        })
+        .is_err()
+    {
+        return false;
+    }
+
     let child = match command.spawn() {
         Ok(c) => c,
         Err(_) => return false,
     };
 
-    thread::spawn(move || {
-        let _slot = slot;
-        let _ = wait_child_in_group_with_timeout(child, timeout);
-    });
-    true
+    tx.send(child).is_ok()
 }
 
 #[cfg(test)]

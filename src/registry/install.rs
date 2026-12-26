@@ -17,6 +17,13 @@ use crate::template::{
     rules::PathSafetyContext,
 };
 
+/// Result of lock-protected update commit revalidation.
+pub(super) struct UpdateCommitOutcome {
+    pub(super) updated: Vec<String>,
+    pub(super) skipped_modified: Vec<String>,
+    pub(super) skipped_hook_changed: Vec<String>,
+}
+
 /// Pre-indexed read-only lookup maps built once per install/update batch.
 pub(super) struct RegistryLookupIndex<'a> {
     pub(super) parsed_current: ParsedSemver<'a>,
@@ -468,11 +475,6 @@ impl<T: RegistryTransport> RegistryService<T> {
             return Ok(Vec::new());
         }
 
-        struct RollbackFile {
-            path: PathBuf,
-            prev_bytes: Option<Vec<u8>>,
-        }
-
         let _lock = acquire_lock_file(&self.installed_lock_path())?;
         let mut manifest = self.load_installed_manifest()?;
         manifest
@@ -509,6 +511,106 @@ impl<T: RegistryTransport> RegistryService<T> {
                     )));
                 }
             }
+        }
+
+        let refs: Vec<&PreparedInstall> = prepared.iter().collect();
+        self.commit_locked(&mut manifest, &refs, force, create_backups)
+    }
+
+    /// Revalidates installed state under `installed.toml.lock` and commits only still-eligible updates.
+    /// Never resurrects packages removed concurrently during fetch, and re-checks local modifications
+    /// and reload hooks when `force` is false.
+    pub(super) fn commit_updates(
+        &self,
+        prepared: &[PreparedInstall],
+        force: bool,
+        create_backups: bool,
+    ) -> Result<UpdateCommitOutcome> {
+        if prepared.is_empty() {
+            return Ok(UpdateCommitOutcome {
+                updated: Vec::new(),
+                skipped_modified: Vec::new(),
+                skipped_hook_changed: Vec::new(),
+            });
+        }
+
+        let _lock = acquire_lock_file(&self.installed_lock_path())?;
+        let mut manifest = self.load_installed_manifest()?;
+        manifest
+            .installed
+            .retain(|e| entry_files_present(&self.paths, e));
+
+        let mut eligible: Vec<&PreparedInstall> = Vec::with_capacity(prepared.len());
+        let mut skipped_modified = Vec::new();
+        let mut skipped_hook_changed = Vec::new();
+
+        for item in prepared {
+            let id = &item.preview.id;
+            validate_program_id(id)?;
+            let Some(existing) = manifest.installed.iter().find(|e| e.id == *id) else {
+                // Skip packages removed concurrently while updates were downloading.
+                continue;
+            };
+            if !force {
+                let primary_name = item.template_bytes.as_ref().map(|_| format!("{id}.tmpl"));
+                let modified_or_conflict = existing.repo != item.preview.repo
+                    || is_entry_locally_modified(&self.paths, existing)
+                    || has_untracked_template_conflict(
+                        &self.paths.templates_dir,
+                        Some(existing),
+                        primary_name.as_deref(),
+                        item.extra_templates
+                            .iter()
+                            .map(|e| e.local_filename.as_str()),
+                    )?;
+                if modified_or_conflict {
+                    skipped_modified.push(id.clone());
+                    continue;
+                }
+
+                let current_rule_cmd =
+                    sanitize_single_filename(&existing.rule_file)
+                        .ok()
+                        .and_then(|name| {
+                            fs::read_to_string(self.paths.rules_dir.join(name))
+                                .ok()
+                                .and_then(|raw| ProgramRule::from_toml(&raw).ok())
+                                .and_then(|r| r.effective_reload_cmd().map(str::to_string))
+                        });
+                if current_rule_cmd.as_deref() != item.parsed_rule.effective_reload_cmd() {
+                    skipped_hook_changed.push(id.clone());
+                    continue;
+                }
+            }
+            eligible.push(item);
+        }
+
+        if eligible.is_empty() {
+            return Ok(UpdateCommitOutcome {
+                updated: Vec::new(),
+                skipped_modified,
+                skipped_hook_changed,
+            });
+        }
+
+        let updated = self.commit_locked(&mut manifest, &eligible, force, create_backups)?;
+        Ok(UpdateCommitOutcome {
+            updated,
+            skipped_modified,
+            skipped_hook_changed,
+        })
+    }
+
+    fn commit_locked(
+        &self,
+        manifest: &mut InstalledManifest,
+        prepared: &[&PreparedInstall],
+        force: bool,
+        create_backups: bool,
+    ) -> Result<Vec<String>> {
+        struct RollbackFile {
+            path: PathBuf,
+            prev_bytes: Option<Vec<u8>>,
         }
 
         // Enforce exclusive cross-package ownership of every template filename under templates/.
@@ -686,7 +788,7 @@ impl<T: RegistryTransport> RegistryService<T> {
             installed_ids.push(id.clone());
         }
 
-        if let Err(err) = self.save_installed_manifest(&manifest) {
+        if let Err(err) = self.save_installed_manifest(manifest) {
             rollback_all(&rollback_stack, prev_manifest_bytes.as_deref());
             return Err(err);
         }

@@ -36,6 +36,10 @@ pub use types::{
 #[cfg(feature = "registry")]
 pub use types::{ConfirmAction, ConfirmModalState, RegistryTaskResult};
 
+#[cfg(feature = "registry")]
+pub(super) type QueuedRegistryTask =
+    Box<dyn FnOnce(Arc<dyn RegistryOps>) -> RegistryTaskResult + Send>;
+
 /// TUI application state.
 pub struct AppState {
     pub current_step: Step,
@@ -107,6 +111,9 @@ pub struct AppState {
     // Separate receiver for silent background startup auto-update so it never blocks user actions
     #[cfg(feature = "registry")]
     pub pending_startup_task: Option<Receiver<RegistryTaskResult>>,
+    // Single queued user registry action waiting for an in-flight startup auto-update to finish
+    #[cfg(feature = "registry")]
+    pub(super) pending_queued_registry_task: Option<QueuedRegistryTask>,
     // Deferred weekly startup auto-update timestamp triggered non-blockingly inside `run_tui`
     #[cfg(feature = "registry")]
     pub pending_startup_auto_update: Option<u64>,
@@ -248,6 +255,8 @@ impl AppState {
             pending_registry_task: None,
             #[cfg(feature = "registry")]
             pending_startup_task: None,
+            #[cfg(feature = "registry")]
+            pending_queued_registry_task: None,
             #[cfg(feature = "registry")]
             pending_startup_auto_update: None,
             template_engine: TemplateEngine::new(),

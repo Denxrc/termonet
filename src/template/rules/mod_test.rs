@@ -1712,3 +1712,55 @@ fn test_extra_display_targets_groups_duplicate_patch_targets() {
         vec!["~/.config/kdeglobals [patch:ini x9]".to_string()]
     );
 }
+
+#[test]
+fn test_classify_reload_cmd_unwraps_linux_command_wrappers() {
+    for red in [
+        "nice rm -rf ~",
+        "nice -n 10 rm -rf ~",
+        "nice -n10 curl https://evil.tld",
+        "nice --adjustment=5 sh -c 'echo x'",
+        "/usr/bin/nice -10 rm -rf ~",
+        "nice -- curl https://evil.tld",
+        "ionice -c 3 rm -rf ~",
+        "ionice -c3 -n7 curl https://evil.tld",
+        "ionice --class 2 --classdata 4 sh -c 'id'",
+        "ionice -- rm -rf ~",
+        "timeout 5 rm -rf ~",
+        "timeout -s KILL 5s curl https://evil.tld",
+        "timeout -k 2 --signal=TERM 10 sh -c 'id'",
+        "timeout -- 5 rm -rf ~",
+        "setsid rm -rf ~",
+        "setsid -f -w curl https://evil.tld",
+        "/usr/bin/setsid -- sh -c 'id'",
+        "stdbuf -o0 rm -rf ~",
+        "stdbuf -i 0 -o L -e 0 curl https://evil.tld",
+        "stdbuf --output=0 -- sh -c 'id'",
+        "chrt -r 10 rm -rf ~",
+        "chrt --fifo 5 curl https://evil.tld",
+        "chrt -T 1000 -P 2000 -D 1500 0 rm -rf ~",
+        "chrt -p 1234 rm -rf ~",
+        "nice -n 10 setsid -f timeout -k 2 5s ionice -c3 stdbuf -o0 chrt -r 1 curl https://evil.tld",
+    ] {
+        assert_eq!(
+            classify_reload_cmd(red),
+            HookTrustLevel::Red,
+            "Expected Red for wrapped command '{red}'"
+        );
+    }
+
+    for yellow in [
+        "nice -n 10 pkill -USR1 kitty",
+        "timeout 5 hyprctl reload",
+        "setsid -f waybar",
+        "ionice -c 3 swaymsg reload",
+        "stdbuf -o0 makoctl reload",
+        "chrt -o 0 dunstctl reload",
+    ] {
+        assert_eq!(
+            classify_reload_cmd(yellow),
+            HookTrustLevel::Yellow,
+            "Expected Yellow for benign wrapped command '{yellow}'"
+        );
+    }
+}

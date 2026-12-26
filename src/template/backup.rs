@@ -155,6 +155,99 @@ pub fn atomic_write_bytes<P: AsRef<Path>>(
         .into())
 }
 
+/// Atomically creates `dest` only if it does not already exist, returning `Ok(())` if another
+/// writer won the race. Uses a synced `O_EXCL` temp file plus `hard_link` so readers never see a
+/// partially written master backup, falling back to direct `create_new` on filesystems without
+/// hard-link support.
+fn atomic_create_new_bytes(dest: &Path, content: &[u8], mode_override: Option<u32>) -> Result<()> {
+    ensure_parent_dir_exists(dest)?;
+
+    let file_name = dest.file_name().ok_or_else(|| {
+        TermonetError::Config(format!(
+            "Cannot write file: destination {} has no file name",
+            dest.display()
+        ))
+    })?;
+
+    let file_name_lossy = file_name.to_string_lossy();
+    let pid = std::process::id();
+    let mut last_exists_err = None;
+
+    for _ in 0..8 {
+        let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let tmp_path =
+            dest.with_file_name(format!(".{file_name_lossy}.tmp.{pid}.{seq}.{nanos:08x}"));
+
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(mode) = mode_override {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(mode);
+        }
+
+        match opts.open(&tmp_path) {
+            Ok(mut file) => {
+                let guard = TempFileGuard::new(tmp_path.clone());
+                #[cfg(unix)]
+                if let Some(mode) = mode_override {
+                    use std::os::unix::fs::PermissionsExt;
+                    file.set_permissions(fs::Permissions::from_mode(mode))?;
+                }
+                file.write_all(content)?;
+                file.sync_all()?;
+                drop(file);
+                match fs::hard_link(&tmp_path, dest) {
+                    Ok(()) => return Ok(()),
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(()),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            ErrorKind::Unsupported | ErrorKind::PermissionDenied
+                        ) =>
+                    {
+                        drop(guard);
+                        let mut direct_opts = OpenOptions::new();
+                        direct_opts.write(true).create_new(true);
+                        #[cfg(unix)]
+                        if let Some(mode) = mode_override {
+                            use std::os::unix::fs::OpenOptionsExt;
+                            direct_opts.mode(mode);
+                        }
+                        match direct_opts.open(dest) {
+                            Ok(mut direct) => {
+                                #[cfg(unix)]
+                                if let Some(mode) = mode_override {
+                                    use std::os::unix::fs::PermissionsExt;
+                                    direct.set_permissions(fs::Permissions::from_mode(mode))?;
+                                }
+                                direct.write_all(content)?;
+                                direct.sync_all()?;
+                                return Ok(());
+                            }
+                            Err(de) if de.kind() == ErrorKind::AlreadyExists => return Ok(()),
+                            Err(de) => return Err(de.into()),
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                last_exists_err = Some(e);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    Err(last_exists_err
+        .unwrap_or_else(|| std::io::Error::new(ErrorKind::AlreadyExists, "tmp collision"))
+        .into())
+}
+
 /// Ensures that a master backup (`<file>.original`) exists for the given file if `create_backup` is true.
 /// Master backup is created once on initial integration and is never overwritten.
 pub fn ensure_master_backup<P: AsRef<Path>>(path: P, create_backup: bool) -> Result<()> {
@@ -186,7 +279,7 @@ pub fn ensure_master_backup<P: AsRef<Path>>(path: P, create_backup: bool) -> Res
     #[cfg(not(unix))]
     let mode = None;
 
-    atomic_write_bytes(&backup_path, &bytes, mode)
+    atomic_create_new_bytes(&backup_path, &bytes, mode)
 }
 
 /// Creates a temporary safety backup (`<file>.bak`) before applying any modifications.

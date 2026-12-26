@@ -182,3 +182,53 @@ fn test_atomic_write_bytes_and_config_save_preserve_symlinks() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_ensure_master_backup_atomic_and_never_overwrites_under_concurrency() {
+    use std::sync::{Arc, Barrier};
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_master_bak_race_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    // 1. Existing .original must never be overwritten when source changes.
+    let existing = temp_dir.join("existing.conf");
+    let existing_orig = temp_dir.join("existing.conf.original");
+    fs::write(&existing_orig, b"sentinel-original").unwrap();
+    fs::write(&existing, b"modified-source").unwrap();
+    ensure_master_backup(&existing, true).unwrap();
+    assert_eq!(fs::read(&existing_orig).unwrap(), b"sentinel-original");
+
+    // 2. Concurrent initial creations must all succeed, preserve content, and leave no temp files.
+    let target = temp_dir.join("concurrent.conf");
+    let target_orig = temp_dir.join("concurrent.conf.original");
+    fs::write(&target, b"initial-content").unwrap();
+
+    let barrier = Arc::new(Barrier::new(8));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let b = Arc::clone(&barrier);
+        let p = target.clone();
+        handles.push(std::thread::spawn(move || {
+            b.wait();
+            ensure_master_backup(&p, true)
+        }));
+    }
+    for h in handles {
+        h.join().unwrap().unwrap();
+    }
+
+    assert_eq!(fs::read(&target_orig).unwrap(), b"initial-content");
+    let leftovers: Vec<_> = fs::read_dir(&temp_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.contains(".tmp."))
+        .collect();
+    assert!(leftovers.is_empty(), "Unexpected temp files: {leftovers:?}");
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}

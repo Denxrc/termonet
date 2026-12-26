@@ -617,3 +617,115 @@ fn test_transactional_apply_theme_fallback_cache_and_manual_hex_preset_clear() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_startup_auto_update_serializes_queued_user_registry_action() {
+    use crate::registry::{AutoUpdateOutcome, CatalogEntry, UpdateReport};
+    use std::sync::{Arc, Mutex, mpsc};
+
+    struct GatedRegistry {
+        events: Arc<Mutex<Vec<&'static str>>>,
+        started_tx: Mutex<Option<mpsc::Sender<()>>>,
+        release_rx: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl crate::registry::RegistryOps for GatedRegistry {
+        fn sync_indexes(&self) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn sync_indexes_if_empty(&self) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn catalog(&self) -> Result<(Vec<CatalogEntry>, Vec<String>)> {
+            Ok((Vec::new(), Vec::new()))
+        }
+        fn catalog_with_rules(&self) -> Result<crate::registry::CatalogWithRules> {
+            Ok((Vec::new(), std::collections::HashMap::new(), Vec::new()))
+        }
+        fn prepare_install(
+            &self,
+            _specs: &[String],
+            _force: bool,
+        ) -> Result<Vec<crate::registry::PreparedInstall>> {
+            Ok(Vec::new())
+        }
+        fn commit_install(
+            &self,
+            _prepared: &[crate::registry::PreparedInstall],
+            _force: bool,
+            _create_backups: bool,
+        ) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        fn update_installed(&self, _force: bool, _create_backups: bool) -> Result<UpdateReport> {
+            self.events.lock().unwrap().push("user_start");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            self.events.lock().unwrap().push("user_end");
+            Ok(UpdateReport::default())
+        }
+        fn update_specific_ids(
+            &self,
+            _ids: &[String],
+            _force: bool,
+            _create_backups: bool,
+        ) -> Result<UpdateReport> {
+            Ok(UpdateReport::default())
+        }
+        fn remove_program(&self, _id: &str) -> Result<()> {
+            Ok(())
+        }
+        fn maybe_auto_update(
+            &self,
+            _config: &AppConfig,
+            _now_epoch_secs: u64,
+        ) -> AutoUpdateOutcome {
+            self.events.lock().unwrap().push("startup_start");
+            if let Some(tx) = self.started_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.release_rx.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+            self.events.lock().unwrap().push("startup_end");
+            AutoUpdateOutcome::Completed(UpdateReport::default())
+        }
+    }
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let reg = Arc::new(GatedRegistry {
+        events: Arc::clone(&events),
+        started_tx: Mutex::new(Some(started_tx)),
+        release_rx: Mutex::new(Some(release_rx)),
+    });
+
+    let mut state = AppState::new_deferred(AppConfig::default(), false);
+    state.set_registry(reg);
+    state.async_registry = true;
+    state.run_startup_auto_update(1_700_000_000);
+
+    started_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("startup auto-update should start");
+
+    state.trigger_registry_update();
+    assert!(state.pending_queued_registry_task.is_some());
+    assert!(state.pending_registry_task.is_none());
+    assert!(state.has_active_background_task());
+
+    release_tx.send(()).unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while state.has_active_background_task() && std::time::Instant::now() < deadline {
+        state.poll_background_tasks();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    assert!(!state.has_active_background_task());
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["startup_start", "startup_end", "user_start", "user_end"]
+    );
+}

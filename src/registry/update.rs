@@ -145,8 +145,14 @@ impl<T: RegistryTransport> RegistryService<T> {
         }
 
         if !to_commit.is_empty() {
-            match self.commit_install(&to_commit, true, create_backups) {
-                Ok(updated_ids) => report.updated.extend(updated_ids),
+            match self.commit_updates(&to_commit, force, create_backups) {
+                Ok(outcome) => {
+                    report.updated.extend(outcome.updated);
+                    report.skipped_modified.extend(outcome.skipped_modified);
+                    report
+                        .skipped_hook_changed
+                        .extend(outcome.skipped_hook_changed);
+                }
                 Err(err) => report
                     .errors
                     .push(format!("Failed committing updates: {err}")),
