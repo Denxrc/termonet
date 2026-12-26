@@ -420,6 +420,99 @@ pub fn query_mpvpaper_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
     }
 }
 
+pub(super) fn collect_mpvpaper_proc_entry(
+    proc_dir: &Path,
+    outputs: &mut HashMap<String, PathBuf>,
+    notes: &mut Vec<String>,
+) {
+    let Ok(cmdline_bytes) = std::fs::read(proc_dir.join("cmdline")) else {
+        return;
+    };
+    if cmdline_bytes.is_empty() {
+        return;
+    }
+
+    let first_arg = cmdline_bytes.split(|&b| b == 0).next().unwrap_or(&[]);
+    if !(first_arg == b"mpvpaper" || first_arg.ends_with(b"/mpvpaper")) {
+        return;
+    }
+
+    let args: Vec<String> = cmdline_bytes
+        .split(|&b| b == 0)
+        .filter(|slice| !slice.is_empty())
+        .map(|slice| String::from_utf8_lossy(slice).into_owned())
+        .collect();
+    if args.is_empty() {
+        return;
+    }
+
+    let parsed = parse_mpvpaper_args(&args[1..]);
+    if parsed.is_help_only || parsed.monitors.is_empty() {
+        return;
+    }
+
+    let proc_cwd = std::fs::read_link(proc_dir.join("cwd")).ok();
+    let mut resolved_media: Option<PathBuf> = None;
+    let mut blocked_by_ipc_network = false;
+
+    // 1. Live query via optional mpv `input-ipc-server` socket
+    if let Some(ipc_raw) = parsed.ipc_socket.as_deref()
+        && let Some(sock_path) = resolve_wallpaper_path_with_base(ipc_raw, proc_cwd.as_deref())
+        && let Some(ipc_target) = query_mpv_ipc_path(&sock_path)
+    {
+        if is_network_or_virtual_uri(&ipc_target) {
+            notes.push(MpvpaperDiagnosticNote::NetworkUri(ipc_target).to_string());
+            blocked_by_ipc_network = true;
+        } else if let Some(candidate) = resolve_local_candidate(&ipc_target, proc_cwd.as_deref())
+            && candidate.is_file()
+        {
+            resolved_media = Some(candidate);
+        }
+    }
+
+    // 2. Direct target or directory/playlist -> `/proc/<pid>/fd` fallback
+    if resolved_media.is_none() && !blocked_by_ipc_network {
+        let target_raw = parsed
+            .target
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or(parsed.playlist.as_deref());
+        if let Some(raw) = target_raw {
+            if is_network_or_virtual_uri(raw) {
+                notes.push(MpvpaperDiagnosticNote::NetworkUri(raw.to_string()).to_string());
+            } else if let Some(candidate) = resolve_local_candidate(raw, proc_cwd.as_deref()) {
+                let needs_fd_scan = candidate.is_dir()
+                    || is_playlist_extension(&candidate)
+                    || parsed.playlist.is_some();
+                if needs_fd_scan {
+                    let pref_dir = candidate.is_dir().then_some(candidate.as_path());
+                    if let Some(fd_media) = scan_proc_fd_for_media(&proc_dir.join("fd"), pref_dir) {
+                        resolved_media = Some(fd_media);
+                    } else {
+                        notes.push(
+                            MpvpaperDiagnosticNote::ClosedFdOrEmptyDir(
+                                candidate.display().to_string(),
+                            )
+                            .to_string(),
+                        );
+                    }
+                } else if candidate.is_file()
+                    && (is_supported_wallpaper_extension(&candidate)
+                        || candidate.extension().is_none())
+                {
+                    resolved_media = Some(candidate);
+                }
+            }
+        }
+    }
+
+    if let Some(media) = resolved_media {
+        for mon in parsed.monitors {
+            outputs.insert(mon, media.clone());
+        }
+    }
+}
+
 /// Inspects `proc_root` for `mpvpaper` processes, returning any discovered local wallpapers plus diagnostic notes.
 pub fn query_mpvpaper_diagnostic_from_proc(
     proc_root: &Path,
@@ -462,95 +555,7 @@ pub fn query_mpvpaper_diagnostic_from_proc(
             }
         }
 
-        let Ok(cmdline_bytes) = std::fs::read(proc_dir.join("cmdline")) else {
-            continue;
-        };
-        if cmdline_bytes.is_empty() {
-            continue;
-        }
-
-        let first_arg = cmdline_bytes.split(|&b| b == 0).next().unwrap_or(&[]);
-        if !(first_arg == b"mpvpaper" || first_arg.ends_with(b"/mpvpaper")) {
-            continue;
-        }
-
-        let args: Vec<String> = cmdline_bytes
-            .split(|&b| b == 0)
-            .filter(|slice| !slice.is_empty())
-            .map(|slice| String::from_utf8_lossy(slice).into_owned())
-            .collect();
-        if args.is_empty() {
-            continue;
-        }
-
-        let parsed = parse_mpvpaper_args(&args[1..]);
-        if parsed.is_help_only || parsed.monitors.is_empty() {
-            continue;
-        }
-
-        let proc_cwd = std::fs::read_link(proc_dir.join("cwd")).ok();
-        let mut resolved_media: Option<PathBuf> = None;
-        let mut blocked_by_ipc_network = false;
-
-        // 1. Live query via optional mpv `input-ipc-server` socket
-        if let Some(ipc_raw) = parsed.ipc_socket.as_deref()
-            && let Some(sock_path) = resolve_wallpaper_path_with_base(ipc_raw, proc_cwd.as_deref())
-            && let Some(ipc_target) = query_mpv_ipc_path(&sock_path)
-        {
-            if is_network_or_virtual_uri(&ipc_target) {
-                notes.push(MpvpaperDiagnosticNote::NetworkUri(ipc_target).to_string());
-                blocked_by_ipc_network = true;
-            } else if let Some(candidate) =
-                resolve_local_candidate(&ipc_target, proc_cwd.as_deref())
-                && candidate.is_file()
-            {
-                resolved_media = Some(candidate);
-            }
-        }
-
-        // 2. Direct target or directory/playlist -> `/proc/<pid>/fd` fallback
-        if resolved_media.is_none() && !blocked_by_ipc_network {
-            let target_raw = parsed
-                .target
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .or(parsed.playlist.as_deref());
-            if let Some(raw) = target_raw {
-                if is_network_or_virtual_uri(raw) {
-                    notes.push(MpvpaperDiagnosticNote::NetworkUri(raw.to_string()).to_string());
-                } else if let Some(candidate) = resolve_local_candidate(raw, proc_cwd.as_deref()) {
-                    let needs_fd_scan = candidate.is_dir()
-                        || is_playlist_extension(&candidate)
-                        || parsed.playlist.is_some();
-                    if needs_fd_scan {
-                        let pref_dir = candidate.is_dir().then_some(candidate.as_path());
-                        if let Some(fd_media) =
-                            scan_proc_fd_for_media(&proc_dir.join("fd"), pref_dir)
-                        {
-                            resolved_media = Some(fd_media);
-                        } else {
-                            notes.push(
-                                MpvpaperDiagnosticNote::ClosedFdOrEmptyDir(
-                                    candidate.display().to_string(),
-                                )
-                                .to_string(),
-                            );
-                        }
-                    } else if candidate.is_file()
-                        && (is_supported_wallpaper_extension(&candidate)
-                            || candidate.extension().is_none())
-                    {
-                        resolved_media = Some(candidate);
-                    }
-                }
-            }
-        }
-
-        if let Some(media) = resolved_media {
-            for mon in parsed.monitors {
-                outputs.insert(mon, media.clone());
-            }
-        }
+        collect_mpvpaper_proc_entry(&proc_dir, &mut outputs, &mut notes);
     }
 
     let outputs = retain_existing(outputs);

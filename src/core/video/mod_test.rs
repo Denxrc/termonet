@@ -259,7 +259,7 @@ fn test_hevc_odd_dimension_crop_uses_div_ceil_chroma() {
         width: 3,
         height: 3,
     };
-    let img = hevc_frame_to_rgb(&frame).expect("odd 3x3 HEVC frame should convert");
+    let img = hevc_frame_to_rgb(&frame, None).expect("odd 3x3 HEVC frame should convert");
     assert_eq!(img.dimensions(), (3, 3));
 }
 
@@ -287,7 +287,7 @@ fn test_hevc_mixed_luma_chroma_bit_depth_preserves_luma_brightness() {
         width: 4,
         height: 4,
     };
-    let img = hevc_frame_to_rgb(&frame).expect("mixed 8/10-bit HEVC frame should convert");
+    let img = hevc_frame_to_rgb(&frame, None).expect("mixed 8/10-bit HEVC frame should convert");
     let px = img.get_pixel(0, 0).0;
     assert!(
         px[0] >= 250 && px[1] >= 250 && px[2] >= 250,

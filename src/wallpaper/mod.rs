@@ -266,14 +266,8 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     None
                 };
                 #[cfg(feature = "wayland")]
-                let h_swaybg = if can_swaybg {
-                    Some(s.spawn(wayland::query_swaybg))
-                } else {
-                    None
-                };
-                #[cfg(feature = "wayland")]
-                let h_mpvpaper = if can_mpvpaper {
-                    Some(s.spawn(wayland::query_mpvpaper))
+                let h_proc_wayland = if can_swaybg || can_mpvpaper {
+                    Some(s.spawn(wayland::query_swaybg_and_mpvpaper))
                 } else {
                     None
                 };
@@ -317,25 +311,20 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     })
                     .unwrap_or_else(|| unavailable_err("hyprpaper"));
                 #[cfg(feature = "wayland")]
-                let res_swaybg = h_swaybg
+                let (res_swaybg, res_mpvpaper) = h_proc_wayland
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
-                            Err(TermonetError::WallpaperNotFound(
-                                "swaybg thread panicked".into(),
-                            ))
+                            (
+                                Err(TermonetError::WallpaperNotFound(
+                                    "swaybg thread panicked".into(),
+                                )),
+                                Err(TermonetError::WallpaperNotFound(
+                                    "mpvpaper thread panicked".into(),
+                                )),
+                            )
                         })
                     })
-                    .unwrap_or_else(|| unavailable_err("swaybg"));
-                #[cfg(feature = "wayland")]
-                let res_mpvpaper = h_mpvpaper
-                    .map(|h| {
-                        h.join().unwrap_or_else(|_| {
-                            Err(TermonetError::WallpaperNotFound(
-                                "mpvpaper thread panicked".into(),
-                            ))
-                        })
-                    })
-                    .unwrap_or_else(|| unavailable_err("mpvpaper"));
+                    .unwrap_or_else(|| (unavailable_err("swaybg"), unavailable_err("mpvpaper")));
                 #[cfg(feature = "wayland")]
                 let res_wpaperd = h_wpaperd
                     .map(|h| {

@@ -132,3 +132,33 @@ fn test_wcag_luminance_contrast_ratio_and_levels() {
     );
     assert_eq!(low_gray.wcag_level(&white), WcagLevel::Fail);
 }
+
+#[test]
+fn test_wcag_lut_matches_reference_formula_and_from_ratio() {
+    fn ref_lum(c: RgbColor) -> f64 {
+        fn lin(ch: u8) -> f64 {
+            let v = f64::from(ch) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    }
+
+    for v in 0..=255u8 {
+        let c = RgbColor::new(v, 255 - v, v.wrapping_mul(3));
+        assert!(
+            (c.relative_luminance() - ref_lum(c)).abs() < 1e-12,
+            "LUT mismatch for {c:?}"
+        );
+    }
+
+    assert_eq!(WcagLevel::from_ratio(7.0), WcagLevel::Aaa);
+    assert_eq!(WcagLevel::from_ratio(6.99), WcagLevel::Aa);
+    assert_eq!(WcagLevel::from_ratio(4.5), WcagLevel::Aa);
+    assert_eq!(WcagLevel::from_ratio(4.49), WcagLevel::AaLarge);
+    assert_eq!(WcagLevel::from_ratio(3.0), WcagLevel::AaLarge);
+    assert_eq!(WcagLevel::from_ratio(2.99), WcagLevel::Fail);
+}

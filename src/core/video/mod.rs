@@ -20,7 +20,10 @@ use crate::core::image::{MAX_IMAGE_ALLOC_BYTES, MAX_IMAGE_DIMENSION};
 use crate::core::video::av1::Av1Decoder;
 use crate::core::video::mkv::MkvDemuxer;
 use crate::core::video::mp4::{Mp4Demuxer, VideoCodec};
-use crate::core::video::yuv::{ChromaSubsampling, ColorMatrix, YuvFrameSpec, yuv_to_rgb_image};
+use crate::core::video::yuv::{
+    ChromaSubsampling, ColorMatrix, YuvFrameSpec, YuvU16FrameSpec, yuv_to_rgb_downsampled,
+    yuv_to_rgb_image, yuv_u16_to_rgb_downsampled, yuv_u16_to_rgb_image,
+};
 use crate::error::{Result, TermonetError};
 
 pub mod av1;
@@ -217,7 +220,11 @@ fn validate_h264_sps_nal(nal: &NalUnit<'_>, path_label: &str) -> Result<()> {
     Ok(())
 }
 
-fn h264_frame_to_rgb(frame: &H264Frame, path_label: &str) -> Result<RgbImage> {
+fn h264_frame_to_rgb(
+    frame: &H264Frame,
+    path_label: &str,
+    max_dim: Option<u32>,
+) -> Result<RgbImage> {
     validate_track_dimensions(Some(frame.width), Some(frame.height), path_label)?;
     let bps = frame.bytes_per_sample();
     let y_stride = (frame.width as usize)
@@ -230,7 +237,7 @@ fn h264_frame_to_rgb(frame: &H264Frame, path_label: &str) -> Result<RgbImage> {
         H264ChromaFormat::Yuv420 => ChromaSubsampling::Yuv420,
         H264ChromaFormat::Yuv422 => ChromaSubsampling::Yuv422,
     };
-    yuv_to_rgb_image(&YuvFrameSpec {
+    let spec = YuvFrameSpec {
         width: frame.width,
         height: frame.height,
         bit_depth: frame.bit_depth,
@@ -245,13 +252,18 @@ fn h264_frame_to_rgb(frame: &H264Frame, path_label: &str) -> Result<RgbImage> {
         u_stride: uv_stride,
         v_stride: uv_stride,
         is_u16_le: bps == 2,
-    })
+    };
+    match max_dim {
+        Some(limit) => yuv_to_rgb_downsampled(&spec, limit),
+        None => yuv_to_rgb_image(&spec),
+    }
 }
 
 fn decode_first_h264(
     stream: &mut DemuxedStream,
     avcc: &[u8],
     path_label: &str,
+    max_dim: Option<u32>,
 ) -> Result<RgbImage> {
     let mut decoder = H264Decoder::new();
     let length_size = if avcc.is_empty() {
@@ -295,13 +307,13 @@ fn decode_first_h264(
                 }
             }
             if let Ok(Some(frame)) = decoder.decode_nal(nal) {
-                return h264_frame_to_rgb(&frame, path_label);
+                return h264_frame_to_rgb(&frame, path_label, max_dim);
             }
         }
     }
 
     if let Some(frame) = decoder.flush() {
-        return h264_frame_to_rgb(&frame, path_label);
+        return h264_frame_to_rgb(&frame, path_label, max_dim);
     }
 
     Err(TermonetError::Video(format!(
@@ -309,46 +321,7 @@ fn decode_first_h264(
     )))
 }
 
-fn extract_hevc_plane_bytes(
-    plane: &rusty_h265::Plane,
-    x0: usize,
-    y0: usize,
-    w: usize,
-    h: usize,
-    wide: bool,
-) -> Result<Vec<u8>> {
-    if plane.width == 0 || plane.height == 0 {
-        return Err(TermonetError::Video(
-            "HEVC decoded picture contains an empty plane".into(),
-        ));
-    }
-    let bps = if wide { 2usize } else { 1usize };
-    let cap = w
-        .checked_mul(h)
-        .and_then(|n| n.checked_mul(bps))
-        .ok_or_else(|| TermonetError::Video("HEVC plane buffer size overflow".into()))?;
-    let mut out = Vec::with_capacity(cap);
-    for dy in 0..h {
-        let y = (y0 + dy).min(plane.height - 1);
-        let row_start = y
-            .checked_mul(plane.stride)
-            .ok_or_else(|| TermonetError::Video("HEVC plane stride overflow".into()))?;
-        for dx in 0..w {
-            let x = (x0 + dx).min(plane.width - 1);
-            let val = *plane.data.get(row_start + x).ok_or_else(|| {
-                TermonetError::Video("HEVC decoded plane buffer shorter than stride".into())
-            })?;
-            if wide {
-                out.extend_from_slice(&val.to_le_bytes());
-            } else {
-                out.push(val as u8);
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
+fn hevc_frame_to_rgb(frame: &HevcFrame, max_dim: Option<u32>) -> Result<RgbImage> {
     let width = u32::try_from(frame.width)
         .map_err(|_| TermonetError::Video("HEVC width overflow".into()))?;
     let height = u32::try_from(frame.height)
@@ -375,47 +348,16 @@ fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
     } else {
         frame.picture.bit_depth_chroma
     };
-    let wide = luma_bit_depth > 8 || chroma_bit_depth > 8;
-    let bps = if wide { 2usize } else { 1usize };
-
     let (cx, cy, _, _) = frame.picture.crop;
-    let y_bytes = extract_hevc_plane_bytes(
-        &frame.picture.planes[0],
-        cx,
-        cy,
-        frame.width,
-        frame.height,
-        wide,
-    )?;
-    let y_stride = frame.width * bps;
-
-    let (u_bytes, v_bytes, uv_stride) = if subsampling == ChromaSubsampling::Mono {
-        (Vec::new(), Vec::new(), 0usize)
-    } else {
-        let (sx, sy) = match subsampling {
-            ChromaSubsampling::Yuv420 => (1usize, 1usize),
-            ChromaSubsampling::Yuv422 => (1usize, 0usize),
-            ChromaSubsampling::Yuv444 => (0usize, 0usize),
-            ChromaSubsampling::Mono => (0, 0),
-        };
-        let cw = match subsampling {
-            ChromaSubsampling::Yuv420 | ChromaSubsampling::Yuv422 => frame.width.div_ceil(2),
-            ChromaSubsampling::Yuv444 => frame.width,
-            ChromaSubsampling::Mono => 0,
-        };
-        let ch = match subsampling {
-            ChromaSubsampling::Yuv420 => frame.height.div_ceil(2),
-            ChromaSubsampling::Yuv422 | ChromaSubsampling::Yuv444 => frame.height,
-            ChromaSubsampling::Mono => 0,
-        };
-        let u_plane =
-            extract_hevc_plane_bytes(&frame.picture.planes[1], cx >> sx, cy >> sy, cw, ch, wide)?;
-        let v_plane =
-            extract_hevc_plane_bytes(&frame.picture.planes[2], cx >> sx, cy >> sy, cw, ch, wide)?;
-        (u_plane, v_plane, cw * bps)
+    let (sx, sy) = match subsampling {
+        ChromaSubsampling::Yuv420 => (1usize, 1usize),
+        ChromaSubsampling::Yuv422 => (1usize, 0usize),
+        ChromaSubsampling::Yuv444 | ChromaSubsampling::Mono => (0usize, 0usize),
     };
-
-    yuv_to_rgb_image(&YuvFrameSpec {
+    let y_plane = &frame.picture.planes[0];
+    let u_plane = &frame.picture.planes[1];
+    let v_plane = &frame.picture.planes[2];
+    let spec = YuvU16FrameSpec {
         width,
         height,
         bit_depth: luma_bit_depth,
@@ -423,20 +365,36 @@ fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
         subsampling,
         full_range: false,
         matrix: ColorMatrix::Bt709,
-        y: &y_bytes,
-        u: &u_bytes,
-        v: &v_bytes,
-        y_stride,
-        u_stride: uv_stride,
-        v_stride: uv_stride,
-        is_u16_le: wide,
-    })
+        y: &y_plane.data,
+        y_width: y_plane.width,
+        y_height: y_plane.height,
+        y_stride: y_plane.stride,
+        y_crop_x: cx,
+        y_crop_y: cy,
+        u: &u_plane.data,
+        u_width: u_plane.width,
+        u_height: u_plane.height,
+        u_stride: u_plane.stride,
+        u_crop_x: cx >> sx,
+        u_crop_y: cy >> sy,
+        v: &v_plane.data,
+        v_width: v_plane.width,
+        v_height: v_plane.height,
+        v_stride: v_plane.stride,
+        v_crop_x: cx >> sx,
+        v_crop_y: cy >> sy,
+    };
+    match max_dim {
+        Some(limit) => yuv_u16_to_rgb_downsampled(&spec, limit),
+        None => yuv_u16_to_rgb_image(&spec),
+    }
 }
 
 fn decode_first_hevc(
     stream: &mut DemuxedStream,
     hvcc: &[u8],
     path_label: &str,
+    max_dim: Option<u32>,
 ) -> Result<RgbImage> {
     let mut decoder = HevcDecoder::new();
     let max_luma = (MAX_IMAGE_ALLOC_BYTES / 3).min(DEFAULT_MAX_LUMA_SAMPLES);
@@ -467,13 +425,13 @@ fn decode_first_hevc(
         };
         let _ = decoder.push_annexb(&annexb, None);
         if let Ok(frame) = decoder.next_frame() {
-            return hevc_frame_to_rgb(&frame);
+            return hevc_frame_to_rgb(&frame, max_dim);
         }
     }
 
     decoder.flush();
     if let Ok(frame) = decoder.next_frame() {
-        return hevc_frame_to_rgb(&frame);
+        return hevc_frame_to_rgb(&frame, max_dim);
     }
 
     Err(TermonetError::Video(format!(
@@ -502,7 +460,7 @@ fn validate_vp9_packet_bounds(packet: &[u8], path_label: &str) -> Result<()> {
     Ok(())
 }
 
-fn vp9_frame_to_rgb(df: &rusty_vp9::DecodedFrame) -> Result<RgbImage> {
+fn vp9_frame_to_rgb(df: &rusty_vp9::DecodedFrame, max_dim: Option<u32>) -> Result<RgbImage> {
     if df.planes.len() < 3 || df.strides.len() < 3 {
         return Err(TermonetError::Video(
             "VP9 decoded frame returned fewer than 3 YUV planes".into(),
@@ -520,7 +478,7 @@ fn vp9_frame_to_rgb(df: &rusty_vp9::DecodedFrame) -> Result<RgbImage> {
             )));
         }
     };
-    yuv_to_rgb_image(&YuvFrameSpec {
+    let spec = YuvFrameSpec {
         width: df.width,
         height: df.height,
         bit_depth,
@@ -535,10 +493,18 @@ fn vp9_frame_to_rgb(df: &rusty_vp9::DecodedFrame) -> Result<RgbImage> {
         u_stride: df.strides[1],
         v_stride: df.strides[2],
         is_u16_le: bit_depth > 8,
-    })
+    };
+    match max_dim {
+        Some(limit) => yuv_to_rgb_downsampled(&spec, limit),
+        None => yuv_to_rgb_image(&spec),
+    }
 }
 
-fn decode_first_vp9(stream: &mut DemuxedStream, path_label: &str) -> Result<RgbImage> {
+fn decode_first_vp9(
+    stream: &mut DemuxedStream,
+    path_label: &str,
+    max_dim: Option<u32>,
+) -> Result<RgbImage> {
     let mut dec = Vp9Decoder::new();
     for idx in 0..MAX_VIDEO_PACKETS_TO_FIRST_FRAME {
         let Some(pkt) = stream.next_packet()? else {
@@ -551,7 +517,7 @@ fn decode_first_vp9(stream: &mut DemuxedStream, path_label: &str) -> Result<RgbI
         }));
 
         match attempt {
-            Ok(Ok(df)) => return vp9_frame_to_rgb(&df),
+            Ok(Ok(df)) => return vp9_frame_to_rgb(&df, max_dim),
             Ok(Err(Vp9Error::Again)) => continue,
             Ok(Err(err)) => {
                 return Err(TermonetError::Video(format!(
@@ -571,7 +537,7 @@ fn decode_first_vp9(stream: &mut DemuxedStream, path_label: &str) -> Result<RgbI
         dec.next_frame()
     }));
     match flush_attempt {
-        Ok(Ok(df)) => return vp9_frame_to_rgb(&df),
+        Ok(Ok(df)) => return vp9_frame_to_rgb(&df, max_dim),
         Ok(Err(Vp9Error::Again | Vp9Error::Eof)) => {}
         Ok(Err(err)) => {
             return Err(TermonetError::Video(format!(
@@ -594,10 +560,11 @@ fn decode_first_av1(
     stream: &mut DemuxedStream,
     config_obus: &[u8],
     path_label: &str,
+    max_dim: Option<u32>,
 ) -> Result<RgbImage> {
     let mut decoder = Av1Decoder::new()?;
     if !config_obus.is_empty()
-        && let Some(img) = decoder.decode_obu(config_obus)?
+        && let Some(img) = decoder.decode_obu_with_max_dim(config_obus, max_dim)?
     {
         return Ok(img);
     }
@@ -606,12 +573,12 @@ fn decode_first_av1(
         let Some(pkt) = stream.next_packet()? else {
             break;
         };
-        if let Some(img) = decoder.decode_obu(&pkt)? {
+        if let Some(img) = decoder.decode_obu_with_max_dim(&pkt, max_dim)? {
             return Ok(img);
         }
     }
 
-    if let Some(img) = decoder.drain()? {
+    if let Some(img) = decoder.drain_with_max_dim(max_dim)? {
         return Ok(img);
     }
 
@@ -620,8 +587,7 @@ fn decode_first_av1(
     )))
 }
 
-/// Demuxes a supported video file and decodes its first video frame.
-pub fn decode_first_video_frame(path: &Path) -> Result<DynamicImage> {
+fn decode_first_video_frame_inner(path: &Path, max_dim: Option<u32>) -> Result<DynamicImage> {
     let path_label = path.display().to_string();
     let mut file = File::open(path)?;
     let file_len = file.metadata()?.len();
@@ -645,15 +611,30 @@ pub fn decode_first_video_frame(path: &Path) -> Result<DynamicImage> {
 
     let codec = stream.codec().clone();
     let rgb = match codec {
-        VideoCodec::H264 { ref avcc } => decode_first_h264(&mut stream, avcc, &path_label)?,
-        VideoCodec::Hevc { ref hvcc } => decode_first_hevc(&mut stream, hvcc, &path_label)?,
-        VideoCodec::Vp9 => decode_first_vp9(&mut stream, &path_label)?,
+        VideoCodec::H264 { ref avcc } => {
+            decode_first_h264(&mut stream, avcc, &path_label, max_dim)?
+        }
+        VideoCodec::Hevc { ref hvcc } => {
+            decode_first_hevc(&mut stream, hvcc, &path_label, max_dim)?
+        }
+        VideoCodec::Vp9 => decode_first_vp9(&mut stream, &path_label, max_dim)?,
         VideoCodec::Av1 { ref config_obus } => {
-            decode_first_av1(&mut stream, config_obus, &path_label)?
+            decode_first_av1(&mut stream, config_obus, &path_label, max_dim)?
         }
     };
 
     Ok(DynamicImage::ImageRgb8(rgb))
+}
+
+/// Demuxes a supported video file and decodes its first video frame at full resolution.
+pub fn decode_first_video_frame(path: &Path) -> Result<DynamicImage> {
+    decode_first_video_frame_inner(path, None)
+}
+
+/// Demuxes a supported video file and decodes its first video frame directly downsampled
+/// to fit within `max_dim x max_dim` pixels.
+pub fn decode_first_video_frame_downsampled(path: &Path, max_dim: u32) -> Result<DynamicImage> {
+    decode_first_video_frame_inner(path, Some(max_dim))
 }
 
 #[cfg(test)]

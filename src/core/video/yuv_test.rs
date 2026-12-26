@@ -245,3 +245,96 @@ fn test_yuv_mixed_luma_and_chroma_bit_depth() {
         .is_err()
     );
 }
+
+#[test]
+fn test_yuv_downsampled_preserves_aspect_and_color() {
+    let w = 640u32;
+    let h = 360u32;
+    let cw = (w / 2) as usize;
+    let ch = (h / 2) as usize;
+    let y = vec![235u8; (w * h) as usize];
+    let u = vec![128u8; cw * ch];
+    let v = vec![128u8; cw * ch];
+    let spec = YuvFrameSpec {
+        width: w,
+        height: h,
+        bit_depth: 8,
+        chroma_bit_depth: 8,
+        subsampling: ChromaSubsampling::Yuv420,
+        full_range: false,
+        matrix: ColorMatrix::Bt709,
+        y: &y,
+        u: &u,
+        v: &v,
+        y_stride: w as usize,
+        u_stride: cw,
+        v_stride: cw,
+        is_u16_le: false,
+    };
+
+    let thumb = yuv_to_rgb_downsampled(&spec, 256).expect("downsampled YUV420 should convert");
+    assert_eq!(thumb.dimensions(), (256, 144));
+    let px = thumb.get_pixel(128, 72).0;
+    assert!(px[0] >= 250 && px[1] >= 250 && px[2] >= 250);
+}
+
+#[test]
+fn test_yuv_u16_zero_copy_matches_byte_conversion() {
+    let y_u16 = [
+        235u16, 16, 126, 200, 180, 90, 50, 220, 100, 150, 170, 60, 240, 30, 80, 110,
+    ];
+    let u_u16 = [128u16, 140, 110, 130];
+    let v_u16 = [128u16, 120, 150, 135];
+    let y_bytes: Vec<u8> = y_u16.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let u_bytes: Vec<u8> = u_u16.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let v_bytes: Vec<u8> = v_u16.iter().flat_map(|v| v.to_le_bytes()).collect();
+
+    let byte_img = yuv_to_rgb_image(&YuvFrameSpec {
+        width: 4,
+        height: 4,
+        bit_depth: 8,
+        chroma_bit_depth: 8,
+        subsampling: ChromaSubsampling::Yuv420,
+        full_range: false,
+        matrix: ColorMatrix::Bt709,
+        y: &y_bytes,
+        u: &u_bytes,
+        v: &v_bytes,
+        y_stride: 8,
+        u_stride: 4,
+        v_stride: 4,
+        is_u16_le: true,
+    })
+    .unwrap();
+
+    let u16_img = yuv_u16_to_rgb_image(&YuvU16FrameSpec {
+        width: 4,
+        height: 4,
+        bit_depth: 8,
+        chroma_bit_depth: 8,
+        subsampling: ChromaSubsampling::Yuv420,
+        full_range: false,
+        matrix: ColorMatrix::Bt709,
+        y: &y_u16,
+        y_width: 4,
+        y_height: 4,
+        y_stride: 4,
+        y_crop_x: 0,
+        y_crop_y: 0,
+        u: &u_u16,
+        u_width: 2,
+        u_height: 2,
+        u_stride: 2,
+        u_crop_x: 0,
+        u_crop_y: 0,
+        v: &v_u16,
+        v_width: 2,
+        v_height: 2,
+        v_stride: 2,
+        v_crop_x: 0,
+        v_crop_y: 0,
+    })
+    .unwrap();
+
+    assert_eq!(u16_img.as_raw(), byte_img.as_raw());
+}

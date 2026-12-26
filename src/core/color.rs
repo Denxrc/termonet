@@ -18,6 +18,20 @@ pub enum WcagLevel {
 }
 
 impl WcagLevel {
+    /// Classifies a precomputed WCAG 2.1 contrast ratio without recomputing luminance.
+    #[must_use]
+    pub const fn from_ratio(ratio: f64) -> Self {
+        if ratio >= 7.0 {
+            Self::Aaa
+        } else if ratio >= 4.5 {
+            Self::Aa
+        } else if ratio >= 3.0 {
+            Self::AaLarge
+        } else {
+            Self::Fail
+        }
+    }
+
     /// Returns a compact uppercase badge label suitable for TUI indicators.
     #[must_use]
     pub const fn as_badge(self) -> &'static str {
@@ -151,15 +165,20 @@ impl RgbColor {
     /// Computes W3C WCAG 2.1 relative luminance in `[0.0, 1.0]`.
     #[must_use]
     pub fn relative_luminance(&self) -> f64 {
-        fn linearize(channel: u8) -> f64 {
-            let c = f64::from(channel) / 255.0;
-            if c <= 0.03928 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        }
-        0.2126 * linearize(self.r) + 0.7152 * linearize(self.g) + 0.0722 * linearize(self.b)
+        static SRGB_LINEAR_LUT: std::sync::LazyLock<[f64; 256]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|i| {
+                let c = (i as f64) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            })
+        });
+        let lut = &*SRGB_LINEAR_LUT;
+        0.2126 * lut[self.r as usize]
+            + 0.7152 * lut[self.g as usize]
+            + 0.0722 * lut[self.b as usize]
     }
 
     /// Computes the symmetric W3C WCAG 2.1 contrast ratio against `other` in `[1.0, 21.0]`.
@@ -174,16 +193,7 @@ impl RgbColor {
     /// Classifies the WCAG 2.1 contrast level between `self` and `other`.
     #[must_use]
     pub fn wcag_level(&self, other: &Self) -> WcagLevel {
-        let ratio = self.contrast_ratio(other);
-        if ratio >= 7.0 {
-            WcagLevel::Aaa
-        } else if ratio >= 4.5 {
-            WcagLevel::Aa
-        } else if ratio >= 3.0 {
-            WcagLevel::AaLarge
-        } else {
-            WcagLevel::Fail
-        }
+        WcagLevel::from_ratio(self.contrast_ratio(other))
     }
 }
 

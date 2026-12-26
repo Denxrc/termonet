@@ -307,3 +307,69 @@ fn test_mp4_rejects_malformed_box_sizes_zero_overflow_and_deep_nesting() {
         .is_err()
     );
 }
+
+#[test]
+fn test_mp4_streaming_large_tables_and_partition_point_stsc() {
+    let ftyp = make_box(b"ftyp", b"isom\x00\x00\x02\x00isom");
+    let cfg = make_box(b"avcC", b"\x01\x42\x00\x1e");
+    let entry = make_visual_sample_entry(b"avc1", 64, 64, &cfg);
+    let mut stsd_body = Vec::new();
+    stsd_body.extend_from_slice(&1u32.to_be_bytes());
+    stsd_body.extend_from_slice(&entry);
+    let stsd = make_full_box(b"stsd", 0, 0, &stsd_body);
+
+    let mut stsc_body = Vec::new();
+    stsc_body.extend_from_slice(&3u32.to_be_bytes());
+    for (first, spc) in [(1u32, 2u32), (3u32, 1u32), (5u32, 3u32)] {
+        stsc_body.extend_from_slice(&first.to_be_bytes());
+        stsc_body.extend_from_slice(&spc.to_be_bytes());
+        stsc_body.extend_from_slice(&1u32.to_be_bytes());
+    }
+    let stsc = make_full_box(b"stsc", 0, 0, &stsc_body);
+
+    let stsz_count = 1000u32;
+    let mut stsz_body = Vec::new();
+    stsz_body.extend_from_slice(&0u32.to_be_bytes());
+    stsz_body.extend_from_slice(&stsz_count.to_be_bytes());
+    for i in 0..stsz_count {
+        stsz_body.extend_from_slice(&(16 + (i % 8)).to_be_bytes());
+    }
+    let stsz = make_full_box(b"stsz", 0, 0, &stsz_body);
+
+    let stco_count = 500u32;
+    let mut stco_body = Vec::new();
+    stco_body.extend_from_slice(&stco_count.to_be_bytes());
+    for i in 0..stco_count {
+        stco_body.extend_from_slice(&(1024 + i * 128).to_be_bytes());
+    }
+    let stco = make_full_box(b"stco", 0, 0, &stco_body);
+
+    let mut stbl_body = stsd;
+    stbl_body.extend_from_slice(&stsc);
+    stbl_body.extend_from_slice(&stsz);
+    stbl_body.extend_from_slice(&stco);
+    let stbl = make_box(b"stbl", &stbl_body);
+    let minf = make_box(b"minf", &stbl);
+    let mut mdia_body = make_hdlr_vide();
+    mdia_body.extend_from_slice(&minf);
+    let mdia = make_box(b"mdia", &mdia_body);
+    let mut trak_body = make_tkhd(64, 64);
+    trak_body.extend_from_slice(&mdia);
+    let moov = make_box(b"moov", &make_box(b"trak", &trak_body));
+
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&ftyp);
+    bytes.extend_from_slice(&moov);
+    // Append a deliberately truncated trailing box after moov; early stop must ignore it.
+    bytes.extend_from_slice(b"\x00\x00\x01\x00free");
+
+    let len = bytes.len() as u64;
+    let demuxer = Mp4Demuxer::open(Cursor::new(bytes), len, Path::new("stream.mp4")).unwrap();
+    assert_eq!(demuxer.track.samples.len(), MAX_STBL_SAMPLES);
+    // Chunk 1 has 2 samples (16, 17); chunk 2 has 2 samples (18, 19); chunk 3 has 1 sample (20).
+    assert_eq!(demuxer.track.samples[0], (1024, 16));
+    assert_eq!(demuxer.track.samples[1], (1040, 17));
+    assert_eq!(demuxer.track.samples[2], (1152, 18));
+    assert_eq!(demuxer.track.samples[3], (1168 + 2, 19));
+    assert_eq!(demuxer.track.samples[4], (1280, 20));
+}

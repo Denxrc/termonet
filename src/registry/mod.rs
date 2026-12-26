@@ -49,6 +49,9 @@ pub const OFFICIAL_REPO_URL: &str = "https://raw.githubusercontent.com/Denxrc/te
 /// Weekly auto-update interval in seconds (7 days).
 #[cfg(feature = "registry")]
 pub const WEEKLY_SYNC_INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
+/// Maximum concurrent HTTP requests issued during multi-repo sync or multi-package prepare.
+#[cfg(feature = "registry")]
+pub(super) const MAX_CONCURRENT_HTTP_FETCHES: usize = 6;
 
 /// Filesystem paths operated on by `RegistryService`.
 #[cfg(feature = "registry")]

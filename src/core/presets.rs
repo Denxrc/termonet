@@ -183,7 +183,8 @@ pub fn list_presets() -> (Vec<PresetInfo>, Vec<String>) {
 /// Lists all built-in and local presets from `presets_dir`.
 ///
 /// Local presets override built-in presets with the same canonical ID. Malformed local `.toml`
-/// files are reported as warnings rather than aborting the listing.
+/// files are reported as warnings rather than aborting the listing. Validates local metadata
+/// without materializing unused palettes.
 #[must_use]
 pub fn list_presets_from(presets_dir: Option<&Path>) -> (Vec<PresetInfo>, Vec<String>) {
     let mut entries: BTreeMap<String, PresetInfo> = BTreeMap::new();
@@ -193,12 +194,90 @@ pub fn list_presets_from(presets_dir: Option<&Path>) -> (Vec<PresetInfo>, Vec<St
         entries.insert(spec.id.to_string(), spec.to_info());
     }
 
-    let Some(dir) = presets_dir else {
-        return (entries.into_values().collect(), warnings);
-    };
+    let (candidates, scan_warnings) = collect_local_preset_candidates(presets_dir);
+    warnings.extend(scan_warnings);
 
+    for (id, path) in candidates {
+        match parse_local_preset_file(&id, &path) {
+            Ok(parsed) => {
+                if let Err(err) = validate_local_preset_overrides(&parsed, &path) {
+                    warnings.push(format!("Skipping preset '{}': {err}", path.display()));
+                    continue;
+                }
+                entries.insert(parsed.info.id.clone(), parsed.info);
+            }
+            Err(err) => {
+                warnings.push(format!("Skipping preset '{}': {err}", path.display()));
+            }
+        }
+    }
+
+    (entries.into_values().collect(), warnings)
+}
+
+/// Lists and materializes all built-in and local presets from `presets_dir` in a single pass.
+///
+/// Local presets override built-in presets before built-in palettes are constructed, and each
+/// local `.toml` file is read, validated, and materialized exactly once.
+#[must_use]
+pub fn list_resolved_presets_from(
+    presets_dir: Option<&Path>,
+) -> (Vec<ResolvedPreset>, Vec<String>) {
+    enum PresetSource {
+        Builtin(&'static BuiltinPresetSpec),
+        Local(Box<ResolvedPreset>),
+    }
+
+    let mut entries: BTreeMap<String, PresetSource> = BTreeMap::new();
+    let mut warnings = Vec::new();
+
+    for spec in BUILTIN_SPECS {
+        entries.insert(spec.id.to_string(), PresetSource::Builtin(spec));
+    }
+
+    let (candidates, scan_warnings) = collect_local_preset_candidates(presets_dir);
+    warnings.extend(scan_warnings);
+
+    for (id, path) in candidates {
+        match load_local_preset(&id, &path) {
+            Ok(resolved) => {
+                entries.insert(
+                    resolved.info.id.clone(),
+                    PresetSource::Local(Box::new(resolved)),
+                );
+            }
+            Err(err) => {
+                warnings.push(format!("Skipping preset '{}': {err}", path.display()));
+            }
+        }
+    }
+
+    let resolved = entries
+        .into_values()
+        .map(|src| match src {
+            PresetSource::Builtin(spec) => ResolvedPreset {
+                info: spec.to_info(),
+                palette: (spec.build)(),
+                fingerprint: format!("builtin:{}:{BUILTIN_PRESET_VERSION}", spec.id),
+            },
+            PresetSource::Local(preset) => *preset,
+        })
+        .collect();
+
+    (resolved, warnings)
+}
+
+fn collect_local_preset_candidates(
+    presets_dir: Option<&Path>,
+) -> (Vec<(String, PathBuf)>, Vec<String>) {
+    let mut candidates = Vec::new();
+    let mut warnings = Vec::new();
+
+    let Some(dir) = presets_dir else {
+        return (candidates, warnings);
+    };
     if !dir.is_dir() {
-        return (entries.into_values().collect(), warnings);
+        return (candidates, warnings);
     }
 
     let read_dir = match std::fs::read_dir(dir) {
@@ -208,7 +287,7 @@ pub fn list_presets_from(presets_dir: Option<&Path>) -> (Vec<PresetInfo>, Vec<St
                 "Failed to read presets directory '{}': {err}",
                 dir.display()
             ));
-            return (entries.into_values().collect(), warnings);
+            return (candidates, warnings);
         }
     };
 
@@ -253,18 +332,10 @@ pub fn list_presets_from(presets_dir: Option<&Path>) -> (Vec<PresetInfo>, Vec<St
                 continue;
             }
         };
-
-        match load_local_preset(&id, &path) {
-            Ok(resolved) => {
-                entries.insert(resolved.info.id.clone(), resolved.info);
-            }
-            Err(err) => {
-                warnings.push(format!("Skipping preset '{}': {err}", path.display()));
-            }
-        }
+        candidates.push((id, path));
     }
 
-    (entries.into_values().collect(), warnings)
+    (candidates, warnings)
 }
 
 /// Formats a deterministic human-readable preset listing table with optional warnings.
@@ -385,7 +456,15 @@ struct TerminalOverrides {
     cursor: Option<String>,
 }
 
-fn load_local_preset(expected_id: &str, path: &Path) -> Result<ResolvedPreset> {
+struct ParsedLocalPreset {
+    info: PresetInfo,
+    seed: RgbColor,
+    options: PaletteOptions,
+    parsed: LocalPresetFile,
+    raw_hash: u64,
+}
+
+fn parse_local_preset_file(expected_id: &str, path: &Path) -> Result<ParsedLocalPreset> {
     let meta = std::fs::metadata(path).map_err(|err| {
         TermonetError::Config(format!(
             "Failed to inspect local preset '{}': {err}",
@@ -482,6 +561,136 @@ fn load_local_preset(expected_id: &str, path: &Path) -> Result<ResolvedPreset> {
         parsed.contrast.unwrap_or(0.0),
     )?;
 
+    let description = parsed
+        .description
+        .as_deref()
+        .map(|d| d.trim().to_string())
+        .unwrap_or_default();
+
+    Ok(ParsedLocalPreset {
+        info: PresetInfo {
+            id: expected_id.to_string(),
+            name,
+            description,
+            aliases: Vec::new(),
+            origin: PresetOrigin::Local(path.to_path_buf()),
+            holiday: None,
+        },
+        seed,
+        options,
+        parsed,
+        raw_hash: fnv1a_64(&raw_bytes),
+    })
+}
+
+fn validate_hex_override(
+    raw: &Option<String>,
+    path: &Path,
+    section: &str,
+    field: &str,
+) -> Result<()> {
+    if let Some(hex) = raw {
+        RgbColor::from_hex(hex).map_err(|err| {
+            TermonetError::Config(format!(
+                "Invalid color for '{section}.{field}' in '{}': {err}",
+                path.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+fn validate_scheme_overrides(
+    overrides: &SchemeOverrides,
+    path: &Path,
+    section: &str,
+) -> Result<()> {
+    for (field, val) in [
+        ("primary", &overrides.primary),
+        ("on_primary", &overrides.on_primary),
+        ("primary_container", &overrides.primary_container),
+        ("on_primary_container", &overrides.on_primary_container),
+        ("secondary", &overrides.secondary),
+        ("on_secondary", &overrides.on_secondary),
+        ("secondary_container", &overrides.secondary_container),
+        ("on_secondary_container", &overrides.on_secondary_container),
+        ("tertiary", &overrides.tertiary),
+        ("on_tertiary", &overrides.on_tertiary),
+        ("error", &overrides.error),
+        ("on_error", &overrides.on_error),
+        ("surface", &overrides.surface),
+        ("on_surface", &overrides.on_surface),
+        ("surface_variant", &overrides.surface_variant),
+        ("on_surface_variant", &overrides.on_surface_variant),
+        ("background", &overrides.background),
+        ("on_background", &overrides.on_background),
+        ("outline", &overrides.outline),
+    ] {
+        validate_hex_override(val, path, section, field)?;
+    }
+    Ok(())
+}
+
+fn validate_terminal_overrides(
+    overrides: &TerminalOverrides,
+    path: &Path,
+    section: &str,
+) -> Result<()> {
+    for (field, val) in [
+        ("color0", &overrides.color0),
+        ("color1", &overrides.color1),
+        ("color2", &overrides.color2),
+        ("color3", &overrides.color3),
+        ("color4", &overrides.color4),
+        ("color5", &overrides.color5),
+        ("color6", &overrides.color6),
+        ("color7", &overrides.color7),
+        ("color8", &overrides.color8),
+        ("color9", &overrides.color9),
+        ("color10", &overrides.color10),
+        ("color11", &overrides.color11),
+        ("color12", &overrides.color12),
+        ("color13", &overrides.color13),
+        ("color14", &overrides.color14),
+        ("color15", &overrides.color15),
+        ("background", &overrides.background),
+        ("foreground", &overrides.foreground),
+        ("cursor", &overrides.cursor),
+    ] {
+        validate_hex_override(val, path, section, field)?;
+    }
+    Ok(())
+}
+
+fn validate_local_preset_overrides(data: &ParsedLocalPreset, path: &Path) -> Result<()> {
+    if let Some(ref dark_overrides) = data.parsed.dark {
+        validate_scheme_overrides(dark_overrides, path, "dark")?;
+    }
+    if let Some(ref light_overrides) = data.parsed.light {
+        validate_scheme_overrides(light_overrides, path, "light")?;
+    }
+    if let Some(ref term_overrides) = data.parsed.terminal {
+        validate_terminal_overrides(term_overrides, path, "terminal")?;
+    }
+    if let Some(ref term_light_overrides) = data.parsed.terminal_light {
+        validate_terminal_overrides(term_light_overrides, path, "terminal_light")?;
+    }
+    Ok(())
+}
+
+fn materialize_local_preset(
+    expected_id: &str,
+    path: &Path,
+    data: ParsedLocalPreset,
+) -> Result<ResolvedPreset> {
+    let ParsedLocalPreset {
+        info,
+        seed,
+        options,
+        parsed,
+        raw_hash,
+    } = data;
+
     let mut palette = GeneratedPalette::from_seed_color_with_options(seed.into(), options);
 
     if let Some(ref dark_overrides) = parsed.dark {
@@ -525,24 +734,18 @@ fn load_local_preset(expected_id: &str, path: &Path) -> Result<ResolvedPreset> {
         )?;
     }
 
-    let hash = fnv1a_64(&raw_bytes);
-    let fingerprint = format!("local:{expected_id}:{hash:016x}");
+    let fingerprint = format!("local:{expected_id}:{raw_hash:016x}");
 
     Ok(ResolvedPreset {
-        info: PresetInfo {
-            id: expected_id.to_string(),
-            name,
-            description: parsed
-                .description
-                .map(|d| d.trim().to_string())
-                .unwrap_or_default(),
-            aliases: Vec::new(),
-            origin: PresetOrigin::Local(path.to_path_buf()),
-            holiday: None,
-        },
+        info,
         palette,
         fingerprint,
     })
+}
+
+fn load_local_preset(expected_id: &str, path: &Path) -> Result<ResolvedPreset> {
+    let data = parse_local_preset_file(expected_id, path)?;
+    materialize_local_preset(expected_id, path, data)
 }
 
 fn apply_hex_override(

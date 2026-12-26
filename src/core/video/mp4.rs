@@ -85,6 +85,7 @@ impl<R: Read + Seek> Mp4Demuxer<R> {
         let mut parsed_tracks: Vec<ParsedTrak> = Vec::new();
         let mut trex_defaults: Vec<(u32, u32)> = Vec::new();
         let mut moof_positions: Vec<u64> = Vec::new();
+        let mut moov_seen = false;
 
         let mut pos = 0u64;
         while let Some(hdr) = read_box_header(&mut reader, pos, file_len, 0)? {
@@ -98,9 +99,21 @@ impl<R: Read + Seek> Mp4Demuxer<R> {
                         &mut parsed_tracks,
                         &mut trex_defaults,
                     )?;
+                    moov_seen = true;
+                    // Stop scanning trailing mdat/free boxes once a video track has stbl samples.
+                    if parsed_tracks.iter().any(|t| {
+                        t.handler == Some(*b"vide")
+                            && t.total_stsz_count > 0
+                            && !t.chunk_offsets.is_empty()
+                    }) {
+                        break;
+                    }
                 }
                 b"moof" if moof_positions.len() < 16 => {
                     moof_positions.push(hdr.start);
+                    if moov_seen && moof_positions.len() >= 16 {
+                        break;
+                    }
                 }
                 _ => {}
             }
@@ -425,11 +438,11 @@ fn parse_stbl<R: Read + Seek>(
     while let Some(hdr) = read_box_header(reader, pos, end, depth)? {
         match &hdr.fourcc {
             b"stsd" => parse_stsd(&read_bounded_payload(reader, hdr)?, trak),
-            b"stsc" => parse_stsc(&read_bounded_payload(reader, hdr)?, trak),
-            b"stsz" => parse_stsz(&read_bounded_payload(reader, hdr)?, trak),
-            b"stz2" => parse_stz2(&read_bounded_payload(reader, hdr)?, trak),
-            b"stco" => parse_stco(&read_bounded_payload(reader, hdr)?, trak),
-            b"co64" => parse_co64(&read_bounded_payload(reader, hdr)?, trak),
+            b"stsc" => parse_stsc_stream(reader, hdr, trak)?,
+            b"stsz" => parse_stsz_stream(reader, hdr, trak)?,
+            b"stz2" => parse_stz2_stream(reader, hdr, trak)?,
+            b"stco" => parse_stco_stream(reader, hdr, trak)?,
+            b"co64" => parse_co64_stream(reader, hdr, trak)?,
             _ => {}
         }
         pos = hdr.end;
@@ -520,53 +533,113 @@ fn parse_stsd(data: &[u8], trak: &mut ParsedTrak) {
     };
 }
 
-fn parse_stsc(data: &[u8], trak: &mut ParsedTrak) {
-    let Some(count) = read_u32_at(data, 4) else {
-        return;
-    };
-    let capped = (count as usize).min(MAX_TABLE_ENTRIES);
-    for idx in 0..capped {
-        let off = 8 + idx * 12;
-        let (Some(first_chunk), Some(samples_per_chunk)) =
-            (read_u32_at(data, off), read_u32_at(data, off + 4))
-        else {
-            break;
-        };
-        trak.stsc.push(StscEntry {
-            first_chunk,
-            samples_per_chunk,
-        });
-    }
+fn read_exact_bounded<R: Read + Seek>(reader: &mut R, offset: u64, len: usize) -> Result<Vec<u8>> {
+    reader.seek(SeekFrom::Start(offset))?;
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf)?;
+    Ok(buf)
 }
 
-fn parse_stsz(data: &[u8], trak: &mut ParsedTrak) {
-    let (Some(sample_size), Some(sample_count)) = (read_u32_at(data, 4), read_u32_at(data, 8))
+fn parse_stsc_stream<R: Read + Seek>(
+    reader: &mut R,
+    hdr: BoxHeader,
+    trak: &mut ParsedTrak,
+) -> Result<()> {
+    let payload_len = hdr.end.saturating_sub(hdr.payload_start);
+    if payload_len < 8 {
+        return Ok(());
+    }
+    let head = read_exact_bounded(reader, hdr.payload_start, 8)?;
+    let Some(count) = read_u32_at(&head, 4) else {
+        return Ok(());
+    };
+    let max_by_len = ((payload_len - 8) / 12) as usize;
+    let capped = (count as usize).min(MAX_TABLE_ENTRIES).min(max_by_len);
+    if capped == 0 {
+        return Ok(());
+    }
+    let table = read_exact_bounded(reader, hdr.payload_start + 8, capped * 12)?;
+    trak.stsc.reserve(capped);
+    for idx in 0..capped {
+        let off = idx * 12;
+        if let (Some(first_chunk), Some(samples_per_chunk)) =
+            (read_u32_at(&table, off), read_u32_at(&table, off + 4))
+        {
+            trak.stsc.push(StscEntry {
+                first_chunk,
+                samples_per_chunk,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn parse_stsz_stream<R: Read + Seek>(
+    reader: &mut R,
+    hdr: BoxHeader,
+    trak: &mut ParsedTrak,
+) -> Result<()> {
+    let payload_len = hdr.end.saturating_sub(hdr.payload_start);
+    if payload_len < 12 {
+        return Ok(());
+    }
+    let head = read_exact_bounded(reader, hdr.payload_start, 12)?;
+    let (Some(sample_size), Some(sample_count)) = (read_u32_at(&head, 4), read_u32_at(&head, 8))
     else {
-        return;
+        return Ok(());
     };
     trak.default_stsz_size = sample_size;
     trak.total_stsz_count = sample_count;
     if sample_size == 0 {
-        let capped = (sample_count as usize).min(MAX_STBL_SAMPLES);
+        let max_by_len = ((payload_len - 12) / 4) as usize;
+        let capped = (sample_count as usize)
+            .min(MAX_STBL_SAMPLES)
+            .min(max_by_len);
+        if capped == 0 {
+            return Ok(());
+        }
+        let table = read_exact_bounded(reader, hdr.payload_start + 12, capped * 4)?;
+        trak.sample_sizes.reserve(capped);
         for idx in 0..capped {
-            let Some(sz) = read_u32_at(data, 12 + idx * 4) else {
-                break;
-            };
-            trak.sample_sizes.push(sz);
+            if let Some(sz) = read_u32_at(&table, idx * 4) {
+                trak.sample_sizes.push(sz);
+            }
         }
     }
+    Ok(())
 }
 
-fn parse_stz2(data: &[u8], trak: &mut ParsedTrak) {
-    let (Some(field_size), Some(sample_count)) = (read_u32_at(data, 4), read_u32_at(data, 8))
+fn parse_stz2_stream<R: Read + Seek>(
+    reader: &mut R,
+    hdr: BoxHeader,
+    trak: &mut ParsedTrak,
+) -> Result<()> {
+    let payload_len = hdr.end.saturating_sub(hdr.payload_start);
+    if payload_len < 12 {
+        return Ok(());
+    }
+    let head = read_exact_bounded(reader, hdr.payload_start, 12)?;
+    let (Some(field_size), Some(sample_count)) = (read_u32_at(&head, 4), read_u32_at(&head, 8))
     else {
-        return;
+        return Ok(());
     };
     let field_bits = field_size & 0xff;
     trak.default_stsz_size = 0;
     trak.total_stsz_count = sample_count;
     let capped = (sample_count as usize).min(MAX_STBL_SAMPLES);
-    let table = data.get(12..).unwrap_or(&[]);
+    let remaining = (payload_len - 12) as usize;
+    let needed_bytes = match field_bits {
+        4 => capped.div_ceil(2),
+        8 => capped,
+        16 => capped * 2,
+        _ => return Ok(()),
+    }
+    .min(remaining);
+    if needed_bytes == 0 {
+        return Ok(());
+    }
+    let table = read_exact_bounded(reader, hdr.payload_start + 12, needed_bytes)?;
+    trak.sample_sizes.reserve(capped);
     for idx in 0..capped {
         let val = match field_bits {
             4 => table.get(idx / 2).map(|&b| {
@@ -585,32 +658,63 @@ fn parse_stz2(data: &[u8], trak: &mut ParsedTrak) {
         let Some(sz) = val else { break };
         trak.sample_sizes.push(sz);
     }
+    Ok(())
 }
 
-fn parse_stco(data: &[u8], trak: &mut ParsedTrak) {
-    let Some(count) = read_u32_at(data, 4) else {
-        return;
-    };
-    let capped = (count as usize).min(MAX_TABLE_ENTRIES);
-    for idx in 0..capped {
-        let Some(off) = read_u32_at(data, 8 + idx * 4) else {
-            break;
-        };
-        trak.chunk_offsets.push(u64::from(off));
+fn parse_stco_stream<R: Read + Seek>(
+    reader: &mut R,
+    hdr: BoxHeader,
+    trak: &mut ParsedTrak,
+) -> Result<()> {
+    let payload_len = hdr.end.saturating_sub(hdr.payload_start);
+    if payload_len < 8 {
+        return Ok(());
     }
+    let head = read_exact_bounded(reader, hdr.payload_start, 8)?;
+    let Some(count) = read_u32_at(&head, 4) else {
+        return Ok(());
+    };
+    let max_by_len = ((payload_len - 8) / 4) as usize;
+    let capped = (count as usize).min(MAX_STBL_SAMPLES).min(max_by_len);
+    if capped == 0 {
+        return Ok(());
+    }
+    let table = read_exact_bounded(reader, hdr.payload_start + 8, capped * 4)?;
+    trak.chunk_offsets.reserve(capped);
+    for idx in 0..capped {
+        if let Some(off) = read_u32_at(&table, idx * 4) {
+            trak.chunk_offsets.push(u64::from(off));
+        }
+    }
+    Ok(())
 }
 
-fn parse_co64(data: &[u8], trak: &mut ParsedTrak) {
-    let Some(count) = read_u32_at(data, 4) else {
-        return;
-    };
-    let capped = (count as usize).min(MAX_TABLE_ENTRIES);
-    for idx in 0..capped {
-        let Some(off) = read_u64_at(data, 8 + idx * 8) else {
-            break;
-        };
-        trak.chunk_offsets.push(off);
+fn parse_co64_stream<R: Read + Seek>(
+    reader: &mut R,
+    hdr: BoxHeader,
+    trak: &mut ParsedTrak,
+) -> Result<()> {
+    let payload_len = hdr.end.saturating_sub(hdr.payload_start);
+    if payload_len < 8 {
+        return Ok(());
     }
+    let head = read_exact_bounded(reader, hdr.payload_start, 8)?;
+    let Some(count) = read_u32_at(&head, 4) else {
+        return Ok(());
+    };
+    let max_by_len = ((payload_len - 8) / 8) as usize;
+    let capped = (count as usize).min(MAX_STBL_SAMPLES).min(max_by_len);
+    if capped == 0 {
+        return Ok(());
+    }
+    let table = read_exact_bounded(reader, hdr.payload_start + 8, capped * 8)?;
+    trak.chunk_offsets.reserve(capped);
+    for idx in 0..capped {
+        if let Some(off) = read_u64_at(&table, idx * 8) {
+            trak.chunk_offsets.push(off);
+        }
+    }
+    Ok(())
 }
 
 fn resolve_stbl_samples(trak: &ParsedTrak) -> Result<Vec<(u64, u32)>> {
@@ -620,19 +724,33 @@ fn resolve_stbl_samples(trak: &ParsedTrak) -> Result<Vec<(u64, u32)>> {
     let mut out = Vec::with_capacity((trak.total_stsz_count as usize).min(MAX_STBL_SAMPLES));
     let mut sample_idx = 0usize;
     let total_needed = (trak.total_stsz_count as usize).min(MAX_STBL_SAMPLES);
+    let stsc_sorted = trak
+        .stsc
+        .windows(2)
+        .all(|w| w[0].first_chunk <= w[1].first_chunk);
 
     for (chunk_zero_idx, &chunk_offset) in trak.chunk_offsets.iter().enumerate() {
         if sample_idx >= total_needed {
             break;
         }
         let chunk_one_based = (chunk_zero_idx + 1) as u32;
-        let samples_in_chunk = trak
-            .stsc
-            .iter()
-            .rev()
-            .find(|e| e.first_chunk <= chunk_one_based)
-            .map(|e| e.samples_per_chunk)
-            .unwrap_or(1);
+        let samples_in_chunk = if stsc_sorted {
+            let idx = trak
+                .stsc
+                .partition_point(|e| e.first_chunk <= chunk_one_based);
+            if idx > 0 {
+                trak.stsc[idx - 1].samples_per_chunk
+            } else {
+                1
+            }
+        } else {
+            trak.stsc
+                .iter()
+                .rev()
+                .find(|e| e.first_chunk <= chunk_one_based)
+                .map(|e| e.samples_per_chunk)
+                .unwrap_or(1)
+        };
 
         let mut cursor = chunk_offset;
         for _ in 0..samples_in_chunk {

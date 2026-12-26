@@ -3,7 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::{TuiTheme, WallpaperBackend};
-use crate::core::presets::{list_presets_from, resolve_preset_from};
+use crate::core::presets::{list_resolved_presets_from, resolve_preset_from};
 use crate::core::{GeneratedPalette, PaletteOptions, RgbColor, SchemeVariant};
 use crate::i18n::get_translations;
 
@@ -103,11 +103,11 @@ impl AppState {
     pub fn open_source_picker(&mut self) {
         let snapshot = self.capture_preview_snapshot();
         let presets_dir = self.effective_presets_dir();
-        let (presets, warnings) = list_presets_from(presets_dir.as_deref());
+        let (presets, warnings) = list_resolved_presets_from(presets_dir.as_deref());
         let ordered_presets: Vec<_> = if let Some(active_id) = self.active_holiday {
             let (seasonal, regular): (Vec<_>, Vec<_>) = presets
                 .into_iter()
-                .partition(|preset| preset.holiday == Some(active_id));
+                .partition(|preset| preset.info.holiday == Some(active_id));
             seasonal.into_iter().chain(regular).collect()
         } else {
             presets
@@ -118,29 +118,18 @@ impl AppState {
         items.push(SourcePickerItem::AutoDetectWallpaper);
         items.push(SourcePickerItem::ManualWallpaperOrHex);
         let is_dark = self.is_dark_mode();
-        for preset in ordered_presets {
-            let resolved_opt = resolve_preset_from(&preset.id, presets_dir.as_deref()).ok();
-            let swatches = resolved_opt
-                .as_ref()
-                .map(|resolved| {
-                    let scheme = resolved.palette.scheme_for(is_dark);
-                    [
-                        scheme.background,
-                        scheme.primary,
-                        scheme.secondary,
-                        scheme.tertiary,
-                    ]
-                })
-                .unwrap_or([
-                    RgbColor::new(0x1e, 0x1e, 0x2e),
-                    RgbColor::new(0x89, 0xb4, 0xfa),
-                    RgbColor::new(0xa6, 0xe3, 0xa1),
-                    RgbColor::new(0xf9, 0xe2, 0xaf),
-                ]);
+        for resolved in ordered_presets {
+            let scheme = resolved.palette.scheme_for(is_dark);
+            let swatches = [
+                scheme.background,
+                scheme.primary,
+                scheme.secondary,
+                scheme.tertiary,
+            ];
             items.push(SourcePickerItem::Preset {
-                info: preset,
+                info: resolved.info.clone(),
                 swatches,
-                resolved: resolved_opt.map(Box::new),
+                resolved: Some(Box::new(resolved)),
             });
         }
 

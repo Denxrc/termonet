@@ -278,9 +278,44 @@ impl<T: RegistryTransport> RegistryService<T> {
         let mut synced_count = 0usize;
         let mut errors = Vec::new();
 
-        for repo in &enabled_repos {
-            let url = join_repo_url(&repo.url, "registry.toml");
-            match self.transport.fetch_text(&url, MAX_MANIFEST_BYTES) {
+        let fetched: Vec<Result<String>> = if enabled_repos.len() <= 1 {
+            enabled_repos
+                .iter()
+                .map(|repo| {
+                    let url = join_repo_url(&repo.url, "registry.toml");
+                    self.transport.fetch_text(&url, MAX_MANIFEST_BYTES)
+                })
+                .collect()
+        } else {
+            let mut results = Vec::with_capacity(enabled_repos.len());
+            for chunk in enabled_repos.chunks(super::MAX_CONCURRENT_HTTP_FETCHES) {
+                let chunk_results: Vec<Result<String>> = std::thread::scope(|s| {
+                    let handles: Vec<_> = chunk
+                        .iter()
+                        .map(|repo| {
+                            let url = join_repo_url(&repo.url, "registry.toml");
+                            let transport = &self.transport;
+                            s.spawn(move || transport.fetch_text(&url, MAX_MANIFEST_BYTES))
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| {
+                            h.join().unwrap_or_else(|_| {
+                                Err(TermonetError::Registry(
+                                    "sync worker thread panicked".into(),
+                                ))
+                            })
+                        })
+                        .collect()
+                });
+                results.extend(chunk_results);
+            }
+            results
+        };
+
+        for (repo, fetch_res) in enabled_repos.iter().zip(fetched) {
+            match fetch_res {
                 Ok(raw) => match toml::from_str::<RegistryManifest>(&raw) {
                     Ok(manifest) => match self.validate_manifest(&manifest, &repo.name) {
                         Ok(()) => {

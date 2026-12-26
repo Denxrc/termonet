@@ -213,9 +213,28 @@ impl<T: RegistryTransport> RegistryService<T> {
             return Ok(Vec::new());
         }
 
-        let mut prepared = Vec::with_capacity(specs.len());
+        struct ExtraFetchPlan {
+            local_filename: String,
+            version: u32,
+            sha256: String,
+            url_idx: usize,
+        }
+
+        struct PackageFetchPlan<'b> {
+            repo: &'b RepoConfig,
+            prog: &'b RegistryProgram,
+            has_local_conflict: bool,
+            primary_tmpl_name: Option<String>,
+            rule_url_idx: usize,
+            tmpl_url_idx: Option<usize>,
+            extras: Vec<ExtraFetchPlan>,
+        }
+
+        let mut plans: Vec<PackageFetchPlan<'a>> = Vec::with_capacity(specs.len());
+        let mut fetch_urls: Vec<String> = Vec::with_capacity(specs.len() * 2);
         let mut seen_ids = HashSet::new();
 
+        // Phase 1: resolve targets, validate metadata/conflicts, and collect all remote URLs.
         for spec in specs {
             let (repo, prog) = self.resolve_target(spec, repos, lookup, force)?;
             if !seen_ids.insert(prog.id.as_str()) {
@@ -268,8 +287,96 @@ impl<T: RegistryTransport> RegistryService<T> {
             }
 
             let rule_rel = sanitize_relative_repo_path(&prog.rule)?;
-            let rule_url = join_repo_url(&repo.url, rule_rel);
-            let raw_rule = self.transport.fetch_text(&rule_url, MAX_ASSET_BYTES)?;
+            let rule_url_idx = fetch_urls.len();
+            fetch_urls.push(join_repo_url(&repo.url, rule_rel));
+
+            let tmpl_url_idx = if has_primary_manifest {
+                let tmpl_rel = sanitize_relative_repo_path(&prog.template)?;
+                let idx = fetch_urls.len();
+                fetch_urls.push(join_repo_url(&repo.url, tmpl_rel));
+                Some(idx)
+            } else {
+                None
+            };
+
+            let mut seen_local_names = HashSet::new();
+            if let Some(ref primary_name) = primary_tmpl_name {
+                seen_local_names.insert(primary_name.clone());
+            }
+            let mut extras = Vec::with_capacity(prog.extra_templates.len());
+            for asset in &prog.extra_templates {
+                let asset_rel = sanitize_relative_repo_path(&asset.path)?;
+                let local_filename = asset.local_filename()?.to_string();
+                if !seen_local_names.insert(local_filename.clone()) {
+                    return Err(TermonetError::Registry(format!(
+                        "Duplicate local template filename '{}' in package '{}'",
+                        local_filename, prog.id
+                    )));
+                }
+                let url_idx = fetch_urls.len();
+                fetch_urls.push(join_repo_url(&repo.url, asset_rel));
+                extras.push(ExtraFetchPlan {
+                    local_filename,
+                    version: asset.version,
+                    sha256: asset.sha256.clone(),
+                    url_idx,
+                });
+            }
+
+            plans.push(PackageFetchPlan {
+                repo,
+                prog,
+                has_local_conflict,
+                primary_tmpl_name,
+                rule_url_idx,
+                tmpl_url_idx,
+                extras,
+            });
+        }
+
+        // Phase 2: fetch all planned assets with bounded concurrency.
+        let mut fetched_texts: Vec<Option<Result<String>>> = if fetch_urls.len() <= 1 {
+            fetch_urls
+                .iter()
+                .map(|url| Some(self.transport.fetch_text(url, MAX_ASSET_BYTES)))
+                .collect()
+        } else {
+            let mut results = Vec::with_capacity(fetch_urls.len());
+            for chunk in fetch_urls.chunks(super::MAX_CONCURRENT_HTTP_FETCHES) {
+                let chunk_results: Vec<Option<Result<String>>> = std::thread::scope(|s| {
+                    let handles: Vec<_> = chunk
+                        .iter()
+                        .map(|url| {
+                            let transport = &self.transport;
+                            s.spawn(move || transport.fetch_text(url, MAX_ASSET_BYTES))
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| {
+                            Some(h.join().unwrap_or_else(|_| {
+                                Err(TermonetError::Registry(
+                                    "asset fetch worker thread panicked".into(),
+                                ))
+                            }))
+                        })
+                        .collect()
+                });
+                results.extend(chunk_results);
+            }
+            results
+        };
+
+        let mut prepared = Vec::with_capacity(plans.len());
+
+        // Phase 3: verify SHA-256 digests, template syntax, safety policy, and hooks in order.
+        for plan in plans {
+            let repo = plan.repo;
+            let prog = plan.prog;
+            let rule_url = &fetch_urls[plan.rule_url_idx];
+            let raw_rule = fetched_texts[plan.rule_url_idx]
+                .take()
+                .unwrap_or_else(|| Err(TermonetError::Registry("Missing fetched rule".into())))?;
 
             let actual_rule_sha = sha256_hex(raw_rule.as_bytes());
             if !actual_rule_sha.eq_ignore_ascii_case(&prog.rule_sha256) {
@@ -279,10 +386,11 @@ impl<T: RegistryTransport> RegistryService<T> {
                 )));
             }
 
-            let template_bytes = if has_primary_manifest {
-                let tmpl_rel = sanitize_relative_repo_path(&prog.template)?;
-                let tmpl_url = join_repo_url(&repo.url, tmpl_rel);
-                let raw_tmpl = self.transport.fetch_text(&tmpl_url, MAX_ASSET_BYTES)?;
+            let template_bytes = if let Some(tmpl_idx) = plan.tmpl_url_idx {
+                let tmpl_url = &fetch_urls[tmpl_idx];
+                let raw_tmpl = fetched_texts[tmpl_idx].take().unwrap_or_else(|| {
+                    Err(TermonetError::Registry("Missing fetched template".into()))
+                })?;
                 let actual_tmpl_sha = sha256_hex(raw_tmpl.as_bytes());
                 if !actual_tmpl_sha.eq_ignore_ascii_case(&prog.template_sha256) {
                     return Err(TermonetError::Registry(format!(
@@ -297,32 +405,29 @@ impl<T: RegistryTransport> RegistryService<T> {
             };
 
             let mut available_templates = HashSet::new();
-            if let Some(ref primary_name) = primary_tmpl_name {
+            if let Some(ref primary_name) = plan.primary_tmpl_name {
                 available_templates.insert(primary_name.clone());
             }
-            let mut extra_templates = Vec::with_capacity(prog.extra_templates.len());
-            for asset in &prog.extra_templates {
-                let asset_rel = sanitize_relative_repo_path(&asset.path)?;
-                let local_filename = asset.local_filename()?.to_string();
-                if !available_templates.insert(local_filename.clone()) {
-                    return Err(TermonetError::Registry(format!(
-                        "Duplicate local template filename '{}' in package '{}'",
-                        local_filename, prog.id
-                    )));
-                }
-                let asset_url = join_repo_url(&repo.url, asset_rel);
-                let raw_asset = self.transport.fetch_text(&asset_url, MAX_ASSET_BYTES)?;
+            let mut extra_templates = Vec::with_capacity(plan.extras.len());
+            for extra in plan.extras {
+                let asset_url = &fetch_urls[extra.url_idx];
+                let raw_asset = fetched_texts[extra.url_idx].take().unwrap_or_else(|| {
+                    Err(TermonetError::Registry(
+                        "Missing fetched extra template".into(),
+                    ))
+                })?;
                 let actual_sha = sha256_hex(raw_asset.as_bytes());
-                if !actual_sha.eq_ignore_ascii_case(&asset.sha256) {
+                if !actual_sha.eq_ignore_ascii_case(&extra.sha256) {
                     return Err(TermonetError::Registry(format!(
                         "SHA-256 mismatch for '{}': expected {}, got {}",
-                        asset_url, asset.sha256, actual_sha
+                        asset_url, extra.sha256, actual_sha
                     )));
                 }
                 engine.validate_syntax(&raw_asset)?;
+                available_templates.insert(extra.local_filename.clone());
                 extra_templates.push(PreparedTemplateFile {
-                    local_filename,
-                    version: asset.version,
+                    local_filename: extra.local_filename,
+                    version: extra.version,
                     sha256: actual_sha,
                     bytes: raw_asset.into_bytes(),
                 });
@@ -331,7 +436,7 @@ impl<T: RegistryTransport> RegistryService<T> {
             let mut parsed_rule = ProgramRule::from_toml(&raw_rule)?;
             parsed_rule.id = prog.id.clone();
 
-            if parsed_rule.has_primary_target() && primary_tmpl_name.is_none() {
+            if parsed_rule.has_primary_target() && plan.primary_tmpl_name.is_none() {
                 return Err(TermonetError::Registry(format!(
                     "Package '{}' rule defines a primary target, but manifest omits 'template'",
                     prog.id
@@ -396,7 +501,7 @@ impl<T: RegistryTransport> RegistryService<T> {
 
             let expected_primary_in_rule = parsed_rule
                 .has_primary_target()
-                .then_some(primary_tmpl_name.as_deref())
+                .then_some(plan.primary_tmpl_name.as_deref())
                 .flatten();
             let normalized_rule_bytes =
                 normalize_rule_template_field(&raw_rule, expected_primary_in_rule)?;
@@ -450,7 +555,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                     patches,
                     reload_cmd: parsed_rule.reload_cmd.clone(),
                     reload_trust,
-                    has_local_conflict,
+                    has_local_conflict: plan.has_local_conflict,
                     rule_version: prog.rule_version,
                     template_version: prog.template_version,
                 },

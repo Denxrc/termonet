@@ -755,3 +755,49 @@ seed = "#5588cc"
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_list_resolved_presets_from_single_pass_and_metadata_validation() {
+    let dir = make_temp_presets_dir("single_pass_resolved");
+    let valid_path = dir.join("nord.toml");
+    std::fs::write(
+        &valid_path,
+        r##"
+version = 1
+name = "Custom Nord"
+description = "Shadowed"
+seed = "#5e81ac"
+[dark]
+primary = "#88c0d0"
+"##,
+    )
+    .unwrap();
+    // Invalid override hex must still produce a warning in metadata-only `list_presets_from`.
+    std::fs::write(
+        dir.join("broken-override.toml"),
+        r##"
+version = 1
+name = "Broken Override"
+seed = "#112233"
+[terminal]
+color1 = "#zzzzzz"
+"##,
+    )
+    .unwrap();
+
+    let (listed, list_warnings) = list_presets_from(Some(&dir));
+    assert_eq!(list_warnings.len(), 1);
+    assert!(list_warnings[0].contains("broken-override"));
+    assert_eq!(listed.len(), 13);
+
+    let (resolved, res_warnings) = list_resolved_presets_from(Some(&dir));
+    assert_eq!(res_warnings.len(), 1);
+    assert_eq!(resolved.len(), 13);
+
+    let nord = resolved.iter().find(|p| p.info.id == "nord").unwrap();
+    assert_eq!(nord.info.name, "Custom Nord");
+    assert_eq!(nord.info.origin, PresetOrigin::Local(valid_path));
+    assert_eq!(nord.palette.dark.primary, RgbColor::new(0x88, 0xc0, 0xd0));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

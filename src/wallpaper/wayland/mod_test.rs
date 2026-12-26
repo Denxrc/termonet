@@ -850,3 +850,50 @@ fn test_awww_daemon_running_detection_and_runtime_dir_fallback() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_query_swaybg_and_mpvpaper_single_proc_scan() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_single_proc_scan_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let proc_dir = temp_dir.join("proc");
+    std::fs::create_dir_all(&proc_dir).unwrap();
+
+    let img_a = temp_dir.join("a.png");
+    let img_b = temp_dir.join("b.png");
+    std::fs::write(&img_a, b"a").unwrap();
+    std::fs::write(&img_b, b"b").unwrap();
+
+    let dummy = proc_dir.join("100");
+    std::fs::create_dir_all(&dummy).unwrap();
+    std::fs::write(dummy.join("comm"), b"bash\n").unwrap();
+    std::fs::write(dummy.join("cmdline"), b"/bin/bash\0").unwrap();
+
+    let sdir = proc_dir.join("200");
+    std::fs::create_dir_all(&sdir).unwrap();
+    std::fs::write(sdir.join("comm"), b"swaybg\n").unwrap();
+    std::fs::write(
+        sdir.join("cmdline"),
+        format!("/usr/bin/swaybg\0-o\0DP-1\0-i\0{}\0", img_a.display()),
+    )
+    .unwrap();
+
+    let mdir = proc_dir.join("300");
+    std::fs::create_dir_all(&mdir).unwrap();
+    std::fs::write(mdir.join("comm"), b"mpvpaper\n").unwrap();
+    std::fs::write(
+        mdir.join("cmdline"),
+        format!("/usr/bin/mpvpaper\0HDMI-A-1\0{}\0", img_b.display()),
+    )
+    .unwrap();
+
+    let (sway_res, mpv_res) = query_swaybg_and_mpvpaper_from_proc(&proc_dir);
+    let sway = sway_res.expect("expected swaybg wallpaper");
+    let mpv = mpv_res.expect("expected mpvpaper wallpaper");
+    assert_eq!(sway.outputs.get("DP-1"), Some(&img_a));
+    assert_eq!(mpv.outputs.get("HDMI-A-1"), Some(&img_b));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

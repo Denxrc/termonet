@@ -15,6 +15,42 @@ pub fn query_swaybg() -> Result<MonitorWallpapers> {
     query_swaybg_from_proc(Path::new("/proc"))
 }
 
+pub(super) fn collect_swaybg_proc_entry(proc_dir: &Path, outputs: &mut HashMap<String, PathBuf>) {
+    let cmdline_path = proc_dir.join("cmdline");
+    let Ok(cmdline_bytes) = std::fs::read(&cmdline_path) else {
+        return;
+    };
+
+    if cmdline_bytes.is_empty() {
+        return;
+    }
+
+    // Fast-path rejection: check if the binary is swaybg or path ends with /swaybg
+    let first_arg = cmdline_bytes.split(|&b| b == 0).next().unwrap_or(&[]);
+    if !(first_arg == b"swaybg" || first_arg.ends_with(b"/swaybg")) {
+        return;
+    }
+
+    let args: Vec<String> = cmdline_bytes
+        .split(|&b| b == 0)
+        .filter(|slice| !slice.is_empty())
+        .map(|slice| String::from_utf8_lossy(slice).into_owned())
+        .collect();
+
+    if args.is_empty() {
+        return;
+    }
+
+    let exec = args[0].trim();
+    if exec == "swaybg" || exec.ends_with("/swaybg") {
+        let proc_cwd = std::fs::read_link(proc_dir.join("cwd")).ok();
+        let proc_outputs = parse_swaybg_args_with_base(&args[1..], proc_cwd.as_deref());
+        for (mon, path) in proc_outputs {
+            outputs.insert(mon, path);
+        }
+    }
+}
+
 /// Helper function to inspect a custom `/proc` directory (facilitates mock unit testing).
 pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
     use std::os::unix::fs::MetadataExt;
@@ -61,39 +97,7 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
             }
         }
 
-        let cmdline_path = proc_dir.join("cmdline");
-        let Ok(cmdline_bytes) = std::fs::read(&cmdline_path) else {
-            continue;
-        };
-
-        if cmdline_bytes.is_empty() {
-            continue;
-        }
-
-        // Fast-path rejection: check if the binary is swaybg or path ends with /swaybg
-        let first_arg = cmdline_bytes.split(|&b| b == 0).next().unwrap_or(&[]);
-        if !(first_arg == b"swaybg" || first_arg.ends_with(b"/swaybg")) {
-            continue;
-        }
-
-        let args: Vec<String> = cmdline_bytes
-            .split(|&b| b == 0)
-            .filter(|slice| !slice.is_empty())
-            .map(|slice| String::from_utf8_lossy(slice).into_owned())
-            .collect();
-
-        if args.is_empty() {
-            continue;
-        }
-
-        let exec = args[0].trim();
-        if exec == "swaybg" || exec.ends_with("/swaybg") {
-            let proc_cwd = std::fs::read_link(proc_dir.join("cwd")).ok();
-            let proc_outputs = parse_swaybg_args_with_base(&args[1..], proc_cwd.as_deref());
-            for (mon, path) in proc_outputs {
-                outputs.insert(mon, path);
-            }
-        }
+        collect_swaybg_proc_entry(&proc_dir, &mut outputs);
     }
 
     let outputs = retain_existing(outputs);

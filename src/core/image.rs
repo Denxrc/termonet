@@ -72,7 +72,7 @@ pub fn load_and_preprocess_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage
     let image = if is_video_path_or_header(path_ref) {
         #[cfg(feature = "video")]
         {
-            crate::core::video::decode_first_video_frame(path_ref)?
+            crate::core::video::decode_first_video_frame_downsampled(path_ref, EXTRACTION_SIZE * 2)?
         }
         #[cfg(not(feature = "video"))]
         {

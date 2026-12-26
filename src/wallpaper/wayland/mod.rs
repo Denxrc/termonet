@@ -1,9 +1,12 @@
 //! Wallpaper query implementations for Wayland compositors and daemons.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::error::{Result, TermonetError};
+use crate::wallpaper::monitor::MonitorWallpapers;
 use crate::wallpaper::path::validate_wallpaper_path;
 
 mod awww;
@@ -35,6 +38,103 @@ pub(super) const WAYLAND_CMD_TIMEOUT: Duration = Duration::from_millis(1500);
 pub(super) fn retain_existing(mut map: HashMap<String, PathBuf>) -> HashMap<String, PathBuf> {
     map.retain(|_, p| validate_wallpaper_path(p));
     map
+}
+
+/// Scans `/proc` once and collects both `swaybg` and `mpvpaper` wallpapers in a single pass.
+pub fn query_swaybg_and_mpvpaper() -> (Result<MonitorWallpapers>, Result<MonitorWallpapers>) {
+    query_swaybg_and_mpvpaper_from_proc(Path::new("/proc"))
+}
+
+/// Scans `proc_root` once to collect both `swaybg` and `mpvpaper` wallpapers.
+pub fn query_swaybg_and_mpvpaper_from_proc(
+    proc_root: &Path,
+) -> (Result<MonitorWallpapers>, Result<MonitorWallpapers>) {
+    use std::os::unix::fs::MetadataExt;
+
+    let Ok(entries) = std::fs::read_dir(proc_root) else {
+        let msg = format!("Failed to read {}", proc_root.display());
+        return (
+            Err(TermonetError::WallpaperNotFound(msg.clone())),
+            Err(TermonetError::WallpaperNotFound(msg)),
+        );
+    };
+
+    let current_uid = std::fs::metadata("/proc/self")
+        .map(|m| m.uid())
+        .unwrap_or(1000);
+
+    let mut pid_dirs: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_string_lossy().parse::<u64>().ok()?;
+            Some((pid, entry.path()))
+        })
+        .collect();
+    pid_dirs.sort_by_key(|(pid, _)| *pid);
+
+    let mut swaybg_outputs: HashMap<String, PathBuf> = HashMap::new();
+    let mut mpvpaper_outputs: HashMap<String, PathBuf> = HashMap::new();
+    let mut mpvpaper_notes: Vec<String> = Vec::new();
+
+    for (_pid, proc_dir) in pid_dirs {
+        if let Ok(meta) = std::fs::metadata(&proc_dir)
+            && meta.uid() != current_uid
+        {
+            continue;
+        }
+
+        let (check_swaybg, check_mpvpaper) =
+            if let Ok(mut comm_file) = std::fs::File::open(proc_dir.join("comm")) {
+                let mut comm_buf = [0u8; 16];
+                if let Ok(n) = comm_file.read(&mut comm_buf) {
+                    let comm = comm_buf[..n].trim_ascii_end();
+                    (comm == b"swaybg", comm == b"mpvpaper")
+                } else {
+                    (true, true)
+                }
+            } else {
+                // Minimal mock /proc trees without `comm` fall through to `cmdline` checks.
+                (true, true)
+            };
+
+        if check_swaybg {
+            swaybg::collect_swaybg_proc_entry(&proc_dir, &mut swaybg_outputs);
+        }
+        if check_mpvpaper {
+            mpvpaper::collect_mpvpaper_proc_entry(
+                &proc_dir,
+                &mut mpvpaper_outputs,
+                &mut mpvpaper_notes,
+            );
+        }
+    }
+
+    let swaybg_outputs = retain_existing(swaybg_outputs);
+    let swaybg_res = if swaybg_outputs.is_empty() {
+        Err(TermonetError::WallpaperNotFound(
+            "No active swaybg process found in proc".into(),
+        ))
+    } else {
+        Ok(MonitorWallpapers {
+            outputs: swaybg_outputs,
+        })
+    };
+
+    let mpvpaper_outputs = retain_existing(mpvpaper_outputs);
+    let mpvpaper_res = if mpvpaper_outputs.is_empty() {
+        let msg = if let Some(note) = mpvpaper_notes.first() {
+            note.clone()
+        } else {
+            "No active mpvpaper process found in proc".into()
+        };
+        Err(TermonetError::WallpaperNotFound(msg))
+    } else {
+        Ok(MonitorWallpapers {
+            outputs: mpvpaper_outputs,
+        })
+    };
+
+    (swaybg_res, mpvpaper_res)
 }
 
 #[cfg(test)]

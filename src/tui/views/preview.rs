@@ -321,7 +321,7 @@ fn render_wcag_card(
     let mut lines = Vec::with_capacity(pairs.len());
     for (label, fg, bg) in pairs {
         let ratio = fg.contrast_ratio(&bg);
-        let level = fg.wcag_level(&bg);
+        let level = WcagLevel::from_ratio(ratio);
         let badge_color = wcag_badge_color(level, is_dark);
         let pad_len = max_label_width
             .saturating_sub(label.chars().count())
@@ -449,7 +449,7 @@ fn render_ansi_line(
             Style::default().fg(text_dim).add_modifier(Modifier::BOLD),
         )
     } else {
-        let level = color.wcag_level(&bg);
+        let level = WcagLevel::from_ratio(ratio);
         Span::styled(
             format!("[{}]", level.as_badge()),
             Style::default()

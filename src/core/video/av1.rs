@@ -19,7 +19,9 @@ use rav1d::src::lib::{
 
 use crate::core::image::MAX_IMAGE_ALLOC_BYTES;
 use crate::core::video::MAX_VIDEO_PACKET_BYTES;
-use crate::core::video::yuv::{ChromaSubsampling, ColorMatrix, YuvFrameSpec, yuv_to_rgb_image};
+use crate::core::video::yuv::{
+    ChromaSubsampling, ColorMatrix, YuvFrameSpec, yuv_to_rgb_downsampled, yuv_to_rgb_image,
+};
 use crate::error::{Result, TermonetError};
 
 const _: () = assert!(MAX_IMAGE_ALLOC_BYTES / 3 <= u32::MAX as u64);
@@ -75,7 +77,7 @@ struct Av1Picture {
 }
 
 impl Av1Picture {
-    fn to_rgb_image(&self) -> Result<RgbImage> {
+    fn to_rgb_image(&self, max_dim: Option<u32>) -> Result<RgbImage> {
         let width = u32::try_from(self.pic.p.w)
             .ok()
             .filter(|&w| w > 0)
@@ -179,7 +181,7 @@ impl Av1Picture {
             (false, ColorMatrix::Bt709)
         };
 
-        yuv_to_rgb_image(&YuvFrameSpec {
+        let spec = YuvFrameSpec {
             width,
             height,
             bit_depth,
@@ -194,7 +196,11 @@ impl Av1Picture {
             u_stride: uv_stride,
             v_stride: uv_stride,
             is_u16_le: bit_depth > 8,
-        })
+        };
+        match max_dim {
+            Some(limit) => yuv_to_rgb_downsampled(&spec, limit),
+            None => yuv_to_rgb_image(&spec),
+        }
     }
 }
 
@@ -251,6 +257,15 @@ impl Av1Decoder {
 
     /// Feeds an AV1 OBU access unit and returns the first decoded RGB frame if ready.
     pub fn decode_obu(&mut self, bytes: &[u8]) -> Result<Option<RgbImage>> {
+        self.decode_obu_with_max_dim(bytes, None)
+    }
+
+    /// Feeds an AV1 OBU access unit and optionally downsamples the first decoded RGB frame.
+    pub fn decode_obu_with_max_dim(
+        &mut self,
+        bytes: &[u8],
+        max_dim: Option<u32>,
+    ) -> Result<Option<RgbImage>> {
         if bytes.is_empty() {
             return Err(TermonetError::Video("Empty AV1 OBU packet".into()));
         }
@@ -266,10 +281,10 @@ impl Av1Decoder {
             // SAFETY: `self.ctx` and `pkt.data` are live valid structures for `dav1d_send_data`.
             let send_rc = unsafe { dav1d_send_data(self.ctx, NonNull::new(&mut pkt.data)) };
             if send_rc.0 == 0 {
-                return self.drain();
+                return self.drain_with_max_dim(max_dim);
             }
             if is_again_code(send_rc.0) {
-                if let Some(frame) = self.drain()? {
+                if let Some(frame) = self.drain_with_max_dim(max_dim)? {
                     return Ok(Some(frame));
                 }
                 if pkt.is_consumed() {
@@ -282,16 +297,21 @@ impl Av1Decoder {
                 send_rc.0
             )));
         }
-        self.drain()
+        self.drain_with_max_dim(max_dim)
     }
 
     /// Drains any buffered frame from the AV1 decoder.
     pub fn drain(&mut self) -> Result<Option<RgbImage>> {
+        self.drain_with_max_dim(None)
+    }
+
+    /// Drains any buffered frame from the AV1 decoder, optionally downsampling to `max_dim`.
+    pub fn drain_with_max_dim(&mut self, max_dim: Option<u32>) -> Result<Option<RgbImage>> {
         let mut pic = Av1Picture::default();
         // SAFETY: `self.ctx` is live and `pic.pic` is writable stack storage.
         let rc = unsafe { dav1d_get_picture(self.ctx, NonNull::new(&mut pic.pic)) };
         if rc.0 == 0 {
-            return pic.to_rgb_image().map(Some);
+            return pic.to_rgb_image(max_dim).map(Some);
         }
         if is_again_code(rc.0) {
             return Ok(None);

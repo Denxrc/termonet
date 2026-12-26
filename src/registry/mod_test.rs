@@ -2231,3 +2231,103 @@ fn test_update_skips_when_hook_changed_on_disk_during_fetch() {
 
     let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
 }
+
+#[test]
+fn test_sync_indexes_and_prepare_install_parallel_fetches() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    struct ConcurrencyTrackingTransport {
+        responses: HashMap<String, String>,
+        in_flight: AtomicUsize,
+        max_in_flight: AtomicUsize,
+    }
+
+    impl RegistryTransport for ConcurrencyTrackingTransport {
+        fn fetch_text(&self, url: &str, _max_bytes: usize) -> Result<String> {
+            let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_in_flight.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(20));
+            let res = self
+                .responses
+                .get(url)
+                .cloned()
+                .ok_or_else(|| TermonetError::Registry(format!("404: {url}")));
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            res
+        }
+    }
+
+    let paths = temp_registry_paths("parallel_http");
+    fs::create_dir_all(&paths.repos_dir).unwrap();
+    let mut responses = HashMap::new();
+    let mut specs = Vec::new();
+    let mut m0_programs = String::new();
+
+    for i in 0..4 {
+        let base_url = format!("https://par{i}.example.invalid");
+        fs::write(
+            paths.repos_dir.join(format!("repo{i}.toml")),
+            format!("name = \"repo{i}\"\nurl = \"{base_url}\"\npriority = {i}\nenabled = true\n"),
+        )
+        .unwrap();
+        if i == 0 {
+            for j in 0..4 {
+                let id = format!("pkg{j}");
+                let rule = sample_rule(&format!("Pkg{j}"), 1, &format!("{id}.tmpl"));
+                let tmpl = sample_tmpl(1);
+                m0_programs.push_str(&format!(
+                    "[[programs]]\nid = \"{id}\"\nname = \"Pkg{j}\"\ncategory = \"tools\"\nrule = \"rules/{id}.toml\"\ntemplate = \"templates/{id}.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n\n",
+                    sha256_hex(rule.as_bytes()),
+                    sha256_hex(tmpl.as_bytes()),
+                ));
+                responses.insert(format!("{base_url}/rules/{id}.toml"), rule);
+                responses.insert(format!("{base_url}/templates/{id}.tmpl"), tmpl);
+                specs.push(format!("repo0/{id}"));
+            }
+            responses.insert(
+                format!("{base_url}/registry.toml"),
+                format!("schema_version = 1\n\n{m0_programs}"),
+            );
+        } else {
+            responses.insert(
+                format!("{base_url}/registry.toml"),
+                "schema_version = 1\nprograms = []\n".to_string(),
+            );
+        }
+    }
+
+    let transport = ConcurrencyTrackingTransport {
+        responses,
+        in_flight: AtomicUsize::new(0),
+        max_in_flight: AtomicUsize::new(0),
+    };
+    let svc = RegistryService::with_paths_and_transport(paths.clone(), transport, "2.0.0".into());
+
+    svc.sync_indexes().unwrap();
+    assert!(
+        svc.transport.max_in_flight.load(Ordering::SeqCst) > 1,
+        "sync_indexes should fetch multiple repositories concurrently"
+    );
+
+    svc.transport.max_in_flight.store(0, Ordering::SeqCst);
+    let prepared = svc.prepare_install(&specs, true).unwrap();
+    assert_eq!(prepared.len(), 4);
+    assert_eq!(
+        prepared
+            .iter()
+            .map(|p| p.preview.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["pkg0", "pkg1", "pkg2", "pkg3"]
+    );
+    assert!(
+        svc.transport.max_in_flight.load(Ordering::SeqCst) > 1,
+        "prepare_install should fetch multiple assets concurrently"
+    );
+    assert!(
+        svc.transport.max_in_flight.load(Ordering::SeqCst) <= MAX_CONCURRENT_HTTP_FETCHES,
+        "prepare_install must respect MAX_CONCURRENT_HTTP_FETCHES cap"
+    );
+
+    let _ = fs::remove_dir_all(paths.repos_dir.parent().unwrap());
+}
