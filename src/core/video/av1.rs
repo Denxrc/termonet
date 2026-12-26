@@ -6,7 +6,7 @@ use std::ptr::NonNull;
 
 use image::RgbImage;
 use rav1d::include::dav1d::data::Dav1dData;
-use rav1d::include::dav1d::dav1d::{Dav1dContext, Dav1dSettings};
+use rav1d::include::dav1d::dav1d::{Dav1dContext, Dav1dLogger, Dav1dSettings};
 use rav1d::include::dav1d::headers::{
     DAV1D_PIXEL_LAYOUT_I400, DAV1D_PIXEL_LAYOUT_I420, DAV1D_PIXEL_LAYOUT_I422,
     DAV1D_PIXEL_LAYOUT_I444,
@@ -17,10 +17,14 @@ use rav1d::src::lib::{
     dav1d_open, dav1d_picture_unref, dav1d_send_data,
 };
 
-use crate::core::image::MAX_IMAGE_DIMENSION;
+use crate::core::image::MAX_IMAGE_ALLOC_BYTES;
 use crate::core::video::MAX_VIDEO_PACKET_BYTES;
 use crate::core::video::yuv::{ChromaSubsampling, ColorMatrix, YuvFrameSpec, yuv_to_rgb_image};
 use crate::error::{Result, TermonetError};
+
+const _: () = assert!(MAX_IMAGE_ALLOC_BYTES / 3 <= u32::MAX as u64);
+/// Maximum AV1 luma pixel count allowed by `rav1d`, aligned with `MAX_IMAGE_ALLOC_BYTES / 3`.
+pub(crate) const MAX_AV1_FRAME_PIXELS: u32 = (MAX_IMAGE_ALLOC_BYTES / 3) as u32;
 
 fn is_again_code(code: i32) -> bool {
     code.checked_neg()
@@ -179,6 +183,7 @@ impl Av1Picture {
             width,
             height,
             bit_depth,
+            chroma_bit_depth: bit_depth,
             subsampling,
             full_range,
             matrix,
@@ -202,6 +207,25 @@ impl Drop for Av1Picture {
     }
 }
 
+fn build_av1_settings() -> Dav1dSettings {
+    let mut settings = MaybeUninit::<Dav1dSettings>::uninit();
+    // SAFETY: `settings` points to valid writable stack memory for `Dav1dSettings`.
+    let mut settings = unsafe {
+        let ptr = NonNull::new_unchecked(settings.as_mut_ptr());
+        dav1d_default_settings(ptr);
+        settings.assume_init()
+    };
+    // Single-threaded decoding minimizes latency and thread-spawn overhead for 1 frame.
+    settings.n_threads = 1;
+    settings.max_frame_delay = 1;
+    settings.apply_grain = 0;
+    settings.frame_size_limit = MAX_AV1_FRAME_PIXELS;
+    // SAFETY: Passing `(None, None)` disables rav1d's default stderr logger so malformed AV1
+    // streams cannot corrupt the TUI alternate screen.
+    settings.logger = unsafe { Dav1dLogger::new(None, None) };
+    settings
+}
+
 /// Safe RAII owner for an opened `rav1d` decoder context.
 pub struct Av1Decoder {
     ctx: Option<Dav1dContext>,
@@ -210,18 +234,7 @@ pub struct Av1Decoder {
 impl Av1Decoder {
     /// Initializes a single-threaded `rav1d` decoder context.
     pub fn new() -> Result<Self> {
-        let mut settings = MaybeUninit::<Dav1dSettings>::uninit();
-        // SAFETY: `settings` points to valid writable stack memory for `Dav1dSettings`.
-        let mut settings = unsafe {
-            let ptr = NonNull::new_unchecked(settings.as_mut_ptr());
-            dav1d_default_settings(ptr);
-            settings.assume_init()
-        };
-        // Single-threaded decoding minimizes latency and thread-spawn overhead for 1 frame.
-        settings.n_threads = 1;
-        settings.max_frame_delay = 1;
-        settings.apply_grain = 0;
-        settings.frame_size_limit = MAX_IMAGE_DIMENSION * MAX_IMAGE_DIMENSION;
+        let mut settings = build_av1_settings();
 
         let mut ctx: Option<Dav1dContext> = None;
         // SAFETY: `ctx` and `settings` are valid stack pointers matching `dav1d_open` ABI.

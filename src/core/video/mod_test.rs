@@ -262,3 +262,101 @@ fn test_hevc_odd_dimension_crop_uses_div_ceil_chroma() {
     let img = hevc_frame_to_rgb(&frame).expect("odd 3x3 HEVC frame should convert");
     assert_eq!(img.dimensions(), (3, 3));
 }
+
+#[test]
+fn test_hevc_mixed_luma_chroma_bit_depth_preserves_luma_brightness() {
+    use rusty_h265::frame::{Picture, Plane};
+
+    let mut pic = Picture {
+        planes: [Plane::new(4, 4), Plane::new(2, 2), Plane::new(2, 2)],
+        bit_depth_luma: 8,
+        bit_depth_chroma: 10,
+        chroma_format_idc: 1,
+        crop: (0, 0, 4, 4),
+        poc: 0,
+        motion16: Vec::new(),
+        motion16_w: 0,
+    };
+    pic.planes[0].data.fill(235);
+    pic.planes[1].data.fill(512);
+    pic.planes[2].data.fill(512);
+    let frame = HevcFrame {
+        picture: std::sync::Arc::new(pic),
+        poc: 0,
+        pts: None,
+        width: 4,
+        height: 4,
+    };
+    let img = hevc_frame_to_rgb(&frame).expect("mixed 8/10-bit HEVC frame should convert");
+    let px = img.get_pixel(0, 0).0;
+    assert!(
+        px[0] >= 250 && px[1] >= 250 && px[2] >= 250,
+        "8-bit luma must not be right-shifted by 10-bit chroma depth, got {px:?}"
+    );
+}
+
+#[test]
+fn test_h264_rejects_oversized_sps_when_container_omits_dimensions() {
+    // Baseline H.264 Annex-B SPS (profile=66, level=10, pic_width_in_mbs_minus1=1023,
+    // pic_height_in_map_units_minus1=1023 -> 16384x16384 coded frame).
+    const OVERSIZED_H264_SPS_ANNEXB: &[u8] = &[
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x0a, 0xda, 0x00, 0x10, 0x00, 0x00, 0x80, 0x19,
+    ];
+
+    let nals = parse_h264_annex_b(OVERSIZED_H264_SPS_ANNEXB);
+    assert_eq!(nals.len(), 1);
+    assert_eq!(nals[0].nal_unit_type, NalUnitType::Sps);
+    let err = validate_h264_sps_nal(&nals[0], "bomb.mkv").unwrap_err();
+    assert!(
+        err.to_string().contains("dimension") || err.to_string().contains("limit"),
+        "Expected dimension/limit guard error, got: {err}"
+    );
+
+    // Wrap the same SPS in an MKV with omitted PixelWidth/PixelHeight (0, 0).
+    let mut ebml_body = Vec::new();
+    ebml_body.extend_from_slice(&ebml_uint(&[0x42, 0x86], 1));
+    ebml_body.extend_from_slice(&ebml_uint(&[0x42, 0xF7], 1));
+    ebml_body.extend_from_slice(&ebml_uint(&[0x42, 0xF2], 4));
+    ebml_body.extend_from_slice(&ebml_uint(&[0x42, 0xF3], 8));
+    ebml_body.extend_from_slice(&ebml_elem(&[0x42, 0x82], b"matroska"));
+    ebml_body.extend_from_slice(&ebml_uint(&[0x42, 0x87], 4));
+    ebml_body.extend_from_slice(&ebml_uint(&[0x42, 0x85], 2));
+
+    let mut info_body = Vec::new();
+    info_body.extend_from_slice(&ebml_elem(&[0x4D, 0x80], b"termonet"));
+    info_body.extend_from_slice(&ebml_elem(&[0x57, 0x41], b"termonet"));
+
+    let mut track_entry = Vec::new();
+    track_entry.extend_from_slice(&ebml_uint(&[0xD7], 1));
+    track_entry.extend_from_slice(&ebml_uint(&[0x73, 0xC5], 1));
+    track_entry.extend_from_slice(&ebml_uint(&[0x83], 1));
+    track_entry.extend_from_slice(&ebml_elem(&[0x86], b"V_MPEG4/ISO/AVC"));
+
+    let mut cluster_body = Vec::new();
+    cluster_body.extend_from_slice(&ebml_uint(&[0xE7], 0));
+    let mut blk = vec![0x81, 0x00, 0x00, 0x80];
+    blk.extend_from_slice(OVERSIZED_H264_SPS_ANNEXB);
+    cluster_body.extend_from_slice(&ebml_elem(&[0xA3], &blk));
+
+    let mut segment_body = Vec::new();
+    segment_body.extend_from_slice(&ebml_elem(&[0x15, 0x49, 0xA9, 0x66], &info_body));
+    segment_body.extend_from_slice(&ebml_elem(
+        &[0x16, 0x54, 0xAE, 0x6B],
+        &ebml_elem(&[0xAE], &track_entry),
+    ));
+    segment_body.extend_from_slice(&ebml_elem(&[0x1F, 0x43, 0xB6, 0x75], &cluster_body));
+
+    let mut mkv = ebml_elem(&[0x1A, 0x45, 0xDF, 0xA3], &ebml_body);
+    mkv.extend_from_slice(&ebml_elem(&[0x18, 0x53, 0x80, 0x67], &segment_body));
+
+    let dir = temp_test_dir("h264_sps_bomb");
+    let path = dir.join("sps_bomb.mkv");
+    std::fs::write(&path, mkv).unwrap();
+    let res = decode_first_video_frame(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = res.unwrap_err();
+    assert!(
+        err.to_string().contains("dimension") || err.to_string().contains("limit"),
+        "Expected H.264 SPS dimension guard error, got: {err}"
+    );
+}

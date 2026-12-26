@@ -9,7 +9,10 @@ use image::{DynamicImage, RgbImage};
 use rust_h264::decoder::{
     ChromaFormat as H264ChromaFormat, Decoder as H264Decoder, Frame as H264Frame,
 };
-use rust_h264::nal::{parse_annex_b as parse_h264_annex_b, parse_avcc, parse_avcc_config};
+use rust_h264::nal::{
+    NalUnit, NalUnitType, parse_annex_b as parse_h264_annex_b, parse_avcc, parse_avcc_config,
+    parse_sps_info,
+};
 use rusty_h265::{DEFAULT_MAX_LUMA_SAMPLES, Decoder as HevcDecoder, Frame as HevcFrame};
 use rusty_vp9::{BitReader, Error as Vp9Error, Vp9Decoder, parse_uncompressed_header};
 
@@ -202,7 +205,20 @@ pub(crate) fn hvcc_sample_to_annexb(sample: &[u8], nal_length_size: u8) -> Resul
     Ok(out)
 }
 
-fn h264_frame_to_rgb(frame: &H264Frame) -> Result<RgbImage> {
+fn validate_h264_sps_nal(nal: &NalUnit<'_>, path_label: &str) -> Result<()> {
+    if nal.nal_unit_type != NalUnitType::Sps {
+        return Ok(());
+    }
+    let info = parse_sps_info(nal).map_err(|err| {
+        TermonetError::Video(format!("Invalid H.264 SPS in '{path_label}': {err}"))
+    })?;
+    validate_track_dimensions(Some(info.width), Some(info.height), path_label)?;
+    validate_track_dimensions(Some(info.coded_width), Some(info.coded_height), path_label)?;
+    Ok(())
+}
+
+fn h264_frame_to_rgb(frame: &H264Frame, path_label: &str) -> Result<RgbImage> {
+    validate_track_dimensions(Some(frame.width), Some(frame.height), path_label)?;
     let bps = frame.bytes_per_sample();
     let y_stride = (frame.width as usize)
         .checked_mul(bps)
@@ -218,6 +234,7 @@ fn h264_frame_to_rgb(frame: &H264Frame) -> Result<RgbImage> {
         width: frame.width,
         height: frame.height,
         bit_depth: frame.bit_depth,
+        chroma_bit_depth: frame.bit_depth,
         subsampling,
         full_range: false,
         matrix: ColorMatrix::Bt709,
@@ -245,6 +262,9 @@ fn decode_first_h264(
                 "Invalid H.264 avcC config in '{path_label}': {err}"
             ))
         })?;
+        for nal in &cfg.sps_nals {
+            validate_h264_sps_nal(nal, path_label)?;
+        }
         for nal in cfg.sps_nals.iter().chain(cfg.pps_nals.iter()) {
             let _ = decoder.decode_nal(nal);
         }
@@ -261,14 +281,27 @@ fn decode_first_h264(
             parse_h264_annex_b(&pkt)
         };
         for nal in &nals {
+            if nal.nal_unit_type == NalUnitType::Sps {
+                match parse_sps_info(nal) {
+                    Ok(info) => {
+                        validate_track_dimensions(Some(info.width), Some(info.height), path_label)?;
+                        validate_track_dimensions(
+                            Some(info.coded_width),
+                            Some(info.coded_height),
+                            path_label,
+                        )?;
+                    }
+                    Err(_) => continue,
+                }
+            }
             if let Ok(Some(frame)) = decoder.decode_nal(nal) {
-                return h264_frame_to_rgb(&frame);
+                return h264_frame_to_rgb(&frame, path_label);
             }
         }
     }
 
     if let Some(frame) = decoder.flush() {
-        return h264_frame_to_rgb(&frame);
+        return h264_frame_to_rgb(&frame, path_label);
     }
 
     Err(TermonetError::Video(format!(
@@ -325,10 +358,6 @@ fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
             "Invalid HEVC frame dimensions: {width}x{height}"
         )));
     }
-    let bit_depth = frame.bit_depth().max(frame.picture.bit_depth_chroma);
-    let wide = bit_depth > 8;
-    let bps = if wide { 2usize } else { 1usize };
-
     let subsampling = match frame.picture.chroma_format_idc {
         0 => ChromaSubsampling::Mono,
         1 => ChromaSubsampling::Yuv420,
@@ -340,6 +369,14 @@ fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
             )));
         }
     };
+    let luma_bit_depth = frame.bit_depth();
+    let chroma_bit_depth = if subsampling == ChromaSubsampling::Mono {
+        luma_bit_depth
+    } else {
+        frame.picture.bit_depth_chroma
+    };
+    let wide = luma_bit_depth > 8 || chroma_bit_depth > 8;
+    let bps = if wide { 2usize } else { 1usize };
 
     let (cx, cy, _, _) = frame.picture.crop;
     let y_bytes = extract_hevc_plane_bytes(
@@ -381,7 +418,8 @@ fn hevc_frame_to_rgb(frame: &HevcFrame) -> Result<RgbImage> {
     yuv_to_rgb_image(&YuvFrameSpec {
         width,
         height,
-        bit_depth,
+        bit_depth: luma_bit_depth,
+        chroma_bit_depth,
         subsampling,
         full_range: false,
         matrix: ColorMatrix::Bt709,
@@ -486,6 +524,7 @@ fn vp9_frame_to_rgb(df: &rusty_vp9::DecodedFrame) -> Result<RgbImage> {
         width: df.width,
         height: df.height,
         bit_depth,
+        chroma_bit_depth: bit_depth,
         subsampling,
         full_range: false,
         matrix: ColorMatrix::Bt709,

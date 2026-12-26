@@ -18,6 +18,7 @@ fn test_yuv420_8bit_bt601_and_bt709_conversion() {
             width: 3,
             height: 3,
             bit_depth: 8,
+            chroma_bit_depth: 8,
             subsampling: ChromaSubsampling::Yuv420,
             full_range: false,
             matrix,
@@ -53,6 +54,7 @@ fn test_yuv_10bit_422_444_and_mono_conversion() {
         width: 2,
         height: 2,
         bit_depth: 10,
+        chroma_bit_depth: 10,
         subsampling: ChromaSubsampling::Yuv422,
         full_range: true,
         matrix: ColorMatrix::Bt709,
@@ -71,6 +73,7 @@ fn test_yuv_10bit_422_444_and_mono_conversion() {
         width: 2,
         height: 2,
         bit_depth: 10,
+        chroma_bit_depth: 10,
         subsampling: ChromaSubsampling::Yuv444,
         full_range: true,
         matrix: ColorMatrix::Bt601,
@@ -90,6 +93,7 @@ fn test_yuv_10bit_422_444_and_mono_conversion() {
         width: 2,
         height: 2,
         bit_depth: 8,
+        chroma_bit_depth: 8,
         subsampling: ChromaSubsampling::Mono,
         full_range: true,
         matrix: ColorMatrix::Bt601,
@@ -113,6 +117,7 @@ fn test_yuv_rejects_oversized_or_zero_dimensions() {
             width: w,
             height: h,
             bit_depth: 8,
+            chroma_bit_depth: 8,
             subsampling: ChromaSubsampling::Mono,
             full_range: true,
             matrix: ColorMatrix::Bt601,
@@ -132,4 +137,111 @@ fn test_yuv_rejects_oversized_or_zero_dimensions() {
             "Unexpected error for {w}x{h}: {err}"
         );
     }
+}
+
+#[test]
+fn test_yuv_mixed_luma_and_chroma_bit_depth() {
+    // 8-bit luma (235) with 10-bit neutral chroma (512) packed as u16 LE -> near-white.
+    let mut y8_le = Vec::new();
+    let mut uv10_le = Vec::new();
+    for _ in 0..4 {
+        y8_le.extend_from_slice(&235u16.to_le_bytes());
+    }
+    uv10_le.extend_from_slice(&512u16.to_le_bytes());
+
+    let img_8_10 = yuv_to_rgb_image(&YuvFrameSpec {
+        width: 2,
+        height: 2,
+        bit_depth: 8,
+        chroma_bit_depth: 10,
+        subsampling: ChromaSubsampling::Yuv420,
+        full_range: false,
+        matrix: ColorMatrix::Bt709,
+        y: &y8_le,
+        u: &uv10_le,
+        v: &uv10_le,
+        y_stride: 4,
+        u_stride: 2,
+        v_stride: 2,
+        is_u16_le: true,
+    })
+    .expect("mixed 8-bit luma / 10-bit chroma should convert");
+    let px = img_8_10.get_pixel(0, 0).0;
+    assert!(
+        px[0] >= 250 && px[1] >= 250 && px[2] >= 250,
+        "Expected near-white pixel, got {px:?}"
+    );
+
+    // 10-bit luma (940) with 8-bit neutral chroma (128) packed as u16 LE -> near-white.
+    let mut y10_le = Vec::new();
+    let mut uv8_le = Vec::new();
+    for _ in 0..4 {
+        y10_le.extend_from_slice(&940u16.to_le_bytes());
+    }
+    uv8_le.extend_from_slice(&128u16.to_le_bytes());
+
+    let img_10_8 = yuv_to_rgb_image(&YuvFrameSpec {
+        width: 2,
+        height: 2,
+        bit_depth: 10,
+        chroma_bit_depth: 8,
+        subsampling: ChromaSubsampling::Yuv420,
+        full_range: false,
+        matrix: ColorMatrix::Bt709,
+        y: &y10_le,
+        u: &uv8_le,
+        v: &uv8_le,
+        y_stride: 4,
+        u_stride: 2,
+        v_stride: 2,
+        is_u16_le: true,
+    })
+    .expect("mixed 10-bit luma / 8-bit chroma should convert");
+    let px = img_10_8.get_pixel(0, 0).0;
+    assert!(
+        px[0] >= 250 && px[1] >= 250 && px[2] >= 250,
+        "Expected near-white pixel, got {px:?}"
+    );
+
+    // Unsupported chroma bit depth must fail.
+    assert!(
+        yuv_to_rgb_image(&YuvFrameSpec {
+            width: 2,
+            height: 2,
+            bit_depth: 8,
+            chroma_bit_depth: 14,
+            subsampling: ChromaSubsampling::Yuv420,
+            full_range: false,
+            matrix: ColorMatrix::Bt709,
+            y: &y8_le,
+            u: &uv10_le,
+            v: &uv10_le,
+            y_stride: 4,
+            u_stride: 2,
+            v_stride: 2,
+            is_u16_le: true,
+        })
+        .is_err()
+    );
+
+    // 10-bit chroma without u16 LE packing must fail.
+    assert!(
+        yuv_to_rgb_image(&YuvFrameSpec {
+            width: 2,
+            height: 2,
+            bit_depth: 8,
+            chroma_bit_depth: 10,
+            subsampling: ChromaSubsampling::Yuv420,
+            full_range: false,
+            matrix: ColorMatrix::Bt709,
+            y: &[235; 4],
+            u: &[128; 1],
+            v: &[128; 1],
+            y_stride: 2,
+            u_stride: 1,
+            v_stride: 1,
+            is_u16_le: false,
+        })
+        .is_err()
+    );
 }

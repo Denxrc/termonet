@@ -44,3 +44,16 @@ fn test_av1_decode_corrupt_obu_no_panic() {
         assert!(matches!(res, Ok(None) | Err(_)));
     }
 }
+
+#[test]
+fn test_av1_settings_mute_logger_and_cap_frame_size() {
+    let settings = build_av1_settings();
+    assert_eq!(settings.frame_size_limit, MAX_AV1_FRAME_PIXELS);
+    assert!(
+        settings.frame_size_limit
+            < crate::core::image::MAX_IMAGE_DIMENSION * crate::core::image::MAX_IMAGE_DIMENSION
+    );
+    assert_eq!(settings.n_threads, 1);
+    assert_eq!(settings.max_frame_delay, 1);
+    assert_eq!(settings.apply_grain, 0);
+}

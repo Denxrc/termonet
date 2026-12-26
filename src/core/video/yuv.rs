@@ -27,6 +27,7 @@ pub struct YuvFrameSpec<'a> {
     pub width: u32,
     pub height: u32,
     pub bit_depth: u8,
+    pub chroma_bit_depth: u8,
     pub subsampling: ChromaSubsampling,
     pub full_range: bool,
     pub matrix: ColorMatrix,
@@ -44,10 +45,10 @@ fn read_sample(
     row: usize,
     col: usize,
     stride: usize,
-    spec: &YuvFrameSpec<'_>,
+    is_u16_le: bool,
+    shift: u8,
 ) -> Result<i32> {
-    let shift = spec.bit_depth.saturating_sub(8);
-    if spec.is_u16_le {
+    if is_u16_le {
         let byte_idx = row
             .checked_mul(stride)
             .and_then(|r| col.checked_mul(2).and_then(|c| r.checked_add(c)))
@@ -89,6 +90,21 @@ pub fn yuv_to_rgb_image(spec: &YuvFrameSpec<'_>) -> Result<RgbImage> {
             spec.bit_depth
         )));
     }
+    let has_chroma = spec.subsampling != ChromaSubsampling::Mono;
+    if has_chroma && !matches!(spec.chroma_bit_depth, 8 | 10 | 12) {
+        return Err(TermonetError::Video(format!(
+            "Unsupported video chroma bit depth: {}",
+            spec.chroma_bit_depth
+        )));
+    }
+    if !spec.is_u16_le && (spec.bit_depth > 8 || (has_chroma && spec.chroma_bit_depth > 8)) {
+        return Err(TermonetError::Video(
+            "YUV bit depth > 8 requires 16-bit little-endian sample packing".into(),
+        ));
+    }
+
+    let luma_shift = spec.bit_depth.saturating_sub(8);
+    let chroma_shift = spec.chroma_bit_depth.saturating_sub(8);
 
     let rgb_bytes = u64::from(spec.width)
         .checked_mul(u64::from(spec.height))
@@ -113,14 +129,28 @@ pub fn yuv_to_rgb_image(spec: &YuvFrameSpec<'_>) -> Result<RgbImage> {
     for row in 0..height {
         let crow = row >> chroma_shift_y;
         for col in 0..width {
-            let y_raw = read_sample(spec.y, row, col, spec.y_stride, spec)?;
-            let (u_raw, v_raw) = if spec.subsampling == ChromaSubsampling::Mono {
+            let y_raw = read_sample(spec.y, row, col, spec.y_stride, spec.is_u16_le, luma_shift)?;
+            let (u_raw, v_raw) = if !has_chroma {
                 (128, 128)
             } else {
                 let ccol = col >> chroma_shift_x;
                 (
-                    read_sample(spec.u, crow, ccol, spec.u_stride, spec)?,
-                    read_sample(spec.v, crow, ccol, spec.v_stride, spec)?,
+                    read_sample(
+                        spec.u,
+                        crow,
+                        ccol,
+                        spec.u_stride,
+                        spec.is_u16_le,
+                        chroma_shift,
+                    )?,
+                    read_sample(
+                        spec.v,
+                        crow,
+                        ccol,
+                        spec.v_stride,
+                        spec.is_u16_le,
+                        chroma_shift,
+                    )?,
                 )
             };
 
