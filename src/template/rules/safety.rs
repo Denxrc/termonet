@@ -287,6 +287,8 @@ fn is_red_command_segment(seg: &str, is_piped_target: bool) -> bool {
                     "-i" | "-0" | "--ignore-environment" | "--null" | "--"
                 ) || flag.starts_with("--unset=")
                     || flag.starts_with("--chdir=")
+                    || (flag.starts_with("-u") && flag.len() > 2)
+                    || (flag.starts_with("-C") && flag.len() > 2)
                 {
                     tokens.next();
                     if flag == "--" {

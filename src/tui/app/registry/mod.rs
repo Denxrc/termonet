@@ -69,6 +69,7 @@ impl AppState {
                     self.pending_startup_task = Some(rx);
                 }
                 Err(_) => {
+                    // Startup auto-update is best-effort; skip silently if thread spawn hits EAGAIN.
                     self.pending_startup_task = None;
                 }
             }

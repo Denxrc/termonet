@@ -341,24 +341,42 @@ impl<T: RegistryTransport> RegistryService<T> {
                 .map(|url| Some(self.transport.fetch_text(url, MAX_ASSET_BYTES)))
                 .collect()
         } else {
+            enum FetchSlot<'scope> {
+                Spawned(std::thread::ScopedJoinHandle<'scope, Result<String>>),
+                Inline(Result<String>),
+            }
+
             let mut results = Vec::with_capacity(fetch_urls.len());
             for chunk in fetch_urls.chunks(super::MAX_CONCURRENT_HTTP_FETCHES) {
                 let chunk_results: Vec<Option<Result<String>>> = std::thread::scope(|s| {
-                    let handles: Vec<_> = chunk
+                    let slots: Vec<FetchSlot<'_>> = chunk
                         .iter()
                         .map(|url| {
                             let transport = &self.transport;
-                            s.spawn(move || transport.fetch_text(url, MAX_ASSET_BYTES))
+                            match std::thread::Builder::new()
+                                .name("termonet-asset-fetch".into())
+                                .spawn_scoped(s, move || transport.fetch_text(url, MAX_ASSET_BYTES))
+                            {
+                                Ok(handle) => FetchSlot::Spawned(handle),
+                                // Fall back to inline fetch under thread exhaustion (`EAGAIN`).
+                                Err(_) => {
+                                    FetchSlot::Inline(transport.fetch_text(url, MAX_ASSET_BYTES))
+                                }
+                            }
                         })
                         .collect();
-                    handles
+                    slots
                         .into_iter()
-                        .map(|h| {
-                            Some(h.join().unwrap_or_else(|_| {
-                                Err(TermonetError::Registry(
-                                    "asset fetch worker thread panicked".into(),
-                                ))
-                            }))
+                        .map(|slot| {
+                            let res = match slot {
+                                FetchSlot::Spawned(h) => h.join().unwrap_or_else(|_| {
+                                    Err(TermonetError::Registry(
+                                        "asset fetch worker thread panicked".into(),
+                                    ))
+                                }),
+                                FetchSlot::Inline(r) => r,
+                            };
+                            Some(res)
                         })
                         .collect()
                 });

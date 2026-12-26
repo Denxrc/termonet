@@ -1524,6 +1524,60 @@ fn test_cli_install_force_config_save_failure_preserves_previously_installed_rul
         "Newly installed kitty rule must be rolled back on config save failure"
     );
 
+    // 4. If installed.toml fails right before commit_install (e.g. corrupt/locked), abort
+    //    without touching previously installed rules or templates.
+    struct CorruptThenConfirm {
+        installed_file: std::path::PathBuf,
+        done: bool,
+    }
+    impl std::io::Read for CorruptThenConfirm {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Ok(0)
+        }
+    }
+    impl std::io::BufRead for CorruptThenConfirm {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            Ok(&[])
+        }
+        fn consume(&mut self, _amt: usize) {}
+        fn read_line(&mut self, buf: &mut String) -> std::io::Result<usize> {
+            if !self.done {
+                self.done = true;
+                std::fs::write(&self.installed_file, b"corrupt = [toml")?;
+                buf.push_str("y\n");
+                return Ok(2);
+            }
+            Ok(0)
+        }
+    }
+
+    let mut corrupt_reader = CorruptThenConfirm {
+        installed_file: paths.installed_file.clone(),
+        done: false,
+    };
+    let err_corrupt = crate::cli::execute_install_with_io(
+        &svc,
+        &["foot".into()],
+        false,
+        true,
+        &mut cfg,
+        &ok_cfg_file,
+        &mut corrupt_reader,
+        &mut Vec::new(),
+    );
+    assert!(
+        err_corrupt.is_err(),
+        "execute_install_with_io must fail when installed_program_ids() errors"
+    );
+    assert!(
+        paths.rules_dir.join("foot.toml").is_file(),
+        "Previously installed foot rule must remain intact on snapshot failure"
+    );
+    assert!(
+        paths.templates_dir.join("foot.tmpl").is_file(),
+        "Previously installed foot template must remain intact on snapshot failure"
+    );
+
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 

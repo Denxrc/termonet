@@ -88,6 +88,8 @@ pub fn query_swaybg_and_mpvpaper_from_proc(
             if let Ok(mut comm_file) = std::fs::File::open(proc_dir.join("comm")) {
                 let mut comm_buf = [0u8; 16];
                 if let Ok(n) = comm_file.read(&mut comm_buf) {
+                    // Intentional fast-path trade-off: checking kernel `comm` avoids reading
+                    // `cmdline` for unrelated processes, though it skips `exec -a` argv[0] aliases.
                     let comm = comm_buf[..n].trim_ascii_end();
                     (comm == b"swaybg", comm == b"mpvpaper")
                 } else {

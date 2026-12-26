@@ -600,7 +600,6 @@ pub fn yuv_to_rgb_downsampled(spec: &YuvFrameSpec<'_>, max_dim: u32) -> Result<R
 #[allow(clippy::too_many_arguments)]
 fn convert_u16_rows<const FULL_RANGE: bool, const BT709: bool, const MONO: bool>(
     spec: &YuvU16FrameSpec<'_>,
-    width: usize,
     height: usize,
     out_w: usize,
     out_h: usize,
@@ -620,29 +619,29 @@ fn convert_u16_rows<const FULL_RANGE: bool, const BT709: bool, const MONO: bool>
         } else {
             oy
         };
-        let py = (spec.y_crop_y + sy).min(spec.y_height - 1);
+        let py = spec.y_crop_y.saturating_add(sy).min(spec.y_height - 1);
         let y_row = &spec.y[py * spec.y_stride..py * spec.y_stride + spec.y_width];
 
         if MONO {
             for (ox, px) in dst_row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let sx = src_x_map.map_or(ox, |m| m[ox]);
-                let pxx = (spec.y_crop_x + sx).min(spec.y_width - 1);
+                let pxx = spec.y_crop_x.saturating_add(sx).min(spec.y_width - 1);
                 let y_val = i32::from(y_row[pxx] >> luma_shift);
                 let (r, g, b) = yuv_pixel_to_rgb_const::<FULL_RANGE, BT709>(y_val, 128, 128);
                 *px = [r, g, b];
             }
         } else {
             let cy = sy >> chroma_shift_y;
-            let puy = (spec.u_crop_y + cy).min(spec.u_height - 1);
-            let pvy = (spec.v_crop_y + cy).min(spec.v_height - 1);
+            let puy = spec.u_crop_y.saturating_add(cy).min(spec.u_height - 1);
+            let pvy = spec.v_crop_y.saturating_add(cy).min(spec.v_height - 1);
             let u_row = &spec.u[puy * spec.u_stride..puy * spec.u_stride + spec.u_width];
             let v_row = &spec.v[pvy * spec.v_stride..pvy * spec.v_stride + spec.v_width];
             for (ox, px) in dst_row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let sx = src_x_map.map_or(ox, |m| m[ox]);
-                let pxx = (spec.y_crop_x + sx).min(spec.y_width - 1);
+                let pxx = spec.y_crop_x.saturating_add(sx).min(spec.y_width - 1);
                 let cx = sx >> chroma_shift_x;
-                let pux = (spec.u_crop_x + cx).min(spec.u_width - 1);
-                let pvx = (spec.v_crop_x + cx).min(spec.v_width - 1);
+                let pux = spec.u_crop_x.saturating_add(cx).min(spec.u_width - 1);
+                let pvx = spec.v_crop_x.saturating_add(cx).min(spec.v_width - 1);
                 let y_val = i32::from(y_row[pxx] >> luma_shift);
                 let u_val = i32::from(u_row[pux] >> chroma_shift);
                 let v_val = i32::from(v_row[pvx] >> chroma_shift);
@@ -651,7 +650,6 @@ fn convert_u16_rows<const FULL_RANGE: bool, const BT709: bool, const MONO: bool>
             }
         }
     }
-    let _ = width;
 }
 
 fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result<RgbImage> {
@@ -722,7 +720,6 @@ fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result
     ) {
         (false, true, false) => convert_u16_rows::<false, true, false>(
             spec,
-            width,
             height,
             out_w,
             out_h,
@@ -735,7 +732,6 @@ fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result
         ),
         (false, false, false) => convert_u16_rows::<false, false, false>(
             spec,
-            width,
             height,
             out_w,
             out_h,
@@ -748,7 +744,6 @@ fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result
         ),
         (true, true, false) => convert_u16_rows::<true, true, false>(
             spec,
-            width,
             height,
             out_w,
             out_h,
@@ -761,7 +756,6 @@ fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result
         ),
         (true, false, false) => convert_u16_rows::<true, false, false>(
             spec,
-            width,
             height,
             out_w,
             out_h,
@@ -774,7 +768,6 @@ fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result
         ),
         (false, true, true) => convert_u16_rows::<false, true, true>(
             spec,
-            width,
             height,
             out_w,
             out_h,
@@ -787,7 +780,6 @@ fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result
         ),
         (false, false, true) => convert_u16_rows::<false, false, true>(
             spec,
-            width,
             height,
             out_w,
             out_h,
@@ -800,7 +792,6 @@ fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result
         ),
         (true, true, true) => convert_u16_rows::<true, true, true>(
             spec,
-            width,
             height,
             out_w,
             out_h,
@@ -813,7 +804,6 @@ fn convert_u16_inner(spec: &YuvU16FrameSpec<'_>, max_dim: Option<u32>) -> Result
         ),
         (true, false, true) => convert_u16_rows::<true, false, true>(
             spec,
-            width,
             height,
             out_w,
             out_h,

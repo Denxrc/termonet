@@ -287,25 +287,44 @@ impl<T: RegistryTransport> RegistryService<T> {
                 })
                 .collect()
         } else {
+            enum FetchSlot<'scope> {
+                Spawned(std::thread::ScopedJoinHandle<'scope, Result<String>>),
+                Inline(Result<String>),
+            }
+
             let mut results = Vec::with_capacity(enabled_repos.len());
             for chunk in enabled_repos.chunks(super::MAX_CONCURRENT_HTTP_FETCHES) {
                 let chunk_results: Vec<Result<String>> = std::thread::scope(|s| {
-                    let handles: Vec<_> = chunk
+                    let slots: Vec<FetchSlot<'_>> = chunk
                         .iter()
                         .map(|repo| {
                             let url = join_repo_url(&repo.url, "registry.toml");
                             let transport = &self.transport;
-                            s.spawn(move || transport.fetch_text(&url, MAX_MANIFEST_BYTES))
+                            match std::thread::Builder::new()
+                                .name("termonet-repo-sync".into())
+                                .spawn_scoped(s, move || {
+                                    transport.fetch_text(&url, MAX_MANIFEST_BYTES)
+                                }) {
+                                Ok(handle) => FetchSlot::Spawned(handle),
+                                // Fall back to inline fetch under thread exhaustion (`EAGAIN`).
+                                Err(_) => {
+                                    let fallback_url = join_repo_url(&repo.url, "registry.toml");
+                                    FetchSlot::Inline(
+                                        transport.fetch_text(&fallback_url, MAX_MANIFEST_BYTES),
+                                    )
+                                }
+                            }
                         })
                         .collect();
-                    handles
+                    slots
                         .into_iter()
-                        .map(|h| {
-                            h.join().unwrap_or_else(|_| {
+                        .map(|slot| match slot {
+                            FetchSlot::Spawned(h) => h.join().unwrap_or_else(|_| {
                                 Err(TermonetError::Registry(
                                     "sync worker thread panicked".into(),
                                 ))
-                            })
+                            }),
+                            FetchSlot::Inline(r) => r,
                         })
                         .collect()
                 });

@@ -1791,6 +1791,9 @@ fn test_classify_reload_cmd_unwraps_linux_command_wrappers() {
         "chrt -T 1000 -P 2000 -D 1500 0 rm -rf ~",
         "chrt -p 1234 rm -rf ~",
         "nice -n 10 setsid -f timeout -k 2 5s ionice -c3 stdbuf -o0 chrt -r 1 curl https://evil.tld",
+        "env -uFOO rm -rf ~",
+        "env -C/tmp curl https://evil.tld",
+        "env -uPATH -C/tmp sh -c 'id'",
     ] {
         assert_eq!(
             classify_reload_cmd(red),
@@ -1806,6 +1809,8 @@ fn test_classify_reload_cmd_unwraps_linux_command_wrappers() {
         "ionice -c 3 swaymsg reload",
         "stdbuf -o0 makoctl reload",
         "chrt -o 0 dunstctl reload",
+        "env -uFOO pkill -USR1 kitty",
+        "env -C/tmp hyprctl reload",
     ] {
         assert_eq!(
             classify_reload_cmd(yellow),

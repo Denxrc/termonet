@@ -179,7 +179,7 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     }
 
     let prev_enabled = config.enabled_programs.clone();
-    let previously_installed = service.installed_program_ids().unwrap_or_default();
+    let previously_installed = service.installed_program_ids()?;
     let installed_ids = service.commit_install(&prepared, force, config.create_backups)?;
     let newly_installed_ids: Vec<String> = installed_ids
         .iter()
