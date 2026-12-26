@@ -814,3 +814,39 @@ fn test_mpvpaper_ipc_request_id_skips_async_events_and_handles_timeout() {
     let _ = flood_srv.join();
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_awww_daemon_running_detection_and_runtime_dir_fallback() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_awww_runtime_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    assert!(!awww::is_awww_daemon_running_in(&temp_dir));
+
+    for file_marker in ["awww.sock", "swww.sock"] {
+        let marker = temp_dir.join(file_marker);
+        std::fs::write(&marker, b"").unwrap();
+        assert!(
+            awww::is_awww_daemon_running_in(&temp_dir),
+            "Expected daemon detected for {file_marker}"
+        );
+        std::fs::remove_file(&marker).unwrap();
+    }
+
+    for dir_marker in ["awww", "swww"] {
+        let marker = temp_dir.join(dir_marker);
+        std::fs::create_dir_all(&marker).unwrap();
+        assert!(
+            awww::is_awww_daemon_running_in(&temp_dir),
+            "Expected daemon detected for {dir_marker}/"
+        );
+        std::fs::remove_dir_all(&marker).unwrap();
+    }
+
+    let fallback = crate::wallpaper::runtime_dir_or_fallback();
+    assert!(!fallback.as_os_str().is_empty());
+    assert!(fallback.is_absolute());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

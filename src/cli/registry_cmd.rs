@@ -179,8 +179,13 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     }
 
     let prev_enabled = config.enabled_programs.clone();
+    let previously_installed = service.installed_program_ids().unwrap_or_default();
     let installed_ids = service.commit_install(&prepared, force, config.create_backups)?;
-    let mut newly_added_ids = Vec::new();
+    let newly_installed_ids: Vec<String> = installed_ids
+        .iter()
+        .filter(|id| !previously_installed.contains(id.as_str()))
+        .cloned()
+        .collect();
     for id in &installed_ids {
         if !config
             .enabled_programs
@@ -188,18 +193,17 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
             .any(|p| p.eq_ignore_ascii_case(id))
         {
             config.enabled_programs.push(id.clone());
-            newly_added_ids.push(id.clone());
         }
     }
     if let Err(err) = config.save_to_path(config_file) {
         config.enabled_programs = prev_enabled;
-        for id in &newly_added_ids {
+        for id in &newly_installed_ids {
             let _ = service.remove_program(id);
         }
         return Err(TermonetError::Config(format!(
             "Failed saving config '{}' after install (rolled back newly installed rules {:?}): {err}",
             config_file.display(),
-            newly_added_ids
+            newly_installed_ids
         )));
     }
 

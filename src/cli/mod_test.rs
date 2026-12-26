@@ -1399,3 +1399,248 @@ fn test_cli_active_config_preset_conflicts_with_variant_unless_overridden() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[cfg(feature = "registry")]
+#[test]
+fn test_cli_install_force_config_save_failure_preserves_previously_installed_rule() {
+    use std::collections::HashMap;
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_install_rollback_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let paths = crate::registry::RegistryPaths {
+        repos_dir: temp_dir.join("repos"),
+        rules_dir: temp_dir.join("rules"),
+        templates_dir: temp_dir.join("templates"),
+        cache_dir: temp_dir.join("cache"),
+        installed_file: temp_dir.join("installed.toml"),
+        state_file: temp_dir.join("state.toml"),
+    };
+
+    let foot_rule = "version = 1\nname = \"Foot\"\ntemplate = \"foot.tmpl\"\noutput_path = \"~/.config/foot/colors.ini\"\n";
+    let foot_tmpl = "# termonet-version: 1\nfg = {{ active.primary.hex }}\n";
+    let kitty_rule = "version = 1\nname = \"Kitty\"\ntemplate = \"kitty.tmpl\"\noutput_path = \"~/.config/kitty/colors.conf\"\n";
+    let kitty_tmpl = "# termonet-version: 1\nforeground {{ active.primary.hex }}\n";
+
+    let manifest = format!(
+        "schema_version = 1\n\n\
+         [[programs]]\nid = \"foot\"\nname = \"Foot\"\ncategory = \"terminal\"\ndescription = \"Foot\"\nrule = \"rules/foot.toml\"\ntemplate = \"templates/foot.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n\n\
+         [[programs]]\nid = \"kitty\"\nname = \"Kitty\"\ncategory = \"terminal\"\ndescription = \"Kitty\"\nrule = \"rules/kitty.toml\"\ntemplate = \"templates/kitty.tmpl\"\nrule_version = 1\ntemplate_version = 1\nmin_termonet_version = \"1.6.0\"\nrule_sha256 = \"{}\"\ntemplate_sha256 = \"{}\"\n",
+        crate::registry::sha256_hex(foot_rule.as_bytes()),
+        crate::registry::sha256_hex(foot_tmpl.as_bytes()),
+        crate::registry::sha256_hex(kitty_rule.as_bytes()),
+        crate::registry::sha256_hex(kitty_tmpl.as_bytes()),
+    );
+
+    struct MapMock(HashMap<String, String>);
+    impl crate::registry::RegistryTransport for MapMock {
+        fn fetch_text(&self, url: &str, _max_bytes: usize) -> crate::error::Result<String> {
+            self.0
+                .get(url)
+                .cloned()
+                .ok_or_else(|| crate::error::TermonetError::Registry(format!("404: {url}")))
+        }
+    }
+
+    let base = crate::registry::OFFICIAL_REPO_URL;
+    let mut map = HashMap::new();
+    map.insert(format!("{base}/registry.toml"), manifest);
+    map.insert(format!("{base}/rules/foot.toml"), foot_rule.to_string());
+    map.insert(format!("{base}/templates/foot.tmpl"), foot_tmpl.to_string());
+    map.insert(format!("{base}/rules/kitty.toml"), kitty_rule.to_string());
+    map.insert(
+        format!("{base}/templates/kitty.tmpl"),
+        kitty_tmpl.to_string(),
+    );
+
+    let svc = crate::registry::RegistryService::with_paths_and_transport(
+        paths.clone(),
+        MapMock(map),
+        "2.0.0".into(),
+    );
+    svc.ensure_default_repo_config().unwrap();
+    svc.sync_indexes().unwrap();
+
+    // 1. Install foot normally, then remove it from enabled_programs.
+    let ok_cfg_file = temp_dir.join("ok_config.toml");
+    let mut cfg = crate::config::AppConfig::default();
+    let mut input = std::io::Cursor::new(b"");
+    let mut output = Vec::new();
+    crate::cli::execute_install_with_io(
+        &svc,
+        &["foot".into()],
+        true,
+        false,
+        &mut cfg,
+        &ok_cfg_file,
+        &mut input,
+        &mut output,
+    )
+    .unwrap();
+    cfg.enabled_programs.clear();
+
+    // 2. Point config_file at a directory so save_to_path fails cleanly.
+    let bad_cfg_file = temp_dir.join("blocked_config.toml");
+    std::fs::create_dir_all(&bad_cfg_file).unwrap();
+
+    let err_foot = crate::cli::execute_install_with_io(
+        &svc,
+        &["foot".into()],
+        true,
+        true,
+        &mut cfg,
+        &bad_cfg_file,
+        &mut std::io::Cursor::new(b""),
+        &mut Vec::new(),
+    );
+    assert!(err_foot.is_err());
+    assert!(cfg.enabled_programs.is_empty());
+    assert!(
+        paths.rules_dir.join("foot.toml").is_file(),
+        "Previously installed foot rule must NOT be removed on config save failure"
+    );
+    assert!(
+        paths.templates_dir.join("foot.tmpl").is_file(),
+        "Previously installed foot template must NOT be removed on config save failure"
+    );
+
+    // 3. Brand-new package kitty MUST still be rolled back on config save failure.
+    let err_kitty = crate::cli::execute_install_with_io(
+        &svc,
+        &["kitty".into()],
+        true,
+        false,
+        &mut cfg,
+        &bad_cfg_file,
+        &mut std::io::Cursor::new(b""),
+        &mut Vec::new(),
+    );
+    assert!(err_kitty.is_err());
+    assert!(
+        !paths.rules_dir.join("kitty.toml").exists(),
+        "Newly installed kitty rule must be rolled back on config save failure"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_deduplicates_identical_reload_hooks() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_hook_dedup_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let tpl_dir = temp_dir.join("templates");
+    let hook_dir = temp_dir.join("hooks");
+    std::fs::create_dir_all(&tpl_dir).unwrap();
+    std::fs::create_dir_all(&hook_dir).unwrap();
+    std::fs::write(tpl_dir.join("shared.tmpl"), "{{ active.primary.hex }}\n").unwrap();
+
+    let shared_hook = format!("mktemp {}/hit.XXXXXX", hook_dir.display());
+    let rule1 = crate::template::ProgramRule::from_toml(&format!(
+        "version = 1\nname = \"AppOne\"\ntemplate = \"shared.tmpl\"\noutput_path = \"{}\"\nreload_cmd = \"{shared_hook}\"\n",
+        temp_dir.join("app1.conf").display()
+    ))
+    .unwrap();
+    let rule2 = crate::template::ProgramRule::from_toml(&format!(
+        "version = 1\nname = \"AppTwo\"\ntemplate = \"shared.tmpl\"\noutput_path = \"{}\"\nreload_cmd = \"{shared_hook}\"\n",
+        temp_dir.join("app2.conf").display()
+    ))
+    .unwrap();
+
+    let cfg_file = temp_dir.join("config.toml");
+    let state_file = temp_dir.join("state.toml");
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    let cfg = crate::config::AppConfig {
+        enabled_programs: vec!["appone".into(), "apptwo".into()],
+        create_backups: false,
+        ..Default::default()
+    };
+    let args = CliArgs {
+        apply: true,
+        force: true,
+        color: Some("#385e72".to_string()),
+        ..Default::default()
+    };
+
+    let handled = run_cli_mode_with_options(
+        &args,
+        cfg,
+        CliRunContext {
+            custom_rules: Some(vec![rule1, rule2]),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&tpl_dir),
+            presets_dir: Some(&presets_dir),
+        },
+    )
+    .unwrap();
+    assert!(handled);
+
+    let hits = std::fs::read_dir(&hook_dir).unwrap().count();
+    assert_eq!(hits, 1, "Identical reload_cmd hooks must run only once");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "images")]
+#[test]
+fn test_cli_wallpaper_apply_saves_seed_candidates() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_cli_seed_cands_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let wp_path = temp_dir.join("wall.png");
+    let img = image::RgbImage::from_fn(32, 32, |x, y| {
+        if x < 16 {
+            image::Rgb([40, 110, 210])
+        } else if y < 16 {
+            image::Rgb([220, 90, 50])
+        } else {
+            image::Rgb([50, 180, 100])
+        }
+    });
+    img.save(&wp_path).unwrap();
+
+    let cfg_file = temp_dir.join("config.toml");
+    let state_file = temp_dir.join("state.toml");
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    let args = CliArgs {
+        apply: true,
+        force: true,
+        wallpaper: Some(wp_path.display().to_string()),
+        ..Default::default()
+    };
+
+    let handled = run_cli_mode_with_options(
+        &args,
+        crate::config::AppConfig::default(),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
+    )
+    .unwrap();
+    assert!(handled);
+
+    let cache = AppStateCache::load_from_path(&state_file).unwrap();
+    assert!(
+        !cache.cached_seed_candidates().is_empty(),
+        "CLI wallpaper apply must persist extracted seed candidates into state.toml"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

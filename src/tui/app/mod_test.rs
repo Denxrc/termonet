@@ -729,3 +729,148 @@ fn test_startup_auto_update_serializes_queued_user_registry_action() {
         vec!["startup_start", "startup_end", "user_start", "user_end"]
     );
 }
+
+#[test]
+fn test_apply_theme_preserves_unloaded_enabled_programs_and_deduplicates_hooks() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_tui_apply_guard_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let tpl_dir = temp_dir.join("templates");
+    let hook_dir = temp_dir.join("hooks");
+    std::fs::create_dir_all(&tpl_dir).unwrap();
+    std::fs::create_dir_all(&hook_dir).unwrap();
+    std::fs::write(tpl_dir.join("shared.tmpl"), "{{ active.primary.hex }}\n").unwrap();
+
+    let cfg_path = temp_dir.join("config.toml");
+    let state_path = temp_dir.join("state.toml");
+    let shared_hook = format!("mktemp {}/hit.XXXXXX", hook_dir.display());
+    let rule1 = ProgramRule::from_toml(&format!(
+        "version = 1\nname = \"App1\"\ntemplate = \"shared.tmpl\"\noutput_path = \"{}\"\nreload_cmd = \"{shared_hook}\"\n",
+        temp_dir.join("app1.conf").display()
+    ))
+    .unwrap();
+    let rule2 = ProgramRule::from_toml(&format!(
+        "version = 1\nname = \"App2\"\ntemplate = \"shared.tmpl\"\noutput_path = \"{}\"\nreload_cmd = \"{shared_hook}\"\n",
+        temp_dir.join("app2.conf").display()
+    ))
+    .unwrap();
+
+    let cfg = AppConfig {
+        enabled_programs: vec![
+            "missing_broken_app".to_string(),
+            "app1".to_string(),
+            "app2".to_string(),
+        ],
+        create_backups: false,
+        ..Default::default()
+    };
+    let mut state = AppState::new_deferred(cfg, false);
+    state.custom_config_path = Some(cfg_path.clone());
+    state.custom_state_path = Some(state_path);
+    state.custom_templates_dir = Some(tpl_dir);
+    state.palette = Some(GeneratedPalette::from_seed_color(
+        material_colors::color::Rgb::new(0x38, 0x5e, 0x72),
+    ));
+    state.programs = vec![
+        crate::tui::app::ProgramItem {
+            id: "app1".to_string(),
+            name: "App1".to_string(),
+            output_path: temp_dir.join("app1.conf").display().to_string(),
+            extra_targets: Vec::new(),
+            enabled: true,
+            reload_cmd: Some(shared_hook.clone()),
+            reload_desc: None,
+            hook_enabled: true,
+            rule: Some(rule1),
+            catalog_status: None,
+        },
+        crate::tui::app::ProgramItem {
+            id: "app2".to_string(),
+            name: "App2".to_string(),
+            output_path: temp_dir.join("app2.conf").display().to_string(),
+            extra_targets: Vec::new(),
+            enabled: true,
+            reload_cmd: Some(shared_hook),
+            reload_desc: None,
+            hook_enabled: true,
+            rule: Some(rule2),
+            catalog_status: None,
+        },
+        crate::tui::app::ProgramItem {
+            id: "app3".to_string(),
+            name: "App3".to_string(),
+            output_path: temp_dir.join("app3.conf").display().to_string(),
+            extra_targets: Vec::new(),
+            enabled: false,
+            reload_cmd: None,
+            reload_desc: None,
+            hook_enabled: false,
+            rule: None,
+            catalog_status: None,
+        },
+    ];
+
+    state.apply_theme().unwrap();
+    assert!(
+        state
+            .config
+            .enabled_programs
+            .iter()
+            .any(|p| p == "missing_broken_app"),
+        "Unloaded enabled program IDs must be preserved across apply_theme"
+    );
+    assert!(state.config.enabled_programs.iter().any(|p| p == "app1"));
+    assert!(state.config.enabled_programs.iter().any(|p| p == "app2"));
+    assert!(!state.config.enabled_programs.iter().any(|p| p == "app3"));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while std::fs::read_dir(&hook_dir).unwrap().count() == 0 && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let hits = std::fs::read_dir(&hook_dir).unwrap().count();
+    assert_eq!(hits, 1, "Identical detached hooks must run only once");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "images")]
+#[test]
+fn test_cycle_monitor_wallpaper_keeps_primary_monitor_on_decode_failure() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "termonet_test_tui_mon_rollback_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    let valid_png = temp_dir.join("valid.png");
+    let img = image::RgbImage::from_fn(8, 8, |_, _| image::Rgb([40, 120, 200]));
+    img.save(&valid_png).unwrap();
+    let bad_png = temp_dir.join("corrupt.png");
+    std::fs::write(&bad_png, b"not a valid png").unwrap();
+
+    let cfg = AppConfig {
+        primary_monitor: Some("DP-1".to_string()),
+        ..Default::default()
+    };
+    let mut state = AppState::new_deferred(cfg, false);
+    state.active_monitors = vec![
+        ("DP-1".to_string(), valid_png),
+        ("HDMI-A-1".to_string(), bad_png),
+    ];
+    state.current_monitor_idx = 0;
+
+    state.cycle_monitor_wallpaper();
+    assert!(state.status_is_error);
+    assert_eq!(
+        state.config.primary_monitor.as_deref(),
+        Some("DP-1"),
+        "primary_monitor must not change when target monitor wallpaper decode fails"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

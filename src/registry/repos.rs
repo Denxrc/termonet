@@ -170,6 +170,12 @@ impl<T: RegistryTransport> RegistryService<T> {
         Ok(locked)
     }
 
+    /// Returns the set of currently installed, reconciled registry program IDs.
+    pub(crate) fn installed_program_ids(&self) -> Result<std::collections::HashSet<String>> {
+        let manifest = self.load_reconciled_installed_manifest()?;
+        Ok(manifest.installed.into_iter().map(|e| e.id).collect())
+    }
+
     pub(super) fn installed_lock_path(&self) -> PathBuf {
         self.paths.installed_file.with_extension("toml.lock")
     }

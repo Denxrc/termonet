@@ -46,6 +46,13 @@ pub(super) fn parse_awww_cache_bytes(bytes: &[u8]) -> Option<PathBuf> {
     None
 }
 
+pub(super) fn is_awww_daemon_running_in(runtime_dir: &Path) -> bool {
+    runtime_dir.join("awww.sock").exists()
+        || runtime_dir.join("swww.sock").exists()
+        || runtime_dir.join("swww").is_dir()
+        || runtime_dir.join("awww").is_dir()
+}
+
 /// Queries active wallpapers from `awww` or `swww` CLI or disk cache.
 /// Prioritizes the modern `awww` binary, falling back to `swww` and finally inspecting cache directories.
 pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
@@ -76,14 +83,10 @@ pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
     }
 
     // 3. Fallback: inspect disk cache in $XDG_CACHE_HOME / ~/.cache only if runtime socket/dir exists
-    let runtime_dir = non_empty_env_path("XDG_RUNTIME_DIR");
-    let daemon_running = runtime_dir.as_ref().is_some_and(|rt| {
-        rt.join("awww.sock").exists()
-            || rt.join("swww.sock").exists()
-            || rt.join("swww").is_dir()
-            || rt.join("awww").is_dir()
-    });
-    if daemon_running && let Ok(cached) = query_awww_or_swww_cache() {
+    let runtime_dir = crate::wallpaper::runtime_dir_or_fallback();
+    if is_awww_daemon_running_in(&runtime_dir)
+        && let Ok(cached) = query_awww_or_swww_cache()
+    {
         return Ok(cached);
     }
 

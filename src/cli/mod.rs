@@ -423,107 +423,65 @@ pub fn run_cli_mode_with_options(
     };
 
     // 2. Resolve Palette and CacheSource (checking cache before expensive image decoding)
-    let (palette, source) = if let Some(ref preset_name) = effective_preset {
-        let resolved =
-            crate::core::presets::resolve_preset_from(preset_name, effective_presets_dir)?;
-        if args.save && matches!(args.preset, Some(PresetArg::Named(_))) {
-            persisted_config.preset = Some(resolved.info.id.clone());
-        }
-        let (preset_id, preset_fp) =
-            preset_cache_meta.insert((resolved.info.id, resolved.fingerprint));
-        let src = crate::config::CacheSource::Preset {
-            name: preset_id.as_str(),
-            fingerprint: preset_fp.as_str(),
-        };
-        if !args.force
-            && cache.is_up_to_date_with_options(
-                &src,
-                is_dark,
-                config_fp.as_deref(),
-                palette_options,
-            )
-        {
-            persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
-            maybe_print_preset_precedence_note(args, &persisted_config);
-            println!("Theme is already up to date with preset: {preset_id}");
-            return Ok(true);
-        }
-        (resolved.palette, src)
-    } else if let Some(ref hex_str) = args.color {
-        let rgb = crate::core::RgbColor::from_hex(hex_str)?;
-        let src = crate::config::CacheSource::Color(rgb);
-        if !args.force
-            && cache.is_up_to_date_with_options(
-                &src,
-                is_dark,
-                config_fp.as_deref(),
-                palette_options,
-            )
-        {
-            persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
-            maybe_print_preset_precedence_note(args, &persisted_config);
-            println!("Theme is already up to date.");
-            return Ok(true);
-        }
-        let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
-            rgb.into(),
-            palette_options,
-        );
-        (palette, src)
-    } else if (args.toggle_theme || args.theme.is_some())
-        && args.wallpaper.is_none()
-        && cache.last_preset.is_none()
-        && let Some(ref cached_hex) = cache.last_seed_color
-        && let Ok(rgb) = crate::core::RgbColor::from_hex(cached_hex)
-        && cached_wallpaper_unchanged()
-    {
-        let source = match fallback_wall_buf.as_deref() {
-            Some(p) => crate::config::CacheSource::Wallpaper(p),
-            None => crate::config::CacheSource::Color(rgb),
-        };
-        if !args.force
-            && cache.is_up_to_date_with_options(
-                &source,
-                is_dark,
-                config_fp.as_deref(),
-                palette_options,
-            )
-        {
-            persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
-            maybe_print_preset_precedence_note(args, &persisted_config);
-            println!("Theme is already up to date.");
-            return Ok(true);
-        }
-        let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
-            rgb.into(),
-            palette_options,
-        );
-        (palette, source)
-    } else {
-        #[cfg(not(feature = "images"))]
-        {
-            return Err(crate::error::TermonetError::Config(
-                "Image palette extraction requires the 'images' feature to be enabled (use -c/--color <HEX> or --preset <NAME> instead)"
-                    .to_string(),
-            ));
-        }
-        #[cfg(feature = "images")]
-        {
-            let wp: PathBuf = if let Some(ref manual) = args.wallpaper {
-                let p = crate::config::paths::AppPaths::resolve_user_path(manual);
-                if !p.exists() {
-                    return Err(crate::error::TermonetError::WallpaperNotFound(format!(
-                        "Specified wallpaper not found: {}",
-                        p.display()
-                    )));
-                }
-                p
-            } else {
-                resolve_configured_wallpaper(&config)?
+    let (palette, source, extracted_candidates): (_, _, Option<Vec<crate::core::RgbColor>>) =
+        if let Some(ref preset_name) = effective_preset {
+            let resolved =
+                crate::core::presets::resolve_preset_from(preset_name, effective_presets_dir)?;
+            if args.save && matches!(args.preset, Some(PresetArg::Named(_))) {
+                persisted_config.preset = Some(resolved.info.id.clone());
+            }
+            let (preset_id, preset_fp) =
+                preset_cache_meta.insert((resolved.info.id, resolved.fingerprint));
+            let src = crate::config::CacheSource::Preset {
+                name: preset_id.as_str(),
+                fingerprint: preset_fp.as_str(),
             };
-
-            let wp_path = wallpaper_path_buf.insert(wp).as_path();
-            let source = crate::config::CacheSource::Wallpaper(wp_path);
+            if !args.force
+                && cache.is_up_to_date_with_options(
+                    &src,
+                    is_dark,
+                    config_fp.as_deref(),
+                    palette_options,
+                )
+            {
+                persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+                maybe_print_preset_precedence_note(args, &persisted_config);
+                println!("Theme is already up to date with preset: {preset_id}");
+                return Ok(true);
+            }
+            (resolved.palette, src, None)
+        } else if let Some(ref hex_str) = args.color {
+            let rgb = crate::core::RgbColor::from_hex(hex_str)?;
+            let src = crate::config::CacheSource::Color(rgb);
+            if !args.force
+                && cache.is_up_to_date_with_options(
+                    &src,
+                    is_dark,
+                    config_fp.as_deref(),
+                    palette_options,
+                )
+            {
+                persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+                maybe_print_preset_precedence_note(args, &persisted_config);
+                println!("Theme is already up to date.");
+                return Ok(true);
+            }
+            let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
+                rgb.into(),
+                palette_options,
+            );
+            (palette, src, None)
+        } else if (args.toggle_theme || args.theme.is_some())
+            && args.wallpaper.is_none()
+            && cache.last_preset.is_none()
+            && let Some(ref cached_hex) = cache.last_seed_color
+            && let Ok(rgb) = crate::core::RgbColor::from_hex(cached_hex)
+            && cached_wallpaper_unchanged()
+        {
+            let source = match fallback_wall_buf.as_deref() {
+                Some(p) => crate::config::CacheSource::Wallpaper(p),
+                None => crate::config::CacheSource::Color(rgb),
+            };
             if !args.force
                 && cache.is_up_to_date_with_options(
                     &source,
@@ -534,21 +492,65 @@ pub fn run_cli_mode_with_options(
             {
                 persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
                 maybe_print_preset_precedence_note(args, &persisted_config);
-                println!(
-                    "Theme is already up to date with active wallpaper: {}",
-                    wp_path.display()
-                );
+                println!("Theme is already up to date.");
                 return Ok(true);
             }
-
-            println!("Generating Material You palette for: {}", wp_path.display());
-            let palette = crate::core::GeneratedPalette::from_image_path_with_options(
-                wp_path,
+            let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
+                rgb.into(),
                 palette_options,
-            )?;
-            (palette, source)
-        }
-    };
+            );
+            (palette, source, None)
+        } else {
+            #[cfg(not(feature = "images"))]
+            {
+                return Err(crate::error::TermonetError::Config(
+                "Image palette extraction requires the 'images' feature to be enabled (use -c/--color <HEX> or --preset <NAME> instead)"
+                    .to_string(),
+            ));
+            }
+            #[cfg(feature = "images")]
+            {
+                let wp: PathBuf = if let Some(ref manual) = args.wallpaper {
+                    let p = crate::config::paths::AppPaths::resolve_user_path(manual);
+                    if !p.exists() {
+                        return Err(crate::error::TermonetError::WallpaperNotFound(format!(
+                            "Specified wallpaper not found: {}",
+                            p.display()
+                        )));
+                    }
+                    p
+                } else {
+                    resolve_configured_wallpaper(&config)?
+                };
+
+                let wp_path = wallpaper_path_buf.insert(wp).as_path();
+                let source = crate::config::CacheSource::Wallpaper(wp_path);
+                if !args.force
+                    && cache.is_up_to_date_with_options(
+                        &source,
+                        is_dark,
+                        config_fp.as_deref(),
+                        palette_options,
+                    )
+                {
+                    persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
+                    maybe_print_preset_precedence_note(args, &persisted_config);
+                    println!(
+                        "Theme is already up to date with active wallpaper: {}",
+                        wp_path.display()
+                    );
+                    return Ok(true);
+                }
+
+                println!("Generating Material You palette for: {}", wp_path.display());
+                let (palette, candidates) =
+                    crate::core::GeneratedPalette::from_image_path_with_candidates(
+                        wp_path,
+                        palette_options,
+                    )?;
+                (palette, source, Some(candidates))
+            }
+        };
 
     let engine = crate::template::TemplateEngine::new();
     let render_ctx = engine.build_context(&palette, is_dark);
@@ -567,11 +569,16 @@ pub fn run_cli_mode_with_options(
     let rules = if let Some(r) = custom_rules {
         r
     } else {
-        crate::template::ProgramRule::load_all()?
+        let (loaded_rules, warnings) = crate::template::ProgramRule::load_all_with_warnings()?;
+        for warning in warnings {
+            eprintln!("Warning: {warning}");
+        }
+        loaded_rules
     };
 
     let mut applied_count = 0usize;
     let mut rule_errors: Vec<String> = Vec::new();
+    let mut seen_hooks: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut pending_hooks: Vec<&str> = Vec::new();
     for rule in &rules {
         if rule.matches_enabled_list(&config.enabled_programs) {
@@ -585,7 +592,9 @@ pub fn run_cli_mode_with_options(
                 Ok(()) => {
                     applied_count += 1;
                     println!("  [ok] Applied theme for: {}", rule.name);
-                    if let Some(cmd) = rule.effective_reload_cmd() {
+                    if let Some(cmd) = rule.effective_reload_cmd()
+                        && seen_hooks.insert(cmd)
+                    {
                         pending_hooks.push(cmd);
                     }
                 }
@@ -660,6 +669,9 @@ pub fn run_cli_mode_with_options(
         config_fp,
         palette_options,
     );
+    if let Some(ref candidates) = extracted_candidates {
+        new_cache.set_seed_candidates(candidates);
+    }
     new_cache.save_to_path(&state_path_owned)?;
 
     println!(

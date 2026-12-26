@@ -309,7 +309,6 @@ impl AppState {
             self.current_monitor_idx - 1
         };
         let (name, path) = self.active_monitors[self.current_monitor_idx].clone();
-        self.config.primary_monitor = Some(name.clone());
 
         #[cfg(feature = "images")]
         {
@@ -342,6 +341,7 @@ impl AppState {
 
             match palette_res {
                 Ok((palette, candidates)) => {
+                    self.config.primary_monitor = Some(name.clone());
                     self.wallpaper_path = Some(path.display().to_string());
                     self.custom_seed_color = None;
                     self.active_preset = None;
@@ -363,7 +363,7 @@ impl AppState {
 
         #[cfg(not(feature = "images"))]
         {
-            let _ = path;
+            let _ = (name, path);
             self.set_status(t.status_images_disabled.to_string(), true);
         }
     }
@@ -512,38 +512,71 @@ impl AppState {
 
         let create_backups = self.effective_create_backups();
 
-        // 1. Render and apply each enabled program, collecting any failures without short-circuiting
+        // 1. Render and apply each enabled program, collecting failures and deduplicating hooks
+        let mut seen_hooks = std::collections::HashSet::new();
+        let mut pending_hooks = Vec::new();
         for prog in &self.programs {
             if prog.enabled
                 && let Some(ref rule) = prog.rule
             {
-                let res = rule.apply_with_hook_detached_with_context(
+                let res = rule.apply_from_templates_dir_in_batch(
                     &self.template_engine,
                     &ctx,
                     create_backups,
-                    prog.hook_enabled,
                     effective_tpl_dir,
                     safety_ctx.as_ref(),
                 );
-                if let Err(err) = res {
-                    rule_errors.push(format!("{}: {}", prog.name, err));
+                match res {
+                    Ok(()) => {
+                        if prog.hook_enabled
+                            && let Some(cmd) = rule.effective_reload_cmd()
+                            && seen_hooks.insert(cmd)
+                        {
+                            pending_hooks.push(cmd);
+                        }
+                    }
+                    Err(err) => {
+                        rule_errors.push(format!("{}: {}", prog.name, err));
+                    }
                 }
             }
         }
 
-        // 2. Synchronize enabled programs into configuration (even on partial rule failure)
-        self.config.enabled_programs = self
-            .programs
-            .iter()
-            .filter(|p| p.enabled)
-            .map(|p| {
-                if p.id.is_empty() {
-                    p.name.to_lowercase()
-                } else {
-                    p.id.clone()
-                }
-            })
-            .collect();
+        for cmd in pending_hooks {
+            crate::template::ProgramRule::spawn_hook_detached(cmd);
+        }
+
+        // 2. Synchronize enabled programs into configuration without wiping IDs
+        // that were temporarily absent from `self.programs` (e.g. parse error or offline catalog).
+        let mut next_enabled: Vec<String> =
+            Vec::with_capacity(self.config.enabled_programs.len().max(self.programs.len()));
+        for existing in &self.config.enabled_programs {
+            let loaded = self.programs.iter().find(|p| {
+                (!p.id.is_empty() && p.id.eq_ignore_ascii_case(existing))
+                    || p.name.eq_ignore_ascii_case(existing)
+            });
+            if loaded.is_none()
+                && !next_enabled
+                    .iter()
+                    .any(|seen| seen.eq_ignore_ascii_case(existing))
+            {
+                next_enabled.push(existing.clone());
+            }
+        }
+        for prog in self.programs.iter().filter(|p| p.enabled) {
+            let key = if prog.id.is_empty() {
+                prog.name.to_lowercase()
+            } else {
+                prog.id.clone()
+            };
+            if !next_enabled
+                .iter()
+                .any(|seen| seen.eq_ignore_ascii_case(&key))
+            {
+                next_enabled.push(key);
+            }
+        }
+        self.config.enabled_programs = next_enabled;
 
         // 3. Save configuration (persisting any monitor switch or selection update)
         self.save_config_target(&self.config)?;
