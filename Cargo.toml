@@ -14,7 +14,7 @@ categories = ["command-line-utilities"]
 [features]
 default = ["tui", "registry", "images", "video", "wallpaper", "wayland", "x11", "de"]
 tui = ["dep:ratatui", "dep:crossterm"]
-registry = ["dep:ureq", "dep:sha2"]
+registry = ["dep:ureq", "dep:sha2", "dep:rustls-rustcrypto"]
 images = ["dep:image", "material-colors/quantize"]
 video = ["images", "dep:matroska-demuxer", "dep:rust_h264", "dep:rusty_h265", "dep:rusty_vp9", "dep:rav1d"]
 wallpaper = ["images"]
@@ -35,12 +35,13 @@ rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8",
 rust_h264 = { version = "0.6.1", optional = true }
 rusty_h265 = { version = "1.0.0", default-features = false, optional = true }
 rusty_vp9 = { version = "0.4.0", optional = true }
+rustls-rustcrypto = { version = "0.1.0-pre.0", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-sha2 = { version = "0.10.9", optional = true }
+sha2 = { version = "0.11.3", optional = true }
 thiserror = "2.0.21"
 toml = "1.2.1"
-ureq = { version = "2.12.1", features = ["tls"], optional = true }
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
 
 # Optimize heavy image decoding and quantization dependencies even in dev builds
 [profile.dev.package."*"]

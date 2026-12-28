@@ -28,26 +28,28 @@ impl HttpTransport {
     /// Creates a new transport with 5s connect / 10s read / 30s total timeouts.
     #[must_use]
     pub fn new() -> Self {
-        let https_agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(5))
-            .timeout_read(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
+        let _ = rustls_rustcrypto::provider().install_default();
+
+        let https_agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_recv_response(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(30)))
             .https_only(true)
-            .redirects(0)
+            .max_redirects(0)
             .user_agent(concat!("termonet/", env!("CARGO_PKG_VERSION")))
             .build();
 
-        let local_agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(5))
-            .timeout_read(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .redirects(0)
+        let local_agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_recv_response(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(30)))
+            .max_redirects(0)
             .user_agent(concat!("termonet/", env!("CARGO_PKG_VERSION")))
             .build();
 
         Self {
-            https_agent,
-            local_agent,
+            https_agent: https_agent.into(),
+            local_agent: local_agent.into(),
         }
     }
 }
@@ -173,27 +175,30 @@ impl RegistryTransport for HttpTransport {
                 };
 
                 let resp = agent.get(&current_url).call().map_err(|err| match err {
-                    ureq::Error::Status(code, _) => TermonetError::Registry(format!(
+                    ureq::Error::StatusCode(code) => TermonetError::Registry(format!(
                         "HTTP status {code} returned for '{safe_url}'"
                     )),
-                    ureq::Error::Transport(t) => TermonetError::Registry(format!(
-                        "HTTP transport error ({:?}) for '{safe_url}'",
-                        t.kind()
+                    other => TermonetError::Registry(format!(
+                        "HTTP transport error ({other}) for '{safe_url}'"
                     )),
                 })?;
 
-                if (300..=399).contains(&resp.status()) {
+                if resp.status().is_redirection() {
                     if hop == MAX_REDIRECTS {
                         return Err(TermonetError::Registry(format!(
                             "Too many HTTP redirects for '{safe_url}'"
                         )));
                     }
-                    let location = resp.header("Location").ok_or_else(|| {
-                        TermonetError::Registry(format!(
-                            "Redirect {} for '{safe_url}' is missing a Location header",
-                            resp.status()
-                        ))
-                    })?;
+                    let location = resp
+                        .headers()
+                        .get("location")
+                        .and_then(|v| v.to_str().ok())
+                        .ok_or_else(|| {
+                            TermonetError::Registry(format!(
+                                "Redirect {} for '{safe_url}' is missing a Location header",
+                                resp.status()
+                            ))
+                        })?;
                     let next_url = resolve_redirect_url(&current_url, location)?;
                     if started_https && !is_https_url(&next_url) {
                         return Err(TermonetError::Registry(format!(
@@ -217,8 +222,10 @@ impl RegistryTransport for HttpTransport {
         };
 
         let safe_url = sanitize_url_for_error(&current_url);
-        let declared_len = resp
-            .header("Content-Length")
+        let declared_len: Option<usize> = resp
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
             .and_then(|len_str| len_str.trim().parse::<usize>().ok());
         if let Some(len) = declared_len
             && len > max_bytes
@@ -230,13 +237,13 @@ impl RegistryTransport for HttpTransport {
 
         let mut buf = Vec::with_capacity(declared_len.unwrap_or(0).min(max_bytes));
         let limit = (max_bytes as u64).saturating_add(1);
-        resp.into_reader()
+        resp.into_body()
+            .into_reader()
             .take(limit)
             .read_to_end(&mut buf)
             .map_err(|err| {
                 TermonetError::Registry(format!("Failed reading body from '{safe_url}': {err}"))
             })?;
-
         if buf.len() > max_bytes {
             return Err(TermonetError::Registry(format!(
                 "Response from '{safe_url}' exceeds maximum allowed size ({max_bytes} bytes)"
