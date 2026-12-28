@@ -8,6 +8,8 @@ mod tests;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::config::{AppConfig, AppPaths, Language};
+#[cfg(any(feature = "registry", feature = "tui"))]
+pub use locales::RegistryErrorStrings;
 #[cfg(feature = "wallpaper")]
 pub use locales::WallpaperErrorStrings;
 pub use locales::{

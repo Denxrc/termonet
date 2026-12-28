@@ -18,4 +18,6 @@ pub const ERROR_RU: ErrorStrings = ErrorStrings {
     core: super::core::RU,
     #[cfg(feature = "wallpaper")]
     wallpaper: super::wallpaper::RU,
+    #[cfg(any(feature = "registry", feature = "tui"))]
+    registry: super::registry::RU,
 };

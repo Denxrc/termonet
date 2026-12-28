@@ -276,3 +276,48 @@ sha256 = "{sha_c}"
         "kvantum-svg.tmpl"
     );
 }
+
+#[test]
+fn test_registry_type_errors_localize_in_ru_and_en() {
+    crate::i18n::with_language(crate::config::Language::Ru, || {
+        let id_err = validate_program_id("").expect_err("Expected empty id error");
+        assert!(
+            id_err.to_string().contains("Некорректный ID программы"),
+            "Expected Russian program id error, got: {id_err}"
+        );
+
+        let file_err =
+            sanitize_single_filename("../etc").expect_err("Expected unsafe filename error");
+        assert!(
+            file_err.to_string().contains("Небезопасное локальное имя"),
+            "Expected Russian unsafe filename error, got: {file_err}"
+        );
+
+        let ver_err = parse_semver("1.2").expect_err("Expected invalid semver error");
+        assert!(
+            ver_err.to_string().contains("Некорректная версия semver"),
+            "Expected Russian semver error, got: {ver_err}"
+        );
+    });
+
+    crate::i18n::with_language(crate::config::Language::En, || {
+        let id_err = validate_program_id("").expect_err("Expected empty id error");
+        assert!(
+            id_err.to_string().contains("Invalid program id"),
+            "Expected English program id error, got: {id_err}"
+        );
+
+        let file_err =
+            sanitize_single_filename("../etc").expect_err("Expected unsafe filename error");
+        assert!(
+            file_err.to_string().contains("Unsafe local filename"),
+            "Expected English unsafe filename error, got: {file_err}"
+        );
+
+        let ver_err = parse_semver("1.2").expect_err("Expected invalid semver error");
+        assert!(
+            ver_err.to_string().contains("Invalid semver version"),
+            "Expected English semver error, got: {ver_err}"
+        );
+    });
+}

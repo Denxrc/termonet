@@ -146,17 +146,20 @@ impl<T: RegistryTransport> RegistryService<T> {
         };
 
         if let Some(repo_name) = explicit_repo {
+            let re = &crate::i18n::current().err.registry;
             let repo = *lookup.enabled_repos_by_name.get(repo_name).ok_or_else(|| {
-                TermonetError::Registry(format!(
-                    "Repository '{repo_name}' is not configured or is disabled"
+                TermonetError::Registry(crate::i18n::render_tpl(
+                    re.repo_disabled_or_missing,
+                    &[("{repo}", repo_name)],
                 ))
             })?;
             let prog = *lookup
                 .prog_index
                 .get(&(repo.name.as_str(), raw_id))
                 .ok_or_else(|| {
-                    TermonetError::Registry(format!(
-                        "Program '{raw_id}' not found in repository '{repo_name}'"
+                    TermonetError::Registry(crate::i18n::render_tpl(
+                        re.program_not_found_in_repo,
+                        &[("{id}", raw_id), ("{repo}", repo_name)],
                     ))
                 })?;
             return Ok((repo, prog));
@@ -177,8 +180,9 @@ impl<T: RegistryTransport> RegistryService<T> {
             }
         }
 
-        Err(TermonetError::Registry(format!(
-            "Program '{raw_id}' not found in any enabled repository"
+        Err(TermonetError::Registry(crate::i18n::render_tpl(
+            crate::i18n::current().err.registry.program_not_found_any,
+            &[("{id}", raw_id)],
         )))
     }
 
@@ -242,9 +246,13 @@ impl<T: RegistryTransport> RegistryService<T> {
             }
 
             if !is_version_compatible_parsed(&prog.min_termonet_version, &lookup.parsed_current)? {
-                return Err(TermonetError::Registry(format!(
-                    "Program '{}' requires Termonet >= {} (current version is {})",
-                    prog.id, prog.min_termonet_version, self.current_version
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    crate::i18n::current().err.registry.requires_newer_termonet,
+                    &[
+                        ("{id}", &prog.id),
+                        ("{min}", &prog.min_termonet_version),
+                        ("{current}", &self.current_version),
+                    ],
                 )));
             }
 
@@ -254,9 +262,12 @@ impl<T: RegistryTransport> RegistryService<T> {
 
             let has_primary_manifest = !prog.template.is_empty();
             if has_primary_manifest == prog.template_sha256.is_empty() {
-                return Err(TermonetError::Registry(format!(
-                    "Package '{}' has inconsistent 'template' and 'template_sha256' in manifest",
-                    prog.id
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    crate::i18n::current()
+                        .err
+                        .registry
+                        .manifest_inconsistent_template,
+                    &[("{id}", &prog.id)],
                 )));
             }
             let primary_tmpl_name = has_primary_manifest.then(|| format!("{}.tmpl", prog.id));
@@ -280,9 +291,9 @@ impl<T: RegistryTransport> RegistryService<T> {
                 )?;
 
             if has_local_conflict && !force {
-                return Err(TermonetError::Registry(format!(
-                    "Local rule or edit conflict for '{}'; pass --force to overwrite",
-                    prog.id
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    crate::i18n::current().err.registry.local_conflict,
+                    &[("{id}", &prog.id)],
                 )));
             }
 
@@ -308,9 +319,9 @@ impl<T: RegistryTransport> RegistryService<T> {
                 let asset_rel = sanitize_relative_repo_path(&asset.path)?;
                 let local_filename = asset.local_filename()?.to_string();
                 if !seen_local_names.insert(local_filename.clone()) {
-                    return Err(TermonetError::Registry(format!(
-                        "Duplicate local template filename '{}' in package '{}'",
-                        local_filename, prog.id
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        crate::i18n::current().err.registry.duplicate_local_template,
+                        &[("{file}", &local_filename), ("{id}", &prog.id)],
                     )));
                 }
                 let url_idx = fetch_urls.len();
@@ -371,7 +382,11 @@ impl<T: RegistryTransport> RegistryService<T> {
                             let res = match slot {
                                 FetchSlot::Spawned(h) => h.join().unwrap_or_else(|_| {
                                     Err(TermonetError::Registry(
-                                        "asset fetch worker thread panicked".into(),
+                                        crate::i18n::current()
+                                            .err
+                                            .registry
+                                            .asset_worker_panicked
+                                            .to_string(),
                                     ))
                                 }),
                                 FetchSlot::Inline(r) => r,
@@ -389,31 +404,46 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         // Phase 3: verify SHA-256 digests, template syntax, safety policy, and hooks in order.
         for plan in plans {
+            let re = &crate::i18n::current().err.registry;
             let repo = plan.repo;
             let prog = plan.prog;
             let rule_url = &fetch_urls[plan.rule_url_idx];
-            let raw_rule = fetched_texts[plan.rule_url_idx]
-                .take()
-                .unwrap_or_else(|| Err(TermonetError::Registry("Missing fetched rule".into())))?;
+            let raw_rule = fetched_texts[plan.rule_url_idx].take().unwrap_or_else(|| {
+                Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    re.missing_fetched_asset,
+                    &[("{kind}", "rule")],
+                )))
+            })?;
 
             let actual_rule_sha = sha256_hex(raw_rule.as_bytes());
             if !actual_rule_sha.eq_ignore_ascii_case(&prog.rule_sha256) {
-                return Err(TermonetError::Registry(format!(
-                    "SHA-256 mismatch for '{}': expected {}, got {}",
-                    rule_url, prog.rule_sha256, actual_rule_sha
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    re.sha256_mismatch,
+                    &[
+                        ("{url}", rule_url),
+                        ("{expected}", &prog.rule_sha256),
+                        ("{actual}", &actual_rule_sha),
+                    ],
                 )));
             }
 
             let template_bytes = if let Some(tmpl_idx) = plan.tmpl_url_idx {
                 let tmpl_url = &fetch_urls[tmpl_idx];
                 let raw_tmpl = fetched_texts[tmpl_idx].take().unwrap_or_else(|| {
-                    Err(TermonetError::Registry("Missing fetched template".into()))
+                    Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.missing_fetched_asset,
+                        &[("{kind}", "template")],
+                    )))
                 })?;
                 let actual_tmpl_sha = sha256_hex(raw_tmpl.as_bytes());
                 if !actual_tmpl_sha.eq_ignore_ascii_case(&prog.template_sha256) {
-                    return Err(TermonetError::Registry(format!(
-                        "SHA-256 mismatch for '{}': expected {}, got {}",
-                        tmpl_url, prog.template_sha256, actual_tmpl_sha
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.sha256_mismatch,
+                        &[
+                            ("{url}", tmpl_url),
+                            ("{expected}", &prog.template_sha256),
+                            ("{actual}", &actual_tmpl_sha),
+                        ],
                     )));
                 }
                 engine.validate_syntax(&raw_tmpl)?;
@@ -430,15 +460,20 @@ impl<T: RegistryTransport> RegistryService<T> {
             for extra in plan.extras {
                 let asset_url = &fetch_urls[extra.url_idx];
                 let raw_asset = fetched_texts[extra.url_idx].take().unwrap_or_else(|| {
-                    Err(TermonetError::Registry(
-                        "Missing fetched extra template".into(),
-                    ))
+                    Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.missing_fetched_asset,
+                        &[("{kind}", "extra template")],
+                    )))
                 })?;
                 let actual_sha = sha256_hex(raw_asset.as_bytes());
                 if !actual_sha.eq_ignore_ascii_case(&extra.sha256) {
-                    return Err(TermonetError::Registry(format!(
-                        "SHA-256 mismatch for '{}': expected {}, got {}",
-                        asset_url, extra.sha256, actual_sha
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.sha256_mismatch,
+                        &[
+                            ("{url}", asset_url),
+                            ("{expected}", &extra.sha256),
+                            ("{actual}", &actual_sha),
+                        ],
                     )));
                 }
                 engine.validate_syntax(&raw_asset)?;
@@ -455,18 +490,18 @@ impl<T: RegistryTransport> RegistryService<T> {
             parsed_rule.id = prog.id.clone();
 
             if parsed_rule.has_primary_target() && plan.primary_tmpl_name.is_none() {
-                return Err(TermonetError::Registry(format!(
-                    "Package '{}' rule defines a primary target, but manifest omits 'template'",
-                    prog.id
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    re.primary_target_without_manifest_tpl,
+                    &[("{id}", &prog.id)],
                 )));
             }
 
             for ext_tpl in parsed_rule.referenced_extra_template_names() {
                 sanitize_single_filename(ext_tpl)?;
                 if !available_templates.contains(ext_tpl) {
-                    return Err(TermonetError::Registry(format!(
-                        "Rule '{}' references undeclared template '{}' (missing from primary and extra_templates)",
-                        prog.id, ext_tpl
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.undeclared_template,
+                        &[("{id}", &prog.id), ("{tpl}", ext_tpl)],
                     )));
                 }
             }
@@ -507,9 +542,9 @@ impl<T: RegistryTransport> RegistryService<T> {
                 Some(cmd) => {
                     let trust = classify_reload_cmd(cmd);
                     if trust == HookTrustLevel::Red {
-                        return Err(TermonetError::Registry(format!(
-                            "Refusing to prepare '{}': reload_cmd '{}' contains blocked dangerous commands",
-                            prog.id, cmd
+                        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                            re.blocked_reload_cmd,
+                            &[("{id}", &prog.id), ("{cmd}", cmd)],
                         )));
                     }
                     trust
@@ -628,9 +663,9 @@ impl<T: RegistryTransport> RegistryService<T> {
                             .map(|e| e.local_filename.as_str()),
                     )?;
                 if conflict {
-                    return Err(TermonetError::Registry(format!(
-                        "Local rule or edit conflict for '{}'; pass --force to overwrite",
-                        id
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        crate::i18n::current().err.registry.local_conflict,
+                        &[("{id}", id)],
                     )));
                 }
             }
@@ -762,18 +797,21 @@ impl<T: RegistryTransport> RegistryService<T> {
             for extra in &item.extra_templates {
                 sanitize_single_filename(&extra.local_filename)?;
                 if claimed.contains(&extra.local_filename) {
-                    return Err(TermonetError::Registry(format!(
-                        "Package '{}' claims duplicate local template filename '{}'",
-                        id, extra.local_filename
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        crate::i18n::current().err.registry.duplicate_local_template,
+                        &[("{file}", &extra.local_filename), ("{id}", id)],
                     )));
                 }
                 claimed.push(extra.local_filename.clone());
             }
             for filename in claimed {
                 if let Some(owner) = template_owners.get(&filename) {
-                    return Err(TermonetError::Registry(format!(
-                        "Template filename collision: '{}' requested by '{}' is already owned by installed package '{}'",
-                        filename, id, owner
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        crate::i18n::current()
+                            .err
+                            .registry
+                            .template_filename_collision,
+                        &[("{file}", &filename), ("{id}", id), ("{owner}", owner)],
                     )));
                 }
                 template_owners.insert(filename.clone(), id.clone());

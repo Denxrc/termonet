@@ -283,9 +283,11 @@ pub struct UpdateReport {
 /// Validates that a program `id` matches `^[a-z0-9][a-z0-9_-]*$` without path separators.
 #[cfg(feature = "registry")]
 pub fn validate_program_id(id: &str) -> Result<()> {
+    let re = &crate::i18n::current().err.registry;
     if id.is_empty() || id.len() > 64 {
-        return Err(TermonetError::Registry(format!(
-            "Invalid program id '{id}': must be 1..=64 characters"
+        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+            re.invalid_program_id_len,
+            &[("{id}", id)],
         )));
     }
     let mut chars = id.chars();
@@ -295,8 +297,9 @@ pub fn validate_program_id(id: &str) -> Result<()> {
     let rest_ok =
         chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
     if !first_ok || !rest_ok {
-        return Err(TermonetError::Registry(format!(
-            "Invalid program id '{id}': must match ^[a-z0-9][a-z0-9_-]*$"
+        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+            re.invalid_program_id_pattern,
+            &[("{id}", id)],
         )));
     }
     Ok(())
@@ -312,8 +315,9 @@ pub fn sanitize_single_filename(name: &str) -> Result<&str> {
         || name.contains('\\')
         || name.chars().any(char::is_control)
     {
-        return Err(TermonetError::Registry(format!(
-            "Unsafe local filename '{name}'"
+        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+            crate::i18n::current().err.registry.unsafe_local_filename,
+            &[("{name}", name)],
         )));
     }
     Ok(name)
@@ -322,6 +326,7 @@ pub fn sanitize_single_filename(name: &str) -> Result<&str> {
 /// Validates a relative path inside a remote repository (rejects `..`, `\`, leading `/`, query/fragment/percent/control chars).
 #[cfg(feature = "registry")]
 pub fn sanitize_relative_repo_path(rel: &str) -> Result<&str> {
+    let re = &crate::i18n::current().err.registry;
     if rel.is_empty()
         || rel.starts_with('/')
         || rel.contains('\\')
@@ -330,14 +335,16 @@ pub fn sanitize_relative_repo_path(rel: &str) -> Result<&str> {
         || rel.contains('%')
         || rel.chars().any(char::is_control)
     {
-        return Err(TermonetError::Registry(format!(
-            "Unsafe relative repository path '{rel}'"
+        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+            re.unsafe_rel_path,
+            &[("{rel}", rel)],
         )));
     }
     for segment in rel.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(TermonetError::Registry(format!(
-                "Unsafe relative repository path segment in '{rel}'"
+            return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                re.unsafe_rel_path_segment,
+                &[("{rel}", rel)],
             )));
         }
     }
@@ -403,6 +410,14 @@ impl PartialOrd for ParsedSemver<'_> {
 
 #[cfg(feature = "registry")]
 pub(super) fn parse_semver(ver: &str) -> Result<ParsedSemver<'_>> {
+    let re = &crate::i18n::current().err.registry;
+    let invalid_semver = || {
+        TermonetError::Registry(crate::i18n::render_tpl(
+            re.invalid_semver,
+            &[("{ver}", ver)],
+        ))
+    };
+
     let trimmed = ver.trim();
     let without_v = trimmed
         .strip_prefix('v')
@@ -412,8 +427,9 @@ pub(super) fn parse_semver(ver: &str) -> Result<ParsedSemver<'_>> {
     let without_build = match without_v.split_once('+') {
         Some((before, build)) => {
             if build.is_empty() {
-                return Err(TermonetError::Registry(format!(
-                    "Invalid semver version '{ver}': empty build metadata"
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    re.invalid_semver_build,
+                    &[("{ver}", ver)],
                 )));
             }
             before
@@ -424,8 +440,9 @@ pub(super) fn parse_semver(ver: &str) -> Result<ParsedSemver<'_>> {
     let (core, pre) = match without_build.split_once('-') {
         Some((c, p)) => {
             if p.is_empty() || p.split('.').any(str::is_empty) {
-                return Err(TermonetError::Registry(format!(
-                    "Invalid semver version '{ver}': invalid prerelease"
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    re.invalid_semver_prerelease,
+                    &[("{ver}", ver)],
                 )));
             }
             (c, Some(p))
@@ -437,18 +454,19 @@ pub(super) fn parse_semver(ver: &str) -> Result<ParsedSemver<'_>> {
     let major = parts
         .next()
         .and_then(|s| s.parse::<u64>().ok())
-        .ok_or_else(|| TermonetError::Registry(format!("Invalid semver version '{ver}'")))?;
+        .ok_or_else(invalid_semver)?;
     let minor = parts
         .next()
         .and_then(|s| s.parse::<u64>().ok())
-        .ok_or_else(|| TermonetError::Registry(format!("Invalid semver version '{ver}'")))?;
+        .ok_or_else(invalid_semver)?;
     let patch = parts
         .next()
         .and_then(|s| s.parse::<u64>().ok())
-        .ok_or_else(|| TermonetError::Registry(format!("Invalid semver version '{ver}'")))?;
+        .ok_or_else(invalid_semver)?;
     if parts.next().is_some() {
-        return Err(TermonetError::Registry(format!(
-            "Invalid semver version '{ver}': expected major.minor.patch"
+        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+            re.invalid_semver_parts,
+            &[("{ver}", ver)],
         )));
     }
     Ok(ParsedSemver {

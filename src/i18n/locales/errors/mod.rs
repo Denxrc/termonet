@@ -4,6 +4,8 @@ pub mod cli;
 pub mod core;
 mod en;
 pub mod filters;
+#[cfg(any(feature = "registry", feature = "tui"))]
+pub mod registry;
 mod ru;
 pub mod template;
 #[cfg(feature = "wallpaper")]
@@ -12,6 +14,8 @@ pub mod wallpaper;
 pub use cli::CliErrorStrings;
 pub use core::CoreErrorStrings;
 pub use filters::FilterErrorStrings;
+#[cfg(any(feature = "registry", feature = "tui"))]
+pub use registry::RegistryErrorStrings;
 pub use template::TemplateErrorStrings;
 #[cfg(feature = "wallpaper")]
 pub use wallpaper::WallpaperErrorStrings;
@@ -36,6 +40,8 @@ pub struct ErrorStrings {
     pub core: CoreErrorStrings,
     #[cfg(feature = "wallpaper")]
     pub wallpaper: WallpaperErrorStrings,
+    #[cfg(any(feature = "registry", feature = "tui"))]
+    pub registry: RegistryErrorStrings,
 }
 
 impl ErrorStrings {
@@ -60,6 +66,8 @@ impl ErrorStrings {
         out.extend(self.core.entries());
         #[cfg(feature = "wallpaper")]
         out.extend(self.wallpaper.entries());
+        #[cfg(any(feature = "registry", feature = "tui"))]
+        out.extend(self.registry.entries());
         out
     }
 }

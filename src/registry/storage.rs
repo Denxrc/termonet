@@ -188,10 +188,12 @@ pub(super) fn read_bytes_if_exists(path: &Path) -> Result<Option<Vec<u8>>> {
 
 pub(super) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let text = std::str::from_utf8(bytes).map_err(|err| {
-        TermonetError::Registry(format!(
-            "Refusing non-UTF-8 content for {}: {}",
-            path.display(),
-            err
+        TermonetError::Registry(crate::i18n::render_tpl(
+            crate::i18n::current().err.registry.non_utf8_content,
+            &[
+                ("{path}", &path.display().to_string()),
+                ("{err}", &err.to_string()),
+            ],
         ))
     })?;
     safe_write(path, text, false)

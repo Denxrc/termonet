@@ -113,9 +113,9 @@ fn is_allowed_local_http(url: &str) -> bool {
 fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String> {
     let loc = location.trim();
     if loc.is_empty() {
-        return Err(TermonetError::Registry(format!(
-            "Redirect from '{}' is missing a Location target",
-            sanitize_url_for_error(current_url)
+        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+            crate::i18n::current().err.registry.redirect_missing_target,
+            &[("{url}", &sanitize_url_for_error(current_url))],
         )));
     }
     if loc.contains("://") {
@@ -123,13 +123,25 @@ fn resolve_redirect_url(current_url: &str, location: &str) -> Result<String> {
     }
     if loc.starts_with("//") {
         let scheme_end = current_url.find("://").ok_or_else(|| {
-            TermonetError::Registry("Invalid base URL for protocol-relative redirect".into())
+            TermonetError::Registry(
+                crate::i18n::current()
+                    .err
+                    .registry
+                    .redirect_invalid_proto_rel_base
+                    .to_string(),
+            )
         })?;
         return Ok(format!("{}:{loc}", &current_url[..scheme_end]));
     }
-    let scheme_end = current_url
-        .find("://")
-        .ok_or_else(|| TermonetError::Registry("Invalid base URL for relative redirect".into()))?;
+    let scheme_end = current_url.find("://").ok_or_else(|| {
+        TermonetError::Registry(
+            crate::i18n::current()
+                .err
+                .registry
+                .redirect_invalid_rel_base
+                .to_string(),
+        )
+    })?;
     let after_scheme = &current_url[scheme_end + 3..];
     let authority_end = after_scheme
         .find(&['/', '?', '#'][..])
@@ -170,24 +182,30 @@ impl RegistryTransport for HttpTransport {
                 } else if !started_https && is_allowed_local_http(&current_url) {
                     &self.local_agent
                 } else {
-                    return Err(TermonetError::Registry(format!(
-                        "Only HTTPS repository URLs are allowed (rejected '{safe_url}')"
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        crate::i18n::current().err.registry.https_only,
+                        &[("{url}", &safe_url)],
                     )));
                 };
 
                 let resp = agent.get(&current_url).call().map_err(|err| match err {
-                    ureq::Error::StatusCode(code) => TermonetError::Registry(format!(
-                        "HTTP status {code} returned for '{safe_url}'"
-                    )),
-                    other => TermonetError::Registry(format!(
-                        "HTTP transport error ({other}) for '{safe_url}'"
+                    ureq::Error::StatusCode(code) => {
+                        TermonetError::Registry(crate::i18n::render_tpl(
+                            crate::i18n::current().err.registry.http_status,
+                            &[("{code}", &code.to_string()), ("{url}", &safe_url)],
+                        ))
+                    }
+                    other => TermonetError::Registry(crate::i18n::render_tpl(
+                        crate::i18n::current().err.registry.http_transport,
+                        &[("{err}", &other.to_string()), ("{url}", &safe_url)],
                     )),
                 })?;
 
                 if resp.status().is_redirection() {
                     if hop == MAX_REDIRECTS {
-                        return Err(TermonetError::Registry(format!(
-                            "Too many HTTP redirects for '{safe_url}'"
+                        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                            crate::i18n::current().err.registry.too_many_redirects,
+                            &[("{url}", &safe_url)],
                         )));
                     }
                     let location = resp
@@ -195,16 +213,19 @@ impl RegistryTransport for HttpTransport {
                         .get("location")
                         .and_then(|v| v.to_str().ok())
                         .ok_or_else(|| {
-                            TermonetError::Registry(format!(
-                                "Redirect {} for '{safe_url}' is missing a Location header",
-                                resp.status()
+                            TermonetError::Registry(crate::i18n::render_tpl(
+                                crate::i18n::current().err.registry.redirect_missing_header,
+                                &[
+                                    ("{status}", &resp.status().to_string()),
+                                    ("{url}", &safe_url),
+                                ],
                             ))
                         })?;
                     let next_url = resolve_redirect_url(&current_url, location)?;
                     if started_https && !is_https_url(&next_url) {
-                        return Err(TermonetError::Registry(format!(
-                            "Refusing insecure redirect target '{}'",
-                            sanitize_url_for_error(&next_url)
+                        return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                            crate::i18n::current().err.registry.insecure_redirect,
+                            &[("{url}", &sanitize_url_for_error(&next_url))],
                         )));
                     }
                     current_url = next_url;
@@ -215,9 +236,9 @@ impl RegistryTransport for HttpTransport {
                 break;
             }
             final_resp.ok_or_else(|| {
-                TermonetError::Registry(format!(
-                    "Too many HTTP redirects for '{}'",
-                    sanitize_url_for_error(&current_url)
+                TermonetError::Registry(crate::i18n::render_tpl(
+                    crate::i18n::current().err.registry.too_many_redirects,
+                    &[("{url}", &sanitize_url_for_error(&current_url))],
                 ))
             })?
         };
@@ -231,8 +252,16 @@ impl RegistryTransport for HttpTransport {
         if let Some(len) = declared_len
             && len > max_bytes
         {
-            return Err(TermonetError::Registry(format!(
-                "Response from '{safe_url}' ({len} bytes) exceeds maximum allowed size ({max_bytes} bytes)"
+            return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                crate::i18n::current()
+                    .err
+                    .registry
+                    .response_declared_too_large,
+                &[
+                    ("{url}", &safe_url),
+                    ("{len}", &len.to_string()),
+                    ("{max}", &max_bytes.to_string()),
+                ],
             )));
         }
 
@@ -243,20 +272,28 @@ impl RegistryTransport for HttpTransport {
             .take(limit)
             .read_to_end(&mut buf)
             .map_err(|err| {
-                TermonetError::Registry(format!("Failed reading body from '{safe_url}': {err}"))
+                TermonetError::Registry(crate::i18n::render_tpl(
+                    crate::i18n::current().err.registry.response_read_failed,
+                    &[("{url}", &safe_url), ("{err}", &err.to_string())],
+                ))
             })?;
         if buf.len() > max_bytes {
-            return Err(TermonetError::Registry(format!(
-                "Response from '{safe_url}' exceeds maximum allowed size ({max_bytes} bytes)"
+            return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                crate::i18n::current().err.registry.response_too_large,
+                &[("{url}", &safe_url), ("{max}", &max_bytes.to_string())],
             )));
         }
 
         let text = String::from_utf8(buf).map_err(|err| {
-            TermonetError::Registry(format!("Invalid UTF-8 payload from '{safe_url}': {err}"))
+            TermonetError::Registry(crate::i18n::render_tpl(
+                crate::i18n::current().err.registry.response_invalid_utf8,
+                &[("{url}", &safe_url), ("{err}", &err.to_string())],
+            ))
         })?;
         if text.trim().is_empty() {
-            return Err(TermonetError::Registry(format!(
-                "Received empty response payload from '{safe_url}'"
+            return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                crate::i18n::current().err.registry.response_empty,
+                &[("{url}", &safe_url)],
             )));
         }
         Ok(text)

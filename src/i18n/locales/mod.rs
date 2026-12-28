@@ -8,6 +8,8 @@ pub mod tui;
 pub mod wizard;
 
 pub use cli::CliStrings;
+#[cfg(any(feature = "registry", feature = "tui"))]
+pub use errors::RegistryErrorStrings;
 #[cfg(feature = "wallpaper")]
 pub use errors::WallpaperErrorStrings;
 pub use errors::{

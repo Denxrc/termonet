@@ -69,17 +69,25 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         let mut seen_names = HashSet::new();
         for file in files {
+            let re = &crate::i18n::current().err.registry;
+            let file_str = file.display().to_string();
             let content = match fs::read_to_string(&file) {
                 Ok(c) => c,
                 Err(err) => {
-                    warnings.push(format!("Failed to read repo {}: {}", file.display(), err));
+                    warnings.push(crate::i18n::render_tpl(
+                        re.warn_repo_read,
+                        &[("{path}", &file_str), ("{err}", &err.to_string())],
+                    ));
                     continue;
                 }
             };
             let mut repo: RepoConfig = match toml::from_str(&content) {
                 Ok(r) => r,
                 Err(err) => {
-                    warnings.push(format!("Failed to parse repo {}: {}", file.display(), err));
+                    warnings.push(crate::i18n::render_tpl(
+                        re.warn_repo_parse,
+                        &[("{path}", &file_str), ("{err}", &err.to_string())],
+                    ));
                     continue;
                 }
             };
@@ -88,18 +96,23 @@ impl<T: RegistryTransport> RegistryService<T> {
             repo.url = repo.url.trim().trim_end_matches('/').to_string();
 
             if let Err(err) = validate_program_id(&repo.name) {
-                warnings.push(format!("Invalid repo name in {}: {}", file.display(), err));
+                warnings.push(crate::i18n::render_tpl(
+                    re.warn_repo_invalid_name,
+                    &[("{path}", &file_str), ("{err}", &err.to_string())],
+                ));
                 continue;
             }
             if repo.url.is_empty() {
-                warnings.push(format!("Empty repo url in {}", file.display()));
+                warnings.push(crate::i18n::render_tpl(
+                    re.warn_repo_empty_url,
+                    &[("{path}", &file_str)],
+                ));
                 continue;
             }
             if !seen_names.insert(repo.name.clone()) {
-                warnings.push(format!(
-                    "Duplicate repo name '{}' in {}; ignoring duplicate",
-                    repo.name,
-                    file.display()
+                warnings.push(crate::i18n::render_tpl(
+                    re.warn_repo_duplicate_name,
+                    &[("{name}", &repo.name), ("{path}", &file_str)],
                 ));
                 continue;
             }
@@ -120,18 +133,22 @@ impl<T: RegistryTransport> RegistryService<T> {
             Ok(c) => c,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(InstalledManifest::default()),
             Err(e) => {
-                return Err(TermonetError::Config(format!(
-                    "Failed to read {}: {}",
-                    self.paths.installed_file.display(),
-                    e
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.config_read_failed,
+                    &[
+                        ("{path}", &self.paths.installed_file.display().to_string()),
+                        ("{err}", &e.to_string()),
+                    ],
                 )));
             }
         };
         let manifest: InstalledManifest = toml::from_str(&content).map_err(|e| {
-            TermonetError::Config(format!(
-                "Failed to parse {}: {}",
-                self.paths.installed_file.display(),
-                e
+            TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.config_parse_failed,
+                &[
+                    ("{path}", &self.paths.installed_file.display().to_string()),
+                    ("{err}", &e.to_string()),
+                ],
             ))
         })?;
         for entry in &manifest.installed {
@@ -189,26 +206,30 @@ impl<T: RegistryTransport> RegistryService<T> {
     }
 
     fn validate_manifest(&self, manifest: &RegistryManifest, repo_name: &str) -> Result<()> {
+        let re = &crate::i18n::current().err.registry;
         if !matches!(manifest.schema_version, 1 | 2) {
-            return Err(TermonetError::Registry(format!(
-                "Unsupported registry schema_version {} in repo '{}'",
-                manifest.schema_version, repo_name
+            return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                re.unsupported_schema_version,
+                &[
+                    ("{ver}", &manifest.schema_version.to_string()),
+                    ("{repo}", repo_name),
+                ],
             )));
         }
         let mut seen_ids = HashSet::new();
         for prog in &manifest.programs {
             validate_program_id(&prog.id)?;
             if !seen_ids.insert(prog.id.as_str()) {
-                return Err(TermonetError::Registry(format!(
-                    "Duplicate program id '{}' in repo '{}'",
-                    prog.id, repo_name
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    re.duplicate_program_id,
+                    &[("{id}", &prog.id), ("{repo}", repo_name)],
                 )));
             }
             sanitize_relative_repo_path(&prog.rule)?;
             if !is_valid_sha256_hex(&prog.rule_sha256) {
-                return Err(TermonetError::Registry(format!(
-                    "Invalid SHA-256 digest length/format for '{}' rule in repo '{}'",
-                    prog.id, repo_name
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    re.invalid_sha256_rule,
+                    &[("{id}", &prog.id), ("{repo}", repo_name)],
                 )));
             }
 
@@ -216,15 +237,15 @@ impl<T: RegistryTransport> RegistryService<T> {
             let has_tmpl_sha = !prog.template_sha256.is_empty();
             if manifest.schema_version == 1 {
                 if !has_tmpl || !has_tmpl_sha {
-                    return Err(TermonetError::Registry(format!(
-                        "Schema v1 program '{}' in repo '{}' must define non-empty 'template' and 'template_sha256'",
-                        prog.id, repo_name
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.schema_v1_missing_template,
+                        &[("{id}", &prog.id), ("{repo}", repo_name)],
                     )));
                 }
             } else if has_tmpl != has_tmpl_sha {
-                return Err(TermonetError::Registry(format!(
-                    "Program '{}' in repo '{}' must specify both 'template' and 'template_sha256' or omit both",
-                    prog.id, repo_name
+                return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                    re.manifest_template_pair,
+                    &[("{id}", &prog.id), ("{repo}", repo_name)],
                 )));
             }
 
@@ -232,9 +253,9 @@ impl<T: RegistryTransport> RegistryService<T> {
             if has_tmpl {
                 sanitize_relative_repo_path(&prog.template)?;
                 if !is_valid_sha256_hex(&prog.template_sha256) {
-                    return Err(TermonetError::Registry(format!(
-                        "Invalid SHA-256 digest length/format for '{}' template in repo '{}'",
-                        prog.id, repo_name
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.invalid_sha256_template,
+                        &[("{id}", &prog.id), ("{repo}", repo_name)],
                     )));
                 }
                 local_filenames.insert(format!("{}.tmpl", prog.id));
@@ -244,15 +265,23 @@ impl<T: RegistryTransport> RegistryService<T> {
                 sanitize_relative_repo_path(&asset.path)?;
                 let local_name = asset.local_filename()?;
                 if !is_valid_sha256_hex(&asset.sha256) {
-                    return Err(TermonetError::Registry(format!(
-                        "Invalid SHA-256 digest length/format for '{}' extra template '{}' in repo '{}'",
-                        prog.id, local_name, repo_name
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.invalid_sha256_extra,
+                        &[
+                            ("{id}", &prog.id),
+                            ("{file}", local_name),
+                            ("{repo}", repo_name),
+                        ],
                     )));
                 }
                 if !local_filenames.insert(local_name.to_string()) {
-                    return Err(TermonetError::Registry(format!(
-                        "Duplicate local template filename '{}' in program '{}' (repo '{}')",
-                        local_name, prog.id, repo_name
+                    return Err(TermonetError::Registry(crate::i18n::render_tpl(
+                        re.duplicate_extra_template_in_repo,
+                        &[
+                            ("{file}", local_name),
+                            ("{id}", &prog.id),
+                            ("{repo}", repo_name),
+                        ],
                     )));
                 }
             }
@@ -271,7 +300,11 @@ impl<T: RegistryTransport> RegistryService<T> {
         let enabled_repos: Vec<RepoConfig> = repos.into_iter().filter(|r| r.enabled).collect();
         if enabled_repos.is_empty() {
             return Err(TermonetError::Registry(
-                "No enabled template repositories configured".into(),
+                crate::i18n::current()
+                    .err
+                    .registry
+                    .no_enabled_repos
+                    .to_string(),
             ));
         }
 
@@ -321,7 +354,11 @@ impl<T: RegistryTransport> RegistryService<T> {
                         .map(|slot| match slot {
                             FetchSlot::Spawned(h) => h.join().unwrap_or_else(|_| {
                                 Err(TermonetError::Registry(
-                                    "sync worker thread panicked".into(),
+                                    crate::i18n::current()
+                                        .err
+                                        .registry
+                                        .sync_worker_panicked
+                                        .to_string(),
                                 ))
                             }),
                             FetchSlot::Inline(r) => r,
@@ -344,12 +381,15 @@ impl<T: RegistryTransport> RegistryService<T> {
                         }
                         Err(err) => errors.push(err.to_string()),
                     },
-                    Err(err) => errors.push(format!(
-                        "Invalid registry.toml from '{}': {}",
-                        repo.name, err
+                    Err(err) => errors.push(crate::i18n::render_tpl(
+                        crate::i18n::current().err.registry.invalid_registry_toml,
+                        &[("{repo}", &repo.name), ("{err}", &err.to_string())],
                     )),
                 },
-                Err(err) => errors.push(format!("Failed to sync repo '{}': {}", repo.name, err)),
+                Err(err) => errors.push(crate::i18n::render_tpl(
+                    crate::i18n::current().err.registry.sync_repo_failed,
+                    &[("{repo}", &repo.name), ("{err}", &err.to_string())],
+                )),
             }
         }
 
@@ -417,9 +457,9 @@ impl<T: RegistryTransport> RegistryService<T> {
                     map.insert(repo.name.clone(), manifest);
                 }
                 Err(err) => {
-                    warnings.push(format!(
-                        "Ignored corrupted cache for '{}': {}",
-                        repo.name, err
+                    warnings.push(crate::i18n::render_tpl(
+                        crate::i18n::current().err.registry.warn_corrupted_cache,
+                        &[("{repo}", &repo.name), ("{err}", &err.to_string())],
                     ));
                 }
             }

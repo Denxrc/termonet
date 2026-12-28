@@ -124,7 +124,7 @@ src/
 │       └── wizard/           # First-run onboarding wizard (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
 └── i18n/                     # Internationalization and modular domain localization catalogs
     ├── mod.rs                # `active_language`, `set_active_language`, `current()`, `get_translations()`, `render_tpl()`
-    └── locales/              # Root `Translations` (`mod.rs`) split into `cli/`, `errors/` (+ `filters.rs`), `tui/` & `wizard/` (`#[cfg(feature = "tui")]`)
+    └── locales/              # Root `Translations` (`mod.rs`) split into `cli/`, `errors/` (`filters.rs`, `cli.rs`, `template.rs`, `core.rs`, `wallpaper.rs`, `registry.rs`), `tui/` & `wizard/` (`#[cfg(feature = "tui")]`)
 ```
 
 ### File-by-File Responsibilities & Key Types
@@ -182,7 +182,7 @@ src/
 | `src/tui/views/modals.rs` | Global `BorderType::Rounded` overlay renderer for all `ActiveModal` variants (over main views and Wizard) | `render_active_modal()` |
 | `src/tui/views/wizard/mod.rs` | First-run onboarding wizard shell (`intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
 | `src/i18n/mod.rs` | Translation dispatcher & active process language state | `active_language()`, `set_active_language()`, `current()`, `get_translations(Language)` |
-| `src/i18n/locales/mod.rs` | Root schema combining domain sub-catalogs (`cli/`, `errors/` + `filters.rs`, feature-gated `tui/` & `wizard/`) | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
+| `src/i18n/locales/mod.rs` | Root schema combining domain sub-catalogs (`cli/`, `errors/` with `filters.rs`, `cli.rs`, `template.rs`, `core.rs`, feature-gated `wallpaper.rs` & `registry.rs`, plus feature-gated `tui/` & `wizard/`) | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
 
 ### 2.1 Cargo Feature Flags & Conditional Compilation Boundaries
 

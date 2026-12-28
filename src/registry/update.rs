@@ -65,9 +65,9 @@ impl<T: RegistryTransport> RegistryService<T> {
                 continue;
             }
             let Some(&repo) = lookup.enabled_repos_by_name.get(entry.repo.as_str()) else {
-                report.errors.push(format!(
-                    "Pinned repository '{}' for '{}' is disabled or missing",
-                    entry.repo, entry.id
+                report.errors.push(crate::i18n::render_tpl(
+                    crate::i18n::current().err.registry.pinned_repo_disabled,
+                    &[("{repo}", &entry.repo), ("{id}", &entry.id)],
                 ));
                 continue;
             };
@@ -75,9 +75,12 @@ impl<T: RegistryTransport> RegistryService<T> {
                 .prog_index
                 .get(&(repo.name.as_str(), entry.id.as_str()))
             else {
-                report.errors.push(format!(
-                    "Program '{}' not found in pinned repository '{}'",
-                    entry.id, entry.repo
+                report.errors.push(crate::i18n::render_tpl(
+                    crate::i18n::current()
+                        .err
+                        .registry
+                        .program_missing_in_pinned,
+                    &[("{id}", &entry.id), ("{repo}", &entry.repo)],
                 ));
                 continue;
             };
@@ -172,8 +175,12 @@ impl<T: RegistryTransport> RegistryService<T> {
             .iter()
             .position(|e| e.id == id)
             .ok_or_else(|| {
-                TermonetError::Registry(format!(
-                    "Program '{id}' is not managed by the registry (custom [local] rules are protected)"
+                TermonetError::Registry(crate::i18n::render_tpl(
+                    crate::i18n::current()
+                        .err
+                        .registry
+                        .program_not_registry_managed,
+                    &[("{id}", id)],
                 ))
             })?;
 
