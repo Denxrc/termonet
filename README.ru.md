@@ -485,7 +485,7 @@ enabled = true
    - **Активная тема (`active.*` / `theme.*`)** и явные **`dark.*`** / **`light.*`**: `primary`, `on_primary`, `primary_container`, `on_primary_container`, `secondary`, `on_secondary`, `secondary_container`, `on_secondary_container`, `tertiary`, `on_tertiary`, `error`, `on_error`, `surface`, `on_surface`, `surface_variant`, `on_surface_variant`, `background`, `on_background`, `outline`.
    - **Терминальные ANSI (`terminal.*`, `terminal_dark.*`, `terminal_light.*`)**: `color0`..`color15`, `background`, `foreground`, `cursor`, а также **`seed_color`**.
    - **Контекст режима темы**: **`is_dark`** (`bool`: `true` / `false`) и **`mode`** (`"dark"` | `"light"`) для условной логики (`{% if is_dark %}...{% endif %}`) и подстановки в строки.
-   - **Свойства цвета и фильтры**: `.hex` (`#adc6ff`), `.strip` (`adc6ff`), `.rgb` (`173, 198, 255`), `.r`/`.g`/`.b`, а также фильтры `| hex`, `| strip` (`stripped`), `| rgb`, `| hypr_rgb` (`rgb(adc6ff)`), `| hypr_rgba("ee")` (`rgba(adc6ffee)`).
+   - **Свойства цвета и фильтры**: `.hex` (`#adc6ff`), `.strip` (`adc6ff`), `.rgb` (`173, 198, 255`), `.r`/`.g`/`.b`, фильтры форматирования `| hex`, `| strip` (`stripped`), `| rgb`, `| rgba(0.85)`, `| hex_alpha("cc" | 0.8)`, `| argb("cc" | 0.8)`, `| hypr_rgb` (`rgb(adc6ff)`), `| hypr_rgba("ee" | 0.9)`, а также цепочечные фильтры трансформации (возвращают объект цвета и напрямую выводятся как `#rrggbb`): `| lighten(amount)`, `| darken(amount)`, `| saturate(amount)`, `| desaturate(amount)`, `| mix(other, ratio=0.5)`, `| auto_fg(light, dark)`.
 
 4. **Многофайловые цели (`[[files]]`) и структурные патчи (`[[patches]]`)**:
    Верхнеуровневые `template` и `output_path` можно опустить, если правило задаёт хотя бы один блок `[[files]]` или `[[patches]]`:

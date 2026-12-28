@@ -69,9 +69,27 @@ const CONTEXT_KEYS: &[&str] = &[
 ];
 
 #[derive(Debug)]
-struct RgbColorObject(RgbColor);
+pub(super) struct RgbColorObject(RgbColor);
+
+impl RgbColorObject {
+    pub(super) const fn new(color: RgbColor) -> Self {
+        Self(color)
+    }
+
+    pub(super) const fn color(&self) -> RgbColor {
+        self.0
+    }
+
+    pub(super) fn into_value(color: RgbColor) -> Value {
+        Value::from_object(Self::new(color))
+    }
+}
 
 impl Object for RgbColorObject {
+    fn render(self: &Arc<Self>, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.to_hex())
+    }
+
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         match key.as_str()? {
             "r" => Some(Value::from(self.0.r)),

@@ -277,3 +277,310 @@ fn test_template_context_exposes_is_dark_and_mode() {
         &minijinja::Value::UNDEFINED
     ));
 }
+
+#[test]
+fn test_alpha_and_format_filters() {
+    let engine = TemplateEngine::new();
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        MaterialRgb::new(0x1a, 0x2b, 0x3c),
+        crate::core::PaletteOptions::default(),
+    );
+
+    let cases = [
+        ("{{ seed_color | rgba }}", "rgba(26, 43, 60, 1)"),
+        ("{{ seed_color | rgba(0.85) }}", "rgba(26, 43, 60, 0.85)"),
+        ("{{ seed_color | rgba(0.5) }}", "rgba(26, 43, 60, 0.5)"),
+        ("{{ seed_color | rgba(0) }}", "rgba(26, 43, 60, 0)"),
+        ("{{ seed_color | rgba(1.0) }}", "rgba(26, 43, 60, 1)"),
+        ("{{ seed_color | rgba(0.125) }}", "rgba(26, 43, 60, 0.125)"),
+        ("{{ seed_color | hex_alpha }}", "#1a2b3cff"),
+        ("{{ seed_color | hex_alpha('cc') }}", "#1a2b3ccc"),
+        ("{{ seed_color | hex_alpha('00') }}", "#1a2b3c00"),
+        ("{{ seed_color | hex_alpha('FF') }}", "#1a2b3cff"),
+        ("{{ seed_color | hex_alpha(0.0) }}", "#1a2b3c00"),
+        ("{{ seed_color | hex_alpha(0.5) }}", "#1a2b3c80"),
+        ("{{ seed_color | hex_alpha(0.8) }}", "#1a2b3ccc"),
+        ("{{ seed_color | hex_alpha(1.0) }}", "#1a2b3cff"),
+        ("{{ seed_color | argb }}", "#ff1a2b3c"),
+        ("{{ seed_color | argb('cc') }}", "#cc1a2b3c"),
+        ("{{ seed_color | argb('00') }}", "#001a2b3c"),
+        ("{{ seed_color | argb('FF') }}", "#ff1a2b3c"),
+        ("{{ seed_color | argb(0.0) }}", "#001a2b3c"),
+        ("{{ seed_color | argb(0.5) }}", "#801a2b3c"),
+        ("{{ seed_color | argb(0.8) }}", "#cc1a2b3c"),
+        ("{{ seed_color | argb(1.0) }}", "#ff1a2b3c"),
+        ("{{ seed_color | hypr_rgba }}", "rgba(1a2b3cff)"),
+        ("{{ seed_color | hypr_rgba('cc') }}", "rgba(1a2b3ccc)"),
+        ("{{ seed_color | hypr_rgba('00') }}", "rgba(1a2b3c00)"),
+        ("{{ seed_color | hypr_rgba('FF') }}", "rgba(1a2b3cff)"),
+        ("{{ seed_color | hypr_rgba(0.0) }}", "rgba(1a2b3c00)"),
+        ("{{ seed_color | hypr_rgba(0.5) }}", "rgba(1a2b3c80)"),
+        ("{{ seed_color | hypr_rgba(0.8) }}", "rgba(1a2b3ccc)"),
+        ("{{ seed_color | hypr_rgba(1.0) }}", "rgba(1a2b3cff)"),
+        ("{{ '#1a2b3c' | rgba(0.25) }}", "rgba(26, 43, 60, 0.25)"),
+        ("{{ '1a2b3c' | hex_alpha('80') }}", "#1a2b3c80"),
+        ("{{ '#abc' | hex }}", "#aabbcc"),
+        ("{{ '0x1a2b3c' | strip }}", "1a2b3c"),
+        ("{{ '0x1a2b3c' | stripped }}", "1a2b3c"),
+    ];
+
+    for (tpl, expected) in cases {
+        let actual = render_with_palette(&engine, tpl, &palette, true)
+            .unwrap_or_else(|e| panic!("Template '{tpl}' failed: {e}"));
+        assert_eq!(actual, expected, "Template '{tpl}' produced wrong output");
+    }
+}
+
+#[test]
+fn test_color_transform_filters_and_chaining() {
+    use material_colors::hct::Hct;
+
+    let engine = TemplateEngine::new();
+    let base_rgb = MaterialRgb::new(0x3a, 0x6b, 0x9c);
+    let base = crate::core::RgbColor::from(base_rgb);
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        base_rgb,
+        crate::core::PaletteOptions::default(),
+    );
+
+    // Identity (0.0) avoids HCT round-trip drift
+    for tpl in [
+        "{{ seed_color | lighten(0) }}",
+        "{{ seed_color | darken(0) }}",
+        "{{ seed_color | saturate(0) }}",
+        "{{ seed_color | desaturate(0) }}",
+    ] {
+        let actual = render_with_palette(&engine, tpl, &palette, true).unwrap();
+        assert_eq!(actual, base.to_hex(), "Identity failed for {tpl}");
+    }
+
+    // Lighten/darken move relative luminance monotonically and clamp cleanly at boundaries
+    let lightened = crate::core::RgbColor::from_hex(
+        &render_with_palette(&engine, "{{ seed_color | lighten(20) }}", &palette, true).unwrap(),
+    )
+    .unwrap();
+    let darkened = crate::core::RgbColor::from_hex(
+        &render_with_palette(&engine, "{{ seed_color | darken(20) }}", &palette, true).unwrap(),
+    )
+    .unwrap();
+    assert!(lightened.relative_luminance() > base.relative_luminance());
+    assert!(darkened.relative_luminance() < base.relative_luminance());
+    assert_eq!(
+        render_with_palette(&engine, "{{ seed_color | lighten(100) }}", &palette, true).unwrap(),
+        "#ffffff"
+    );
+    assert_eq!(
+        render_with_palette(&engine, "{{ seed_color | darken(100) }}", &palette, true).unwrap(),
+        "#000000"
+    );
+
+    // Saturate/desaturate adjust HCT chroma cleanly
+    let base_hct = Hct::new(base_rgb);
+    let saturated = crate::core::RgbColor::from_hex(
+        &render_with_palette(&engine, "{{ seed_color | saturate(20) }}", &palette, true).unwrap(),
+    )
+    .unwrap();
+    let desaturated = crate::core::RgbColor::from_hex(
+        &render_with_palette(&engine, "{{ seed_color | desaturate(20) }}", &palette, true).unwrap(),
+    )
+    .unwrap();
+    let sat_hct = Hct::new(MaterialRgb::from(saturated));
+    let desat_hct = Hct::new(MaterialRgb::from(desaturated));
+    assert!(sat_hct.get_chroma() > base_hct.get_chroma());
+    assert!(desat_hct.get_chroma() < base_hct.get_chroma());
+
+    let gray = crate::core::RgbColor::from_hex(
+        &render_with_palette(
+            &engine,
+            "{{ seed_color | desaturate(150) }}",
+            &palette,
+            true,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(gray.r.abs_diff(gray.g) <= 1 && gray.g.abs_diff(gray.b) <= 1);
+
+    // mix: default 0.5, endpoints 0.0 / 1.0, and mixed object/string inputs
+    assert_eq!(
+        render_with_palette(&engine, "{{ '#000000' | mix('#ffffff') }}", &palette, true).unwrap(),
+        "#808080"
+    );
+    assert_eq!(
+        render_with_palette(
+            &engine,
+            "{{ seed_color | mix('#ffffff', 0.0) }}",
+            &palette,
+            true
+        )
+        .unwrap(),
+        base.to_hex()
+    );
+    assert_eq!(
+        render_with_palette(
+            &engine,
+            "{{ seed_color | mix(active.primary, 1.0) }}",
+            &palette,
+            true
+        )
+        .unwrap(),
+        palette.dark.primary.to_hex()
+    );
+
+    // auto_fg: defaults and custom light/dark candidates
+    assert_eq!(
+        render_with_palette(&engine, "{{ '#101010' | auto_fg }}", &palette, true).unwrap(),
+        "#ffffff"
+    );
+    assert_eq!(
+        render_with_palette(&engine, "{{ '#f0f0f0' | auto_fg }}", &palette, true).unwrap(),
+        "#000000"
+    );
+    assert_eq!(
+        render_with_palette(
+            &engine,
+            "{{ '#101010' | auto_fg('#eeeeee', '#111111') }}",
+            &palette,
+            true
+        )
+        .unwrap(),
+        "#eeeeee"
+    );
+    assert_eq!(
+        render_with_palette(
+            &engine,
+            "{{ '#f0f0f0' | auto_fg('#eeeeee', '#111111') }}",
+            &palette,
+            true
+        )
+        .unwrap(),
+        "#111111"
+    );
+
+    // Direct rendering, attribute access, and multi-stage pipelines
+    let direct = render_with_palette(
+        &engine,
+        "{{ active.primary | lighten(10) }}",
+        &palette,
+        true,
+    )
+    .unwrap();
+    assert!(direct.starts_with('#') && direct.len() == 7);
+
+    let attr_strip = render_with_palette(
+        &engine,
+        "{{ (active.surface | darken(8)).strip }}",
+        &palette,
+        true,
+    )
+    .unwrap();
+    assert_eq!(attr_strip.len(), 6);
+    assert!(!attr_strip.starts_with('#'));
+    assert!(attr_strip.bytes().all(|b| b.is_ascii_hexdigit()));
+
+    let pipeline = render_with_palette(
+        &engine,
+        "{{ active.surface | lighten(8) | mix(active.primary, 0.2) | rgba(0.85) }}",
+        &palette,
+        true,
+    )
+    .unwrap();
+    assert!(pipeline.starts_with("rgba(") && pipeline.ends_with(", 0.85)"));
+
+    // Color object renders directly as #rrggbb without attribute suffix
+    let raw_obj = render_with_palette(&engine, "{{ seed_color }}", &palette, true).unwrap();
+    assert_eq!(raw_obj, base.to_hex());
+}
+
+#[test]
+fn test_new_filters_reject_invalid_inputs() {
+    let engine = TemplateEngine::new();
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        MaterialRgb::new(0x21, 0x96, 0xf3),
+        crate::core::PaletteOptions::default(),
+    );
+
+    let invalid_cases = [
+        // Undefined primary and optional args
+        "{{ missing | rgba(0.5) }}",
+        "{{ active.primary | hypr_rgba(missing) }}",
+        "{{ active.primary | rgba(missing) }}",
+        "{{ active.primary | mix(active.primary, missing) }}",
+        "{{ active.primary | auto_fg(missing) }}",
+        "{{ active.primary | auto_fg('#ffffff', missing) }}",
+        "{{ active.primary | hex_alpha(missing) }}",
+        "{{ active.primary | argb(missing) }}",
+        // Bool must not coerce to 1.0/0.0
+        "{{ active.primary | lighten(true) }}",
+        "{{ active.primary | rgba(false) }}",
+        "{{ active.primary | mix(active.primary, true) }}",
+        "{{ active.primary | hypr_rgba(true) }}",
+        "{{ active.primary | hex_alpha(false) }}",
+        "{{ active.primary | argb(true) }}",
+        // Out-of-range numbers
+        "{{ active.primary | rgba(-0.1) }}",
+        "{{ active.primary | rgba(1.1) }}",
+        "{{ active.primary | hex_alpha(2.0) }}",
+        "{{ active.primary | argb(-1) }}",
+        "{{ active.primary | hypr_rgba(1.5) }}",
+        "{{ active.primary | lighten(-1) }}",
+        "{{ active.primary | lighten(101) }}",
+        "{{ active.primary | darken(-5) }}",
+        "{{ active.primary | darken(101) }}",
+        "{{ active.primary | saturate(-1) }}",
+        "{{ active.primary | saturate(151) }}",
+        "{{ active.primary | desaturate(-1) }}",
+        "{{ active.primary | desaturate(151) }}",
+        "{{ active.primary | mix(active.primary, -0.1) }}",
+        "{{ active.primary | mix(active.primary, 1.1) }}",
+        // Non-numeric / invalid strings
+        "{{ active.primary | lighten('10') }}",
+        "{{ active.primary | darken('not_a_number') }}",
+        "{{ active.primary | rgba('0.5') }}",
+        "{{ active.primary | hex_alpha('zz') }}",
+        "{{ active.primary | hex_alpha('fff') }}",
+        "{{ active.primary | argb('1') }}",
+        "{{ active.primary | hypr_rgba('0.5') }}",
+        // Invalid map channel values
+        "{{ {'r': 256, 'g': 0, 'b': 0} | hex }}",
+        "{{ {'r': -1, 'g': 0, 'b': 0} | rgb }}",
+        "{{ {'r': 12.5, 'g': 0, 'b': 0} | rgb }}",
+        // Too many optional arguments
+        "{{ active.primary | rgba(0.5, 0.2) }}",
+        "{{ active.primary | hex_alpha('cc', 'dd') }}",
+        "{{ active.primary | argb('cc', 'dd') }}",
+        "{{ active.primary | hypr_rgba('cc', 'dd') }}",
+        "{{ active.primary | mix('#ffffff', 0.5, 0.2) }}",
+        "{{ active.primary | auto_fg('#ffffff', '#000000', '#111111') }}",
+    ];
+
+    for tpl in invalid_cases {
+        let err = render_with_palette(&engine, tpl, &palette, true)
+            .expect_err(&format!("Expected error for invalid template: {tpl}"));
+        assert!(
+            matches!(err, TermonetError::Template(_)),
+            "Expected TermonetError::Template for '{tpl}', got {err:?}"
+        );
+    }
+
+    // Non-finite floats (NaN / Inf) injected directly via context
+    let ctx = minijinja::context! {
+        c => "#112233",
+        nan => f64::NAN,
+        inf => f64::INFINITY,
+    };
+    for tpl in [
+        "{{ c | lighten(nan) }}",
+        "{{ c | rgba(inf) }}",
+        "{{ c | mix('#ffffff', nan) }}",
+        "{{ c | hex_alpha(inf) }}",
+    ] {
+        let err = engine
+            .render_string_with_context(tpl, &ctx)
+            .expect_err(&format!("Expected error for non-finite template: {tpl}"));
+        assert!(
+            matches!(err, TermonetError::Template(_)),
+            "Expected TermonetError::Template for '{tpl}', got {err:?}"
+        );
+    }
+}

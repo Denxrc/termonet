@@ -123,7 +123,7 @@ src/
 │   ├── mod.rs                # Реэкспорты модуля шаблонов
 │   ├── backup.rs             # Эталонный бэкап (.original), страховочный (.bak) и safe_write
 │   ├── backup_test.rs        # Тесты создания бэкапов, атомарной записи и отката
-│   ├── engine/               # TemplateEngine (MiniJinja: `mod.rs`, `filters.rs`, `views.rs` с `is_dark`/`mode`, `mod_test.rs`)
+│   ├── engine/               # TemplateEngine (MiniJinja: `mod.rs`, фильтры форматирования и HCT/sRGB-трансформаций `filters.rs`, `views.rs` с `is_dark`/`mode`, `mod_test.rs`)
 │   └── rules/                # Правила (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`, `mod_test.rs`, `patch*_test.rs`)
 ├── tui/                      # [feature = "tui"] Интерактивный TUI v2 на Ratatui и Crossterm
 │   ├── mod.rs                # Цикл событий run_tui (с тиком 160 мс только при активном празднике), 1-строчная панель статуса, 80-col футер, модалки
@@ -184,7 +184,7 @@ src/
 | `src/wallpaper/wayland/mod.rs` | Интеграции `awww`/`swww`, `hyprpaper` (UNIX-сокет + конфиг), `mpvpaper`, `swaybg`, `wpaperd` | `query_awww_or_swww()`, `query_hyprpaper()`, `query_mpvpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Интеграции GNOME (`gsettings`) и KDE Plasma (парсер `appletsrc` и пакетов тем) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Реэкспорты модуля шаблонов | Реэкспорты модуля |
-| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, `filters.rs`, `PaletteContextObject` в `views.rs` с `is_dark`/`mode`, `mod_test.rs`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string_with_context()` |
+| `src/template/engine/` | Обертка над MiniJinja (`mod.rs`, фильтры форматирования и HCT/sRGB-трансформаций `filters.rs`, `PaletteContextObject` в `views.rs` с `is_dark`/`mode`, `mod_test.rs`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string_with_context()` |
 | `src/template/backup.rs` | Защита конфигов: атомарный вечный `.original`, временный `.bak`, общий advisory lock, атомарная запись | `ensure_master_backup()`, `create_safety_backup()`, `acquire_advisory_lock_with_timeout()`, `safe_write()` |
 | `src/template/rules/` | Схема правил (`mod.rs`, `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`) | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
 | `src/template/rules/safety.rs` | Контекст проверки путей, блокировка опасных `reload_cmd` (разбор обёрток Linux) и классификация хуков | `PathSafetyContext::check_target_path()`, `classify_reload_cmd()` |

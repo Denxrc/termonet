@@ -105,7 +105,7 @@ src/
 ├── template/                 # MiniJinja template rendering, backups, and rule injection (always compiled)
 │   ├── mod.rs                # Template module re-exports
 │   ├── backup.rs             # Master backup (.original), safety backup (.bak), and safe_write
-│   ├── engine/               # TemplateEngine (`mod.rs`), `filters.rs`, and lazy PaletteContextObject (`views.rs`: `is_dark`/`mode`)
+│   ├── engine/               # TemplateEngine (`mod.rs`), color formatting & HCT/sRGB transform `filters.rs`, and lazy PaletteContextObject (`views.rs`: `is_dark`/`mode`)
 │   └── rules/                # ProgramRule (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs`, `safety.rs`
 ├── tui/                      # [feature = "tui"] Interactive TUI v2 built with Ratatui & Crossterm
 │   ├── mod.rs                # run_tui event loop (with 160 ms animation tick only when holiday active), status/toast bar, 80-col footer, global modal overlay
@@ -162,7 +162,7 @@ src/
 | `src/wallpaper/wayland/mod.rs` | Wayland backend coordinator (`awww.rs`, `hyprpaper.rs`, `mpvpaper.rs`, `swaybg.rs`, `wpaperd.rs`) | `query_awww_or_swww()`, `query_hyprpaper()`, `query_mpvpaper()`, `query_swaybg()`, `query_wpaperd()` |
 | `src/wallpaper/de.rs` | Implementations for GNOME (`gsettings`) and KDE Plasma (appletsrc config parser & theme resolution) | `query_gnome()`, `query_kde()`, `resolve_kde_theme_package()` |
 | `src/template/mod.rs` | Template module re-exports | Module re-exports |
-| `src/template/engine/mod.rs` | MiniJinja engine (`mod.rs`), color formatting `filters.rs`, and `PaletteContextObject` (`views.rs`: `is_dark`/`mode`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string_with_context()` |
+| `src/template/engine/mod.rs` | MiniJinja engine (`mod.rs`), color formatting & HCT/sRGB transform `filters.rs`, and `PaletteContextObject` (`views.rs`: `is_dark`/`mode`) | `struct TemplateEngine`, `build_context()`, `validate_syntax()`, `render_string_with_context()` |
 | `src/template/backup.rs` | Non-destructive file protection: atomic immutable master `.original`, temporary `.bak`, shared advisory lock, atomic write | `ensure_master_backup()`, `create_safety_backup()`, `acquire_advisory_lock_with_timeout()`, `safe_write()` |
 | `src/template/rules/mod.rs` | Rule schema (`mod.rs`), `loader.rs`, `apply.rs`, `inject.rs`, `patch_{ini,json,marker}.rs` | `ProgramRule`, `WriteMode`, `ThemeCondition`, `PatchFormat`, `RuleFileTarget`, `RulePatch`, `CommentStyle::begin_marker_for()` |
 | `src/template/rules/safety.rs` | Batch path containment context, dangerous `reload_cmd` blocker (unwrapping Linux command wrappers), hook trust classification | `PathSafetyContext::check_target_path()`, `classify_reload_cmd()` |
