@@ -1,6 +1,6 @@
 //! Feature-aware `--version` and `--help` output formatters.
 use crate::config::Language;
-use crate::i18n::{get_translations, resolve_language};
+use crate::i18n::{active_language, get_translations};
 
 fn fmt_opt(flag: &str, desc: &str) -> String {
     format!("  {flag:<25}{desc}")
@@ -124,5 +124,5 @@ pub fn format_help_string(lang: Language) -> String {
 
 /// Prints formatted help text to stdout.
 pub fn print_help() {
-    println!("{}", format_help_string(resolve_language()));
+    println!("{}", format_help_string(active_language()));
 }

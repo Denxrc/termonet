@@ -229,3 +229,37 @@ fn test_error_prefix_translations_are_populated_and_distinct() {
         assert_ne!(en_prefix, ru_prefix);
     }
 }
+
+#[test]
+fn test_render_tpl_single_pass_and_edge_cases() {
+    use crate::i18n::render_tpl;
+
+    assert_eq!(render_tpl("plain text {x}", &[]), "plain text {x}");
+    assert_eq!(
+        render_tpl("a={a}, b={b}, a2={a}", &[("{a}", "1"), ("{b}", "2")]),
+        "a=1, b=2, a2=1"
+    );
+    // Double-substitution must NOT happen when an earlier value contains a later key.
+    assert_eq!(
+        render_tpl(
+            "path={path}, err={err}",
+            &[("{path}", "/tmp/{err}"), ("{err}", "boom")],
+        ),
+        "path=/tmp/{err}, err=boom"
+    );
+    // Literal, unmatched, unknown, and double braces stay intact.
+    assert_eq!(
+        render_tpl("{{k}} {unknown} { open } }end", &[("{k}", "V")]),
+        "{V} {unknown} { open } }end"
+    );
+    // Cyrillic UTF-8 template and value.
+    assert_eq!(
+        render_tpl(
+            "Ошибка в {path}: {msg}",
+            &[("{path}", "конфиг.toml"), ("{msg}", "сбой")]
+        ),
+        "Ошибка в конфиг.toml: сбой"
+    );
+    // Empty key must not cause infinite loop.
+    assert_eq!(render_tpl("x={a}", &[("", "bad"), ("{a}", "ok")]), "x=ok");
+}

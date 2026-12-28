@@ -517,7 +517,7 @@ fn main() -> std::process::ExitCode {
     match run_with_args(&args) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {
-            let lang = termonet::i18n::resolve_language();
+            let lang = termonet::i18n::active_language();
             eprintln!("{}", err.localized(lang));
             std::process::ExitCode::FAILURE
         }

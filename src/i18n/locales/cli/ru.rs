@@ -85,7 +85,7 @@ pub const CLI_RU: CliStrings = CliStrings {
     run_hook_warn: "    Предупреждение: ошибка или таймаут хука: {cmd}",
     run_warn_no_rules_registry: "Предупреждение: ни для одной из включённых программ ({programs}) не установлены правила в rules/. Выполните 'termonet --list-rules' и 'termonet --install <id>' для установки.",
     run_warn_no_rules_manual: "Предупреждение: ни для одной из включённых программ ({programs}) не установлены правила в ~/.config/termonet/rules/. Поместите файлы .toml/.tmpl в ~/.config/termonet/rules/ и ~/.config/termonet/templates/ (или пересоберите с фичей 'registry').",
-    run_success_summary: "Тема Material You ({mode}) успешно применена для {count} программ(ы)!",
+    run_success_summary: "Тема Material You ({mode}) успешно применена (программ: {count})!",
     run_mode_dark: "тёмная",
     run_mode_light: "светлая",
     run_weekly_updated: "Еженедельное автообновление реестра обновило: {items}",

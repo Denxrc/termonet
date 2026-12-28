@@ -21,6 +21,7 @@ pub struct TemplateErrorStrings {
     pub warn_parse_rule: &'static str,
     pub warn_read_rule: &'static str,
     pub warn_read_rules_dir: &'static str,
+    pub warn_resolve_rules_dir: &'static str,
     pub rule_name_empty: &'static str,
     pub rule_primary_pair: &'static str,
     pub rule_toplevel_import_without_primary: &'static str,
@@ -103,6 +104,10 @@ impl TemplateErrorStrings {
             ("template.warn_parse_rule", self.warn_parse_rule),
             ("template.warn_read_rule", self.warn_read_rule),
             ("template.warn_read_rules_dir", self.warn_read_rules_dir),
+            (
+                "template.warn_resolve_rules_dir",
+                self.warn_resolve_rules_dir,
+            ),
             ("template.rule_name_empty", self.rule_name_empty),
             ("template.rule_primary_pair", self.rule_primary_pair),
             (
@@ -260,6 +265,7 @@ pub(super) const EN: TemplateErrorStrings = TemplateErrorStrings {
     warn_parse_rule: "Failed to parse rule {path}: {err}",
     warn_read_rule: "Failed to read rule {path}: {err}",
     warn_read_rules_dir: "Failed to read rules directory {dir}: {err}",
+    warn_resolve_rules_dir: "Failed to resolve rules directory: {err}",
     rule_name_empty: "Rule 'name' must not be empty",
     rule_primary_pair: "Rule '{rule}' must specify both 'template' and 'output_path', or omit both",
     rule_toplevel_import_without_primary: "Rule '{rule}' cannot specify top-level 'target_config' or 'import_line' without primary 'template' and 'output_path'",
@@ -313,7 +319,7 @@ pub(super) const EN: TemplateErrorStrings = TemplateErrorStrings {
 
 pub(super) const RU: TemplateErrorStrings = TemplateErrorStrings {
     backup_no_filename: "Невозможно сформировать путь бэкапа: у {path} отсутствует имя файла",
-    broken_symlink: "Отказ перезаписывать битую символическую ссылку {path}: {err}",
+    broken_symlink: "Отказ от перезаписи битой символической ссылки {path}: {err}",
     dest_is_dir: "Невозможно записать файл: путь {path} является каталогом",
     dest_no_filename: "Невозможно записать файл: у {path} отсутствует имя файла",
     lock_timeout: "Превышено время ожидания ({timeout}) файла блокировки {path}",
@@ -323,7 +329,7 @@ pub(super) const RU: TemplateErrorStrings = TemplateErrorStrings {
     unclosed_marker: "Найден открывающий маркер '{begin}' без закрывающего маркера '{end}'",
     unsafe_template_path: "Небезопасный путь шаблона '{tpl}' в правиле '{rule}': должен быть относительным без '..' и корня",
     template_not_found: "Файл шаблона '{tpl}' не найден на диске (попробуйте переустановить через 'termonet --install {rule}')",
-    symlink_template_refused: "Отказ использовать символическую ссылку как шаблон '{tpl}' в правиле '{rule}'",
+    symlink_template_refused: "Отказ от использования символической ссылки как шаблона '{tpl}' в правиле '{rule}'",
     template_not_regular_file: "Путь шаблона '{path}' не является обычным файлом",
     template_escapes_dir: "Путь шаблона '{tpl}' выходит за пределы каталога шаблонов",
     warn_inspect_entry: "Не удалось проверить запись в {dir}: {err}",
@@ -331,6 +337,7 @@ pub(super) const RU: TemplateErrorStrings = TemplateErrorStrings {
     warn_parse_rule: "Не удалось разобрать правило {path}: {err}",
     warn_read_rule: "Не удалось прочитать правило {path}: {err}",
     warn_read_rules_dir: "Не удалось прочитать каталог правил {dir}: {err}",
+    warn_resolve_rules_dir: "Не удалось определить каталог правил: {err}",
     rule_name_empty: "Поле 'name' в правиле не может быть пустым",
     rule_primary_pair: "Правило '{rule}' должно задавать оба поля 'template' и 'output_path' либо опустить оба",
     rule_toplevel_import_without_primary: "Правило '{rule}' не может задавать верхнеуровневые 'target_config' или 'import_line' без основных 'template' и 'output_path'",
@@ -377,7 +384,7 @@ pub(super) const RU: TemplateErrorStrings = TemplateErrorStrings {
     json_output_root_not_object: "Корень итогового JSON/JSONC после патча не является объектом",
     safety_resolve_dest: "Не удалось разрешить путь назначения {path}: {err}",
     safety_no_home_dir: "Не удалось определить домашний каталог пользователя для проверки путей",
-    safety_refuse_home_dir: "Отказ перезаписывать домашний каталог пользователя: {path}",
-    safety_refuse_protected: "Отказ записывать в защищённый путь {path}: совпадает с запрещённым '~/{forbidden}'",
-    safety_refuse_outside_home: "Отказ записывать путь за пределами домашнего каталога: {path} (разрешён в {resolved})",
+    safety_refuse_home_dir: "Отказ от перезаписи домашнего каталога пользователя: {path}",
+    safety_refuse_protected: "Отказ от записи в защищённый путь {path}: совпадает с запрещённым '~/{forbidden}'",
+    safety_refuse_outside_home: "Отказ от записи по пути за пределами домашнего каталога: {path} (разрешён в {resolved})",
 };

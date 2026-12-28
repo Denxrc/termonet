@@ -103,7 +103,10 @@ impl ProgramRule {
             Ok(rules_dir) => Self::load_all_with_warnings_from(Some(rules_dir.as_path())),
             Err(e) => Ok((
                 Vec::new(),
-                vec![format!("Failed to resolve rules directory: {e}")],
+                vec![render_tpl(
+                    crate::i18n::current().err.template.warn_resolve_rules_dir,
+                    &[("{err}", &e.display_current().to_string())],
+                )],
             )),
         }
     }
@@ -169,7 +172,7 @@ impl ProgramRule {
                                     crate::i18n::current().err.template.warn_parse_rule,
                                     &[
                                         ("{path}", &path.display().to_string()),
-                                        ("{err}", &e.to_string()),
+                                        ("{err}", &e.display_current().to_string()),
                                     ],
                                 )),
                             },

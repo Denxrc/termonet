@@ -456,6 +456,38 @@ fn test_color_transform_filters_and_chaining() {
         .unwrap(),
         "#111111"
     );
+    // 1-arg auto_fg keeps default dark candidate (#000000)
+    assert_eq!(
+        render_with_palette(
+            &engine,
+            "{{ '#101010' | auto_fg('#e0e0e0') }}",
+            &palette,
+            true
+        )
+        .unwrap(),
+        "#e0e0e0"
+    );
+    assert_eq!(
+        render_with_palette(
+            &engine,
+            "{{ '#f0f0f0' | auto_fg('#dddddd') }}",
+            &palette,
+            true
+        )
+        .unwrap(),
+        "#000000"
+    );
+    // Equal-contrast tie-breaking prefers the first candidate (`>=`)
+    assert_eq!(
+        render_with_palette(
+            &engine,
+            "{{ '#808080' | auto_fg('#808080', '#808080') }}",
+            &palette,
+            true
+        )
+        .unwrap(),
+        "#808080"
+    );
 
     // Direct rendering, attribute access, and multi-stage pipelines
     let direct = render_with_palette(
@@ -545,6 +577,13 @@ fn test_new_filters_reject_invalid_inputs() {
         "{{ {'r': 256, 'g': 0, 'b': 0} | hex }}",
         "{{ {'r': -1, 'g': 0, 'b': 0} | rgb }}",
         "{{ {'r': 12.5, 'g': 0, 'b': 0} | rgb }}",
+        // Invalid map hex/strip attributes and non-color values
+        "{{ {'hex': 'bad'} | hex }}",
+        "{{ {'hex': '112233'} | hex }}",
+        "{{ {'strip': '#112233'} | hex }}",
+        "{{ {'strip': 'zzzzzz'} | hex }}",
+        "{{ none | hex }}",
+        "{{ [1, 2, 3] | hex }}",
         // Too many optional arguments
         "{{ active.primary | rgba(0.5, 0.2) }}",
         "{{ active.primary | hex_alpha('cc', 'dd') }}",
@@ -594,78 +633,126 @@ fn test_filter_errors_localize_with_active_language() {
     );
 
     crate::i18n::with_language(crate::config::Language::Ru, || {
-        let range_err =
-            render_with_palette(&engine, "{{ active.primary | rgba(2.0) }}", &palette, true)
-                .expect_err("Expected range error");
-        assert!(
-            range_err.to_string().contains("Ожидалось конечное число"),
-            "Expected Russian range error, got: {range_err}"
-        );
+        let cases = [
+            (
+                "{{ missing | hex }}",
+                "Цветовой фильтр нельзя применить к неопределённому значению",
+            ),
+            (
+                "{{ {'r': 300, 'g': 0, 'b': 0} | hex }}",
+                "Ожидалось целое значение канала 'r'",
+            ),
+            (
+                "{{ {'hex': 'bad'} | hex }}",
+                "Некорректный 6-значный HEX-цвет в 'hex'",
+            ),
+            (
+                "{{ [1, 2, 3] | hex }}",
+                "Ожидался объект цвета или HEX-строка",
+            ),
+            (
+                "{{ active.primary | lighten(missing) }}",
+                "Аргумент фильтра lighten не определён",
+            ),
+            (
+                "{{ active.primary | rgba(2.0) }}",
+                "Ожидалось конечное число",
+            ),
+            (
+                "{{ active.primary | hypr_rgba(missing) }}",
+                "Аргумент прозрачности фильтра hypr_rgba не определён",
+            ),
+            (
+                "{{ active.primary | hex_alpha('zz') }}",
+                "Ожидалась 2-значная HEX-прозрачность для hex_alpha",
+            ),
+            (
+                "{{ active.primary | argb(true) }}",
+                "Ожидалась 2-значная HEX-строка или число",
+            ),
+            (
+                "{{ active.primary | rgba(0.5, 0.2) }}",
+                "Фильтр rgba принимает не более 1",
+            ),
+        ];
+        for (tpl, expected) in cases {
+            let err = render_with_palette(&engine, tpl, &palette, true)
+                .expect_err(&format!("Expected error for {tpl}"));
+            let msg = err.to_string();
+            assert!(
+                msg.contains(expected),
+                "Expected RU '{expected}' for '{tpl}', got: {msg}"
+            );
+        }
 
-        let alpha_err = render_with_palette(
-            &engine,
-            "{{ active.primary | hypr_rgba(missing) }}",
-            &palette,
-            true,
-        )
-        .expect_err("Expected undefined alpha error");
+        let nested_hex_err = render_with_palette(&engine, "{{ 'zzz' | hex }}", &palette, true)
+            .expect_err("Expected invalid hex error");
+        let nested_msg = nested_hex_err.to_string();
         assert!(
-            alpha_err
-                .to_string()
-                .contains("Аргумент прозрачности фильтра"),
-            "Expected Russian undefined alpha error, got: {alpha_err}"
+            nested_msg.contains("Ошибка конфигурации:"),
+            "Expected localized RU nested prefix, got: {nested_msg}"
         );
-
-        let args_err = render_with_palette(
-            &engine,
-            "{{ active.primary | rgba(0.5, 0.2) }}",
-            &palette,
-            true,
-        )
-        .expect_err("Expected too many args error");
         assert!(
-            args_err
-                .to_string()
-                .contains("Фильтр rgba принимает не более 1"),
-            "Expected Russian too-many-args error, got: {args_err}"
+            !nested_msg.contains("Configuration error:"),
+            "Unexpected EN nested prefix in RU error: {nested_msg}"
         );
     });
 
     crate::i18n::with_language(crate::config::Language::En, || {
-        let range_err =
-            render_with_palette(&engine, "{{ active.primary | rgba(2.0) }}", &palette, true)
-                .expect_err("Expected range error");
-        assert!(
-            range_err.to_string().contains("Expected finite number"),
-            "Expected English range error, got: {range_err}"
-        );
+        let cases = [
+            (
+                "{{ missing | hex }}",
+                "Color filter cannot be applied to an undefined value",
+            ),
+            (
+                "{{ {'r': 300, 'g': 0, 'b': 0} | hex }}",
+                "Expected integer channel 'r'",
+            ),
+            (
+                "{{ {'hex': 'bad'} | hex }}",
+                "Invalid 6-digit hex color in 'hex'",
+            ),
+            (
+                "{{ [1, 2, 3] | hex }}",
+                "Expected color object or HEX string",
+            ),
+            (
+                "{{ active.primary | lighten(missing) }}",
+                "lighten filter argument is undefined",
+            ),
+            ("{{ active.primary | rgba(2.0) }}", "Expected finite number"),
+            (
+                "{{ active.primary | hypr_rgba(missing) }}",
+                "hypr_rgba alpha argument is undefined",
+            ),
+            (
+                "{{ active.primary | hex_alpha('zz') }}",
+                "Expected 2-digit hex alpha for hex_alpha",
+            ),
+            (
+                "{{ active.primary | argb(true) }}",
+                "Expected 2-digit hex string or float",
+            ),
+            (
+                "{{ active.primary | rgba(0.5, 0.2) }}",
+                "rgba filter accepts at most 1",
+            ),
+        ];
+        for (tpl, expected) in cases {
+            let err = render_with_palette(&engine, tpl, &palette, true)
+                .expect_err(&format!("Expected error for {tpl}"));
+            let msg = err.to_string();
+            assert!(
+                msg.contains(expected),
+                "Expected EN '{expected}' for '{tpl}', got: {msg}"
+            );
+        }
 
-        let alpha_err = render_with_palette(
-            &engine,
-            "{{ active.primary | hypr_rgba(missing) }}",
-            &palette,
-            true,
-        )
-        .expect_err("Expected undefined alpha error");
+        let nested_hex_err = render_with_palette(&engine, "{{ 'zzz' | hex }}", &palette, true)
+            .expect_err("Expected invalid hex error");
         assert!(
-            alpha_err
-                .to_string()
-                .contains("alpha argument is undefined"),
-            "Expected English undefined alpha error, got: {alpha_err}"
-        );
-
-        let args_err = render_with_palette(
-            &engine,
-            "{{ active.primary | rgba(0.5, 0.2) }}",
-            &palette,
-            true,
-        )
-        .expect_err("Expected too many args error");
-        assert!(
-            args_err
-                .to_string()
-                .contains("rgba filter accepts at most 1"),
-            "Expected English too-many-args error, got: {args_err}"
+            nested_hex_err.to_string().contains("Configuration error:"),
+            "Expected EN nested prefix, got: {nested_hex_err}"
         );
     });
 }

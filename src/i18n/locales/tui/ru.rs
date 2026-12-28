@@ -126,6 +126,8 @@ pub const TUI_RU: TuiStrings = TuiStrings {
     wallpaper_applied_success: "Обои успешно применены и палитра пересчитана!",
     wallpaper_error_not_found: "Файл обоев не найден",
     wallpaper_error_decode: "Не удалось декодировать изображение",
+    wallpaper_error_no_active: "Активные обои не обнаружены",
+    wallpaper_error_no_manual_path: "Путь к обоям вручную не настроен",
     status_input_empty: "Путь или HEX-цвет не может быть пустым",
     status_seed_applied: "Палитра сгенерирована из цвета:",
     status_wallpaper_reloaded: "Активные обои определены и палитра обновлена!",

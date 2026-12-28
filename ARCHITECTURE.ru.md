@@ -203,7 +203,7 @@ src/
 | `src/tui/views/apply.rs` | Шаг 4 (`4. Применить`): сводка активной темы (с вложенными `extra_targets`), подтверждение и статус | `render_apply()` |
 | `src/tui/views/modals.rs` | Глобальный рендерер всех вариантов `ActiveModal` (`BorderType::Rounded`) поверх основных экранов и мастера | `render_active_modal()` |
 | `src/tui/views/wizard/` | Пошаговый мастер первичной настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
-| `src/i18n/mod.rs` | Диспетчер локализации и состояние активного языка процесса | `active_language()`, `set_active_language()`, `current()`, `get_translations(Language)` |
+| `src/i18n/mod.rs` | Диспетчер локализации и состояние активного языка процесса | `active_language()`, `set_active_language()`, `current()`, `get_translations(Language)`, `render_tpl()` |
 | `src/i18n/locales/` | Корневой каталог и доменные подкаталоги (`cli/`, `errors/` с `filters.rs`, `cli.rs`, `template.rs`, `core.rs`, feature-gated `wallpaper.rs` и `registry.rs`, а также feature-gated `tui/` и `wizard/`) | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
 
 ### 2.1 Feature-флаги Cargo и границы условной компиляции

@@ -3,7 +3,7 @@
 use super::parser::apply_backup_flags;
 use crate::config::{AppConfig, Language};
 use crate::error::{Result, TermonetError};
-use crate::i18n::{get_translations, render_tpl, resolve_language};
+use crate::i18n::{active_language, get_translations, render_tpl};
 use crate::registry::{CatalogStatus, RegistryService, RegistryTransport};
 use crate::template::HookTrustLevel;
 use std::io::{BufRead, Write};
@@ -12,21 +12,22 @@ use std::path::Path;
 pub fn handle_list_rules() -> Result<()> {
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
-    let lang = resolve_language();
+    let lang = active_language();
     let tr = get_translations(lang);
 
     if let Err(err) = service.sync_indexes_if_empty() {
         eprintln!(
             "{}",
-            tr.cli
-                .reg_warn_fetch_index
-                .replace("{err}", &err.display_with(tr).to_string())
+            render_tpl(
+                tr.cli.reg_warn_fetch_index,
+                &[("{err}", &err.display_with(tr).to_string())],
+            )
         );
     }
 
     let (catalog, warnings) = service.catalog()?;
     for warn in warnings {
-        eprintln!("{} {}", tr.cli.reg_warn_prefix, { warn });
+        eprintln!("{} {}", tr.cli.reg_warn_prefix, warn);
     }
 
     if catalog.is_empty() {
@@ -123,11 +124,11 @@ pub fn handle_sync_repos() -> Result<()> {
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
     let warnings = service.sync_indexes()?;
-    let lang = resolve_language();
+    let lang = active_language();
     let tr = get_translations(lang);
     println!("{}", tr.cli.reg_repos_synced);
     for warn in warnings {
-        eprintln!("{} {}", tr.cli.reg_warn_prefix, { warn });
+        eprintln!("{} {}", tr.cli.reg_warn_prefix, warn);
     }
     Ok(())
 }
@@ -322,21 +323,24 @@ pub fn handle_update_rules(force: bool, no_backup: bool, backup: bool) -> Result
     let report = service.update_installed(force, cfg.create_backups)?;
     println!("{}", tr.cli.reg_update_header);
     for item in &report.updated {
-        println!("{}", tr.cli.reg_update_ok.replace("{item}", item));
+        println!("{}", render_tpl(tr.cli.reg_update_ok, &[("{item}", item)]));
     }
     for item in &report.skipped_modified {
         eprintln!(
             "{}",
-            tr.cli.reg_update_skip_modified.replace("{item}", item)
+            render_tpl(tr.cli.reg_update_skip_modified, &[("{item}", item)])
         );
     }
     for item in &report.skipped_hook_changed {
-        eprintln!("{}", tr.cli.reg_update_skip_hook.replace("{item}", item));
+        eprintln!(
+            "{}",
+            render_tpl(tr.cli.reg_update_skip_hook, &[("{item}", item)])
+        );
     }
     for item in &report.skipped_incompatible {
         eprintln!(
             "{}",
-            tr.cli.reg_update_skip_incompat.replace("{item}", item)
+            render_tpl(tr.cli.reg_update_skip_incompat, &[("{item}", item)])
         );
     }
     for err in &report.errors {

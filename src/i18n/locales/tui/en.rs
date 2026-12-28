@@ -126,6 +126,8 @@ pub const TUI_EN: TuiStrings = TuiStrings {
     wallpaper_applied_success: "Wallpaper applied and palette generated successfully!",
     wallpaper_error_not_found: "File not found",
     wallpaper_error_decode: "Failed to load image",
+    wallpaper_error_no_active: "No active wallpaper detected",
+    wallpaper_error_no_manual_path: "No manual wallpaper path configured",
     status_input_empty: "Input cannot be empty",
     status_seed_applied: "Palette generated from seed color:",
     status_wallpaper_reloaded: "Active wallpaper detected and palette regenerated!",

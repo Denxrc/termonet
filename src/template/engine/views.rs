@@ -87,7 +87,7 @@ impl RgbColorObject {
 
 impl Object for RgbColorObject {
     fn render(self: &Arc<Self>, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0.to_hex())
+        write!(f, "#{:02x}{:02x}{:02x}", self.0.r, self.0.g, self.0.b)
     }
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {

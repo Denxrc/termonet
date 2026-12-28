@@ -98,7 +98,10 @@ impl<T: RegistryTransport> RegistryService<T> {
             if let Err(err) = validate_program_id(&repo.name) {
                 warnings.push(crate::i18n::render_tpl(
                     re.warn_repo_invalid_name,
-                    &[("{path}", &file_str), ("{err}", &err.to_string())],
+                    &[
+                        ("{path}", &file_str),
+                        ("{err}", &err.display_current().to_string()),
+                    ],
                 ));
                 continue;
             }
@@ -379,7 +382,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                             safe_write(&cache_path, &raw, false)?;
                             synced_count += 1;
                         }
-                        Err(err) => errors.push(err.to_string()),
+                        Err(err) => errors.push(err.display_current().to_string()),
                     },
                     Err(err) => errors.push(crate::i18n::render_tpl(
                         crate::i18n::current().err.registry.invalid_registry_toml,
@@ -388,7 +391,10 @@ impl<T: RegistryTransport> RegistryService<T> {
                 },
                 Err(err) => errors.push(crate::i18n::render_tpl(
                     crate::i18n::current().err.registry.sync_repo_failed,
-                    &[("{repo}", &repo.name), ("{err}", &err.to_string())],
+                    &[
+                        ("{repo}", &repo.name),
+                        ("{err}", &err.display_current().to_string()),
+                    ],
                 )),
             }
         }
@@ -439,7 +445,7 @@ impl<T: RegistryTransport> RegistryService<T> {
             let cache_path = match self.cache_path_for_repo(&repo.name) {
                 Ok(p) => p,
                 Err(err) => {
-                    warnings.push(err.to_string());
+                    warnings.push(err.display_current().to_string());
                     continue;
                 }
             };
@@ -459,7 +465,10 @@ impl<T: RegistryTransport> RegistryService<T> {
                 Err(err) => {
                     warnings.push(crate::i18n::render_tpl(
                         crate::i18n::current().err.registry.warn_corrupted_cache,
-                        &[("{repo}", &repo.name), ("{err}", &err.to_string())],
+                        &[
+                            ("{repo}", &repo.name),
+                            ("{err}", &err.display_current().to_string()),
+                        ],
                     ));
                 }
             }

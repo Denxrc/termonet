@@ -342,7 +342,7 @@ impl AppConfig {
                     crate::i18n::current().err.core.config_write_failed,
                     &[
                         ("{path}", &path.display().to_string()),
-                        ("{err}", &e.to_string()),
+                        ("{err}", &e.display_current().to_string()),
                     ],
                 ))
             },
@@ -396,7 +396,10 @@ impl AppConfig {
                     other => {
                         return Err(TermonetError::Config(crate::i18n::render_tpl(
                             ce.config_write_failed,
-                            &[("{path}", &path_str), ("{err}", &other.to_string())],
+                            &[
+                                ("{path}", &path_str),
+                                ("{err}", &other.display_current().to_string()),
+                            ],
                         )));
                     }
                 }

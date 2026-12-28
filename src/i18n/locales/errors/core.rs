@@ -38,6 +38,8 @@ pub struct CoreErrorStrings {
     pub config_create_dir_failed: &'static str,
     pub state_corrupted: &'static str,
     pub state_lock_failed: &'static str,
+    pub cmd_timed_out: &'static str,
+    pub cmd_drain_timed_out: &'static str,
 }
 
 impl CoreErrorStrings {
@@ -94,6 +96,8 @@ impl CoreErrorStrings {
             ),
             ("core.state_corrupted", self.state_corrupted),
             ("core.state_lock_failed", self.state_lock_failed),
+            ("core.cmd_timed_out", self.cmd_timed_out),
+            ("core.cmd_drain_timed_out", self.cmd_drain_timed_out),
         ]
     }
 }
@@ -135,6 +139,8 @@ pub(super) const EN: CoreErrorStrings = CoreErrorStrings {
     config_create_dir_failed: "Failed to create directory {path}: {err}",
     state_corrupted: "Corrupted state cache {path}: {err}; resetting cache",
     state_lock_failed: "Failed locking state cache '{path}': {err}",
+    cmd_timed_out: "Command timed out after {timeout}",
+    cmd_drain_timed_out: "Command timed out draining output after {timeout}",
 };
 
 pub(super) const RU: CoreErrorStrings = CoreErrorStrings {
@@ -174,4 +180,6 @@ pub(super) const RU: CoreErrorStrings = CoreErrorStrings {
     config_create_dir_failed: "Не удалось создать каталог {path}: {err}",
     state_corrupted: "Повреждён кэш состояния {path}: {err}; кэш сброшен",
     state_lock_failed: "Не удалось заблокировать кэш состояния '{path}': {err}",
+    cmd_timed_out: "Превышено время ожидания команды ({timeout})",
+    cmd_drain_timed_out: "Превышено время ожидания чтения вывода команды ({timeout})",
 };

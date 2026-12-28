@@ -171,3 +171,22 @@ fn test_localized_en_matches_display_and_ru_uses_russian_prefixes() {
         assert_eq!(err.display_with(&RU_TRANSLATIONS).to_string(), expected_ru);
     }
 }
+
+#[test]
+fn test_display_current_follows_active_language() {
+    use crate::config::Language;
+
+    let err = TermonetError::Config("bad value".into());
+    crate::i18n::with_language(Language::Ru, || {
+        assert_eq!(
+            err.display_current().to_string(),
+            "Ошибка конфигурации: bad value"
+        );
+    });
+    crate::i18n::with_language(Language::En, || {
+        assert_eq!(
+            err.display_current().to_string(),
+            "Configuration error: bad value"
+        );
+    });
+}

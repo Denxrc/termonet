@@ -214,7 +214,10 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
                     kill_process_tree(&mut child);
                     break Err(io::Error::new(
                         ErrorKind::TimedOut,
-                        format!("Command timed out after {:?}", timeout),
+                        crate::i18n::render_tpl(
+                            crate::i18n::current().err.core.cmd_timed_out,
+                            &[("{timeout}", &format!("{timeout:?}"))],
+                        ),
                     ));
                 }
                 thread::sleep(Duration::from_micros(sleep_us));
@@ -248,7 +251,10 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
             let _ = rx_err.recv_timeout(Duration::from_millis(250));
             return Err(io::Error::new(
                 ErrorKind::TimedOut,
-                format!("Command timed out draining output after {:?}", timeout),
+                crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.cmd_drain_timed_out,
+                    &[("{timeout}", &format!("{timeout:?}"))],
+                ),
             ));
         }
     };
@@ -261,7 +267,10 @@ pub fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Res
             let _ = rx_err.recv_timeout(Duration::from_millis(250));
             return Err(io::Error::new(
                 ErrorKind::TimedOut,
-                format!("Command timed out draining output after {:?}", timeout),
+                crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.cmd_drain_timed_out,
+                    &[("{timeout}", &format!("{timeout:?}"))],
+                ),
             ));
         }
     };

@@ -95,7 +95,7 @@ impl<T: RegistryTransport> RegistryService<T> {
                     continue;
                 }
                 Err(err) => {
-                    report.errors.push(err.to_string());
+                    report.errors.push(err.display_current().to_string());
                     continue;
                 }
             }
@@ -235,7 +235,9 @@ impl<T: RegistryTransport> RegistryService<T> {
         match self.load_reconciled_installed_manifest() {
             Ok(m) if !m.installed.is_empty() => {}
             Ok(_) => return AutoUpdateOutcome::SkippedNothingInstalled,
-            Err(err) => return AutoUpdateOutcome::FailedNonFatal(err.to_string()),
+            Err(err) => {
+                return AutoUpdateOutcome::FailedNonFatal(err.display_current().to_string());
+            }
         }
 
         let state = AppStateCache::load_from_path(&self.paths.state_file).unwrap_or_default();
@@ -247,7 +249,7 @@ impl<T: RegistryTransport> RegistryService<T> {
 
         match self.update_installed(false, config.create_backups) {
             Ok(report) => AutoUpdateOutcome::Completed(report),
-            Err(err) => AutoUpdateOutcome::FailedNonFatal(err.to_string()),
+            Err(err) => AutoUpdateOutcome::FailedNonFatal(err.display_current().to_string()),
         }
     }
 }

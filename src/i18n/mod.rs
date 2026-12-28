@@ -66,6 +66,8 @@ pub fn current() -> &'static Translations {
 }
 
 /// Temporarily overrides [`active_language`] on the current thread for deterministic parallel tests.
+///
+/// Note: the thread-local override does not propagate to worker threads spawned inside the closure.
 #[cfg(test)]
 pub fn with_language<T>(lang: Language, f: impl FnOnce() -> T) -> T {
     struct RestoreGuard(Option<Language>);
@@ -115,12 +117,37 @@ pub fn resolve_language() -> Language {
     Language::En
 }
 
-/// Replaces `{key}` placeholders in a localized template string.
+/// Replaces `{key}` placeholders in a localized template string in a single pass.
+///
+/// Single-pass scanning prevents double-substitution when a value literally contains another placeholder.
 #[must_use]
 pub fn render_tpl(template: &str, vars: &[(&str, &str)]) -> String {
-    let mut out = template.to_string();
-    for (key, val) in vars {
-        out = out.replace(key, val);
+    if vars.is_empty() {
+        return template.to_string();
     }
+    let extra: usize = vars.iter().map(|(_, v)| v.len()).sum();
+    let mut out = String::with_capacity(template.len().saturating_add(extra));
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        if let Some(prefix) = rest.get(..open) {
+            out.push_str(prefix);
+        }
+        let after_open = rest.get(open..).unwrap_or("");
+        let matched = vars.iter().find_map(|&(key, val)| {
+            if !key.is_empty() && key.starts_with('{') {
+                after_open.strip_prefix(key).map(|tail| (val, tail))
+            } else {
+                None
+            }
+        });
+        if let Some((val, tail)) = matched {
+            out.push_str(val);
+            rest = tail;
+        } else {
+            out.push('{');
+            rest = after_open.strip_prefix('{').unwrap_or("");
+        }
+    }
+    out.push_str(rest);
     out
 }

@@ -80,6 +80,12 @@ impl TermonetError {
         }
     }
 
+    /// Returns a zero-allocation display adapter formatted with the active process language.
+    #[must_use]
+    pub fn display_current(&self) -> LocalizedTermonetError<'_> {
+        self.display_with(crate::i18n::current())
+    }
+
     /// Formats this error with the category prefix localized for `lang`.
     #[must_use]
     pub fn localized(&self, lang: crate::config::Language) -> String {

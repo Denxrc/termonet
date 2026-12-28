@@ -207,7 +207,7 @@ impl AppState {
                         .map(|(_, p)| p.clone())
                         .ok_or_else(|| {
                             crate::error::TermonetError::WallpaperNotFound(
-                                "No active wallpaper detected".into(),
+                                t.tui.wallpaper_error_no_active.to_string(),
                             )
                         })?
                 } else {
@@ -217,7 +217,7 @@ impl AppState {
                         .resolve_primary(self.config.primary_monitor.as_deref())
                         .ok_or_else(|| {
                             crate::error::TermonetError::WallpaperNotFound(
-                                "No active wallpaper detected".into(),
+                                t.tui.wallpaper_error_no_active.to_string(),
                             )
                         })?
                 }
@@ -249,7 +249,7 @@ impl AppState {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
                     crate::error::TermonetError::WallpaperNotFound(
-                        "No manual wallpaper path configured".into(),
+                        t.tui.wallpaper_error_no_manual_path.to_string(),
                     )
                 })?;
             let candidate = crate::config::paths::AppPaths::resolve_user_path(raw);

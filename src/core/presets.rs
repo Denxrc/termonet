@@ -211,7 +211,7 @@ pub fn list_presets_from(presets_dir: Option<&Path>) -> (Vec<PresetInfo>, Vec<St
                         crate::i18n::current().err.core.preset_warn_skip,
                         &[
                             ("{path}", &path.display().to_string()),
-                            ("{err}", &err.to_string()),
+                            ("{err}", &err.display_current().to_string()),
                         ],
                     ));
                     continue;
@@ -223,7 +223,7 @@ pub fn list_presets_from(presets_dir: Option<&Path>) -> (Vec<PresetInfo>, Vec<St
                     crate::i18n::current().err.core.preset_warn_skip,
                     &[
                         ("{path}", &path.display().to_string()),
-                        ("{err}", &err.to_string()),
+                        ("{err}", &err.display_current().to_string()),
                     ],
                 ));
             }
@@ -269,7 +269,7 @@ pub fn list_resolved_presets_from(
                     crate::i18n::current().err.core.preset_warn_skip,
                     &[
                         ("{path}", &path.display().to_string()),
-                        ("{err}", &err.to_string()),
+                        ("{err}", &err.display_current().to_string()),
                     ],
                 ));
             }
@@ -362,7 +362,7 @@ fn collect_local_preset_candidates(
                     crate::i18n::current().err.core.preset_warn_skip,
                     &[
                         ("{path}", &path.display().to_string()),
-                        ("{err}", &err.to_string()),
+                        ("{err}", &err.display_current().to_string()),
                     ],
                 ));
                 continue;
@@ -602,7 +602,10 @@ fn parse_local_preset_file(expected_id: &str, path: &Path) -> Result<ParsedLocal
     let seed = RgbColor::from_hex(&parsed.seed).map_err(|err| {
         TermonetError::Config(crate::i18n::render_tpl(
             ce.preset_invalid_seed,
-            &[("{path}", &path_str), ("{err}", &err.to_string())],
+            &[
+                ("{path}", &path_str),
+                ("{err}", &err.display_current().to_string()),
+            ],
         ))
     })?;
 
@@ -647,7 +650,7 @@ fn validate_hex_override(
                     ("{section}", section),
                     ("{field}", field),
                     ("{path}", &path.display().to_string()),
-                    ("{err}", &err.to_string()),
+                    ("{err}", &err.display_current().to_string()),
                 ],
             ))
         })?;
@@ -818,7 +821,7 @@ fn apply_hex_override(
                     ("{section}", section),
                     ("{field}", field),
                     ("{path}", &path.display().to_string()),
-                    ("{err}", &err.to_string()),
+                    ("{err}", &err.display_current().to_string()),
                 ],
             ))
         })?;

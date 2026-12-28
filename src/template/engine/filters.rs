@@ -57,7 +57,7 @@ fn parse_hex_attr(
     });
     if is_valid && let Some(s) = raw {
         return RgbColor::from_hex(s)
-            .map_err(|e| Error::new(ErrorKind::InvalidOperation, e.to_string()));
+            .map_err(|e| Error::new(ErrorKind::InvalidOperation, e.display_current().to_string()));
     }
     let val_str = val.to_string();
     Err(invalid_op(
@@ -77,7 +77,7 @@ fn extract_rgb(val: &Value) -> std::result::Result<RgbColor, Error> {
 
     if let Some(s) = val.as_str() {
         return RgbColor::from_hex(s)
-            .map_err(|e| Error::new(ErrorKind::InvalidOperation, e.to_string()));
+            .map_err(|e| Error::new(ErrorKind::InvalidOperation, e.display_current().to_string()));
     }
 
     if val.kind() == ValueKind::Map {
@@ -278,7 +278,7 @@ pub(super) fn register_filters(env: &mut Environment<'static>) {
             let c = extract_rgb(val)?;
             let alpha = single_optional_arg(args, "hex_alpha")?;
             let a = parse_alpha_byte(alpha, "hex_alpha")?;
-            Ok(format!("#{}{a:02x}", c.to_hex_stripped()))
+            Ok(format!("#{:02x}{:02x}{:02x}{a:02x}", c.r, c.g, c.b))
         },
     );
 
@@ -289,7 +289,7 @@ pub(super) fn register_filters(env: &mut Environment<'static>) {
             let c = extract_rgb(val)?;
             let alpha = single_optional_arg(args, "argb")?;
             let a = parse_alpha_byte(alpha, "argb")?;
-            Ok(format!("#{a:02x}{}", c.to_hex_stripped()))
+            Ok(format!("#{a:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b))
         },
     );
 
@@ -297,7 +297,8 @@ pub(super) fn register_filters(env: &mut Environment<'static>) {
     env.add_filter(
         "hypr_rgb",
         |val: &Value| -> std::result::Result<String, Error> {
-            Ok(format!("rgb({})", extract_rgb(val)?.to_hex_stripped()))
+            let c = extract_rgb(val)?;
+            Ok(format!("rgb({:02x}{:02x}{:02x})", c.r, c.g, c.b))
         },
     );
 
@@ -308,7 +309,7 @@ pub(super) fn register_filters(env: &mut Environment<'static>) {
             let c = extract_rgb(val)?;
             let alpha = single_optional_arg(args, "hypr_rgba")?;
             let a = parse_alpha_byte(alpha, "hypr_rgba")?;
-            Ok(format!("rgba({}{a:02x})", c.to_hex_stripped()))
+            Ok(format!("rgba({:02x}{:02x}{:02x}{a:02x})", c.r, c.g, c.b))
         },
     );
 
