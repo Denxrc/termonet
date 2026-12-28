@@ -20,14 +20,17 @@ fn parse_section_header(line: &str) -> Option<&str> {
 }
 
 fn validate_ini_key_and_value(key: &str, val: &str) -> Result<()> {
+    let te = &crate::i18n::current().err.template;
     if key.trim().is_empty() || key.contains('=') || key.contains('\r') || key.contains('\n') {
-        return Err(TermonetError::Config(format!(
-            "Invalid INI key '{key}': must be non-empty and cannot contain '=', '\\r', or '\\n'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.ini_invalid_key,
+            &[("{key}", key)],
         )));
     }
     if val.contains('\r') || val.contains('\n') {
-        return Err(TermonetError::Config(format!(
-            "INI value for key '{key}' cannot contain newline characters"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.ini_value_newline,
+            &[("{key}", key)],
         )));
     }
     Ok(())
@@ -39,22 +42,24 @@ fn render_ini_scalar(
     engine: &TemplateEngine,
     ctx: &minijinja::Value,
 ) -> Result<String> {
+    let te = &crate::i18n::current().err.template;
     match val {
         toml::Value::String(s) => engine.render_string_with_context(s, ctx),
         toml::Value::Integer(i) => Ok(i.to_string()),
         toml::Value::Float(f) => {
             if !f.is_finite() {
-                return Err(TermonetError::Config(format!(
-                    "INI value for key '{key}' must be a finite number"
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    te.ini_value_non_finite,
+                    &[("{key}", key)],
                 )));
             }
             Ok(f.to_string())
         }
         toml::Value::Boolean(b) => Ok(b.to_string()),
         toml::Value::Datetime(dt) => Ok(dt.to_string()),
-        toml::Value::Array(_) | toml::Value::Table(_) => Err(TermonetError::Config(format!(
-            "INI key '{key}' cannot hold a nested table or array"
-        ))),
+        toml::Value::Array(_) | toml::Value::Table(_) => Err(TermonetError::Config(
+            crate::i18n::render_tpl(te.ini_nested_value, &[("{key}", key)]),
+        )),
     }
 }
 
@@ -75,8 +80,9 @@ pub(super) fn patch_ini_content<'a>(
                 || sec.contains('[')
                 || sec.contains(']')
             {
-                return Err(TermonetError::Config(format!(
-                    "Invalid INI section name '{sec}'"
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current().err.template.ini_invalid_section,
+                    &[("{sec}", sec)],
                 )));
             }
             Some(sec.trim())

@@ -14,4 +14,5 @@ pub const ERROR_RU: ErrorStrings = ErrorStrings {
     prefix_registry: "Ошибка реестра",
     filters: super::filters::RU,
     cli: super::cli::RU,
+    template: super::template::RU,
 };

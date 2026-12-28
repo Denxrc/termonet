@@ -1819,3 +1819,71 @@ fn test_classify_reload_cmd_unwraps_linux_command_wrappers() {
         );
     }
 }
+
+#[test]
+fn test_template_rule_and_safety_errors_localize_in_ru_and_en() {
+    let empty_name_toml = r#"
+version = 1
+name = "   "
+template = "a.tmpl"
+output_path = "~/.config/a/colors.conf"
+"#;
+
+    crate::i18n::with_language(crate::config::Language::Ru, || {
+        let name_err =
+            ProgramRule::from_toml(empty_name_toml).expect_err("Expected empty rule name error");
+        assert!(
+            name_err.to_string().contains("не может быть пустым"),
+            "Expected Russian empty name error, got: {name_err}"
+        );
+
+        let marker_err = inject_import_cow(
+            "# >>> termonet colors >>>\ninclude old.conf\n",
+            "include new.conf",
+            ImportPosition::Bottom,
+            CommentStyle::Hash,
+        )
+        .expect_err("Expected unclosed marker error");
+        assert!(
+            marker_err.to_string().contains("без закрывающего маркера"),
+            "Expected Russian unclosed marker error, got: {marker_err}"
+        );
+
+        let json_err = patch_json::patch_jsonc_content("[1, 2, 3]", &serde_json::Map::new())
+            .expect_err("Expected non-object JSON root error");
+        assert!(
+            json_err.to_string().contains("должен быть объектом"),
+            "Expected Russian JSON root error, got: {json_err}"
+        );
+    });
+
+    crate::i18n::with_language(crate::config::Language::En, || {
+        let name_err =
+            ProgramRule::from_toml(empty_name_toml).expect_err("Expected empty rule name error");
+        assert!(
+            name_err.to_string().contains("must not be empty"),
+            "Expected English empty name error, got: {name_err}"
+        );
+
+        let marker_err = inject_import_cow(
+            "# >>> termonet colors >>>\ninclude old.conf\n",
+            "include new.conf",
+            ImportPosition::Bottom,
+            CommentStyle::Hash,
+        )
+        .expect_err("Expected unclosed marker error");
+        assert!(
+            marker_err
+                .to_string()
+                .contains("without matching closing marker"),
+            "Expected English unclosed marker error, got: {marker_err}"
+        );
+
+        let json_err = patch_json::patch_jsonc_content("[1, 2, 3]", &serde_json::Map::new())
+            .expect_err("Expected non-object JSON root error");
+        assert!(
+            json_err.to_string().contains("must be a JSON object"),
+            "Expected English JSON root error, got: {json_err}"
+        );
+    });
+}

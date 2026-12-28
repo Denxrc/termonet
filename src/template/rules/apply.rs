@@ -32,9 +32,9 @@ fn inject_target_import(
     let (target_existed, original_content) = match fs::symlink_metadata(target_path) {
         Ok(meta) => {
             if meta.is_dir() || fs::metadata(target_path).is_ok_and(|m| m.is_dir()) {
-                return Err(TermonetError::Config(format!(
-                    "Cannot inject import: destination {} is a directory",
-                    target_path.display()
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current().err.template.inject_dest_is_dir,
+                    &[("{path}", &target_path.display().to_string())],
                 )));
             }
             ensure_master_backup(target_path, create_backups)?;
@@ -76,10 +76,13 @@ fn render_file_target(
             engine.render_string_with_context(&tpl_src, ctx)
         }
         (None, Some(inline)) => engine.render_string_with_context(inline, ctx),
-        _ => Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' [[files]] entry for {} must specify either 'template' or 'content'",
-            file.output_path.display()
-        ))),
+        _ => {
+            let scope = format!("[[files]] ({})", file.output_path.display());
+            Err(TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.template.rule_need_tpl_or_content,
+                &[("{rule}", rule_name), ("{scope}", &scope)],
+            )))
+        }
     }
 }
 
@@ -178,9 +181,9 @@ impl ProgramRule {
                 WriteMode::CreateIfMissing => match fs::symlink_metadata(&dest) {
                     Ok(meta) => {
                         if meta.is_dir() || fs::metadata(&dest).is_ok_and(|m| m.is_dir()) {
-                            return Err(TermonetError::Config(format!(
-                                "Cannot write file: destination {} is a directory",
-                                dest.display()
+                            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                                crate::i18n::current().err.template.dest_is_dir,
+                                &[("{path}", &dest.display().to_string())],
                             )));
                         }
                         false
@@ -239,9 +242,9 @@ impl ProgramRule {
             let (existed, original) = match fs::symlink_metadata(&dest) {
                 Ok(meta) => {
                     if meta.is_dir() || fs::metadata(&dest).is_ok_and(|m| m.is_dir()) {
-                        return Err(TermonetError::Config(format!(
-                            "Cannot patch file: destination {} is a directory",
-                            dest.display()
+                        return Err(TermonetError::Config(crate::i18n::render_tpl(
+                            crate::i18n::current().err.template.patch_dest_is_dir,
+                            &[("{path}", &dest.display().to_string())],
                         )));
                     }
                     (true, fs::read_to_string(&dest)?)

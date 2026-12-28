@@ -95,10 +95,12 @@ impl TemplateEngine {
     /// # Errors
     /// Returns `TermonetError::Template` if template parsing fails.
     pub fn validate_syntax(&self, template_source: &str) -> Result<()> {
-        let guard = self
-            .cache
-            .read()
-            .map_err(|e| TermonetError::Template(format!("Template cache lock poisoned: {e}")))?;
+        let guard = self.cache.read().map_err(|e| {
+            TermonetError::Template(crate::i18n::render_tpl(
+                crate::i18n::current().err.template.cache_lock_poisoned,
+                &[("{err}", &e.to_string())],
+            ))
+        })?;
         let _ = guard
             .env
             .template_from_str(template_source)
@@ -123,10 +125,12 @@ impl TemplateEngine {
         }
 
         // Cache miss: compile and store template under write lock
-        let mut write_guard = self
-            .cache
-            .write()
-            .map_err(|e| TermonetError::Template(format!("Template cache lock poisoned: {e}")))?;
+        let mut write_guard = self.cache.write().map_err(|e| {
+            TermonetError::Template(crate::i18n::render_tpl(
+                crate::i18n::current().err.template.cache_lock_poisoned,
+                &[("{err}", &e.to_string())],
+            ))
+        })?;
         if let Some(tmpl) = write_guard.find_compiled(source_hash, template_source) {
             return tmpl
                 .render(ctx)

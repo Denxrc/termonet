@@ -42,9 +42,9 @@ fn ensure_parent_dir_exists(path: &Path) -> Result<()> {
 
 fn backup_path_with_suffix(path: &Path, suffix: &str) -> Result<PathBuf> {
     let file_name = path.file_name().ok_or_else(|| {
-        TermonetError::Config(format!(
-            "Cannot build backup path: {} has no file name",
-            path.display()
+        TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current().err.template.backup_no_filename,
+            &[("{path}", &path.display().to_string())],
         ))
     })?;
     let mut os_name = file_name.to_os_string();
@@ -59,10 +59,12 @@ fn resolve_destination(dest: &Path) -> Result<PathBuf> {
         Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(dest).map_err(|e| {
             TermonetError::Io(std::io::Error::new(
                 e.kind(),
-                format!(
-                    "Refusing to overwrite broken symlink {}: {}",
-                    dest.display(),
-                    e
+                crate::i18n::render_tpl(
+                    crate::i18n::current().err.template.broken_symlink,
+                    &[
+                        ("{path}", &dest.display().to_string()),
+                        ("{err}", &e.to_string()),
+                    ],
                 ),
             ))
         }),
@@ -80,18 +82,18 @@ pub fn atomic_write_bytes<P: AsRef<Path>>(
     let resolved_dest = resolve_destination(path.as_ref())?;
     let dest = resolved_dest.as_path();
     if fs::symlink_metadata(dest).is_ok_and(|m| m.is_dir()) {
-        return Err(TermonetError::Config(format!(
-            "Cannot write file: destination {} is a directory",
-            dest.display()
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current().err.template.dest_is_dir,
+            &[("{path}", &dest.display().to_string())],
         )));
     }
 
     ensure_parent_dir_exists(dest)?;
 
     let file_name = dest.file_name().ok_or_else(|| {
-        TermonetError::Config(format!(
-            "Cannot write file: destination {} has no file name",
-            dest.display()
+        TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current().err.template.dest_no_filename,
+            &[("{path}", &dest.display().to_string())],
         ))
     })?;
 
@@ -163,9 +165,9 @@ fn atomic_create_new_bytes(dest: &Path, content: &[u8], mode_override: Option<u3
     ensure_parent_dir_exists(dest)?;
 
     let file_name = dest.file_name().ok_or_else(|| {
-        TermonetError::Config(format!(
-            "Cannot write file: destination {} has no file name",
-            dest.display()
+        TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current().err.template.dest_no_filename,
+            &[("{path}", &dest.display().to_string())],
         ))
     })?;
 
@@ -332,10 +334,12 @@ pub(crate) fn acquire_advisory_lock_with_timeout(
                 if start.elapsed() >= timeout {
                     return Err(io::Error::new(
                         ErrorKind::TimedOut,
-                        format!(
-                            "Timed out after {:?} waiting for lock file {}",
-                            timeout,
-                            lock_path.display()
+                        crate::i18n::render_tpl(
+                            crate::i18n::current().err.template.lock_timeout,
+                            &[
+                                ("{timeout}", &format!("{timeout:?}")),
+                                ("{path}", &lock_path.display().to_string()),
+                            ],
                         ),
                     ));
                 }
@@ -356,9 +360,9 @@ pub fn safe_write<P: AsRef<Path>>(path: P, content: &str, create_backup: bool) -
     match fs::metadata(&effective_dest) {
         Ok(meta) => {
             if meta.is_dir() {
-                return Err(TermonetError::Config(format!(
-                    "Cannot write file: destination {} is a directory",
-                    effective_dest.display()
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current().err.template.dest_is_dir,
+                    &[("{path}", &effective_dest.display().to_string())],
                 )));
             }
             if meta.len() == content.len() as u64

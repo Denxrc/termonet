@@ -88,9 +88,10 @@ pub(super) fn render_and_patch_marker_block<'a>(
         }
         (None, Some(inline)) => engine.render_string_with_context(inline, ctx)?,
         _ => {
-            return Err(TermonetError::Config(format!(
-                "Rule '{rule_id}' marker_block patch for {} must specify either 'template' or 'content'",
-                dest.display()
+            let scope = format!("marker_block ({})", dest.display());
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.template.rule_need_tpl_or_content,
+                &[("{rule}", rule_id), ("{scope}", &scope)],
             )));
         }
     };

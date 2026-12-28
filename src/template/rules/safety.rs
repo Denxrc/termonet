@@ -88,10 +88,12 @@ fn resolve_canonical_destination(path: &Path) -> Result<PathBuf> {
                                 resolved = fs::canonicalize(&resolved).map_err(|e| {
                                     TermonetError::Io(std::io::Error::new(
                                         e.kind(),
-                                        format!(
-                                            "Cannot resolve destination {}: {}",
-                                            path.display(),
-                                            e
+                                        crate::i18n::render_tpl(
+                                            crate::i18n::current().err.template.safety_resolve_dest,
+                                            &[
+                                                ("{path}", &path.display().to_string()),
+                                                ("{err}", &e.to_string()),
+                                            ],
                                         ),
                                     ))
                                 })?;
@@ -114,10 +116,12 @@ fn resolve_canonical_destination(path: &Path) -> Result<PathBuf> {
                                 resolved = fs::canonicalize(&resolved).map_err(|e| {
                                     TermonetError::Io(std::io::Error::new(
                                         e.kind(),
-                                        format!(
-                                            "Cannot resolve destination {}: {}",
-                                            path.display(),
-                                            e
+                                        crate::i18n::render_tpl(
+                                            crate::i18n::current().err.template.safety_resolve_dest,
+                                            &[
+                                                ("{path}", &path.display().to_string()),
+                                                ("{err}", &e.to_string()),
+                                            ],
                                         ),
                                     ))
                                 })?;
@@ -166,7 +170,11 @@ impl PathSafetyContext {
     pub fn resolve_with_templates_dir(templates_dir: Option<&Path>) -> Result<Self> {
         let home = AppPaths::home_dir().ok_or_else(|| {
             TermonetError::Config(
-                "Unable to determine user home directory for path validation".into(),
+                crate::i18n::current()
+                    .err
+                    .template
+                    .safety_no_home_dir
+                    .to_string(),
             )
         })?;
         let canon_home = fs::canonicalize(&home).unwrap_or(home);
@@ -189,18 +197,20 @@ impl PathSafetyContext {
 
         if let Ok(rel) = resolved.strip_prefix(&self.canon_home) {
             if rel.as_os_str().is_empty() {
-                return Err(TermonetError::Config(format!(
-                    "Refusing to overwrite user home directory: {}",
-                    path.display()
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current().err.template.safety_refuse_home_dir,
+                    &[("{path}", &path.display().to_string())],
                 )));
             }
             for forbidden in FORBIDDEN_HOME_SUBPATHS {
                 let forbidden_path = Path::new(forbidden);
                 if rel == forbidden_path || rel.starts_with(forbidden_path) {
-                    return Err(TermonetError::Config(format!(
-                        "Refusing to write to protected path {}: matches forbidden location '~/{}'",
-                        path.display(),
-                        forbidden
+                    return Err(TermonetError::Config(crate::i18n::render_tpl(
+                        crate::i18n::current().err.template.safety_refuse_protected,
+                        &[
+                            ("{path}", &path.display().to_string()),
+                            ("{forbidden}", forbidden),
+                        ],
                     )));
                 }
             }
@@ -212,10 +222,15 @@ impl PathSafetyContext {
             return Ok(());
         }
 
-        Err(TermonetError::Config(format!(
-            "Refusing to write path outside user home directory: {} (resolved to {})",
-            path.display(),
-            resolved.display()
+        Err(TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current()
+                .err
+                .template
+                .safety_refuse_outside_home,
+            &[
+                ("{path}", &path.display().to_string()),
+                ("{resolved}", &resolved.display().to_string()),
+            ],
         )))
     }
 }

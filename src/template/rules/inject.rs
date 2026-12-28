@@ -46,8 +46,9 @@ pub(super) fn replace_marker_block_in_place<'a>(
         return Ok(None);
     };
     let Some(end_rel_idx) = content[begin_idx..].find(end_marker) else {
-        return Err(TermonetError::Template(format!(
-            "Found opening marker '{begin_marker}' without matching closing marker '{end_marker}'"
+        return Err(TermonetError::Template(crate::i18n::render_tpl(
+            crate::i18n::current().err.template.unclosed_marker,
+            &[("{begin}", begin_marker), ("{end}", end_marker)],
         )));
     };
     let end_idx = begin_idx + end_rel_idx + end_marker.len();

@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::config::AppPaths;
 use crate::error::{Result, TermonetError};
+use crate::i18n::render_tpl;
 
 use super::ProgramRule;
 use super::safety::sanitize_rule_id;
@@ -18,18 +19,21 @@ pub(crate) fn resolve_named_template_path_with_canon(
     templates_dir: &Path,
     precomputed_canon_dir: Option<&Path>,
 ) -> Result<PathBuf> {
+    let te = &crate::i18n::current().err.template;
     let rel = Path::new(template_name);
     if template_name.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
-        return Err(TermonetError::Template(format!(
-            "Unsafe template path '{template_name}' in rule '{rule_id}': must be a relative path without '..' or root prefix"
+        return Err(TermonetError::Template(render_tpl(
+            te.unsafe_template_path,
+            &[("{tpl}", template_name), ("{rule}", rule_id)],
         )));
     }
 
     let file_path = templates_dir.join(rel);
     let meta = fs::symlink_metadata(&file_path).map_err(|e| {
         if e.kind() == ErrorKind::NotFound {
-            TermonetError::Template(format!(
-                "Template file '{template_name}' not found on disk (try reinstalling via 'termonet --install {rule_id}')"
+            TermonetError::Template(render_tpl(
+                te.template_not_found,
+                &[("{tpl}", template_name), ("{rule}", rule_id)],
             ))
         } else {
             TermonetError::Io(e)
@@ -37,14 +41,15 @@ pub(crate) fn resolve_named_template_path_with_canon(
     })?;
 
     if meta.file_type().is_symlink() {
-        return Err(TermonetError::Template(format!(
-            "Refusing symlink template '{template_name}' in rule '{rule_id}'"
+        return Err(TermonetError::Template(render_tpl(
+            te.symlink_template_refused,
+            &[("{tpl}", template_name), ("{rule}", rule_id)],
         )));
     }
     if !meta.is_file() {
-        return Err(TermonetError::Template(format!(
-            "Template path '{}' is not a regular file",
-            file_path.display()
+        return Err(TermonetError::Template(render_tpl(
+            te.template_not_regular_file,
+            &[("{path}", &file_path.display().to_string())],
         )));
     }
 
@@ -58,8 +63,9 @@ pub(crate) fn resolve_named_template_path_with_canon(
     };
     let canon_file = fs::canonicalize(&file_path)?;
     if !canon_file.starts_with(canon_dir) {
-        return Err(TermonetError::Template(format!(
-            "Template path '{template_name}' escapes templates directory"
+        return Err(TermonetError::Template(render_tpl(
+            te.template_escapes_dir,
+            &[("{tpl}", template_name)],
         )));
     }
 
@@ -74,8 +80,9 @@ pub(crate) fn load_named_template_content_with_canon(
     precomputed_canon_dir: Option<&Path>,
 ) -> Result<String> {
     let Some(dir) = templates_dir else {
-        return Err(TermonetError::Template(format!(
-            "Template file '{template_name}' not found on disk (try reinstalling via 'termonet --install {rule_id}')"
+        return Err(TermonetError::Template(render_tpl(
+            crate::i18n::current().err.template.template_not_found,
+            &[("{tpl}", template_name), ("{rule}", rule_id)],
         )));
     };
     let file_path =
@@ -123,10 +130,12 @@ impl ProgramRule {
                                     paths.push(p);
                                 }
                             }
-                            Err(e) => warnings.push(format!(
-                                "Failed to inspect entry in {}: {}",
-                                rules_dir.display(),
-                                e
+                            Err(e) => warnings.push(render_tpl(
+                                crate::i18n::current().err.template.warn_inspect_entry,
+                                &[
+                                    ("{dir}", &rules_dir.display().to_string()),
+                                    ("{err}", &e.to_string()),
+                                ],
                             )),
                         }
                     }
@@ -146,33 +155,41 @@ impl ProgramRule {
                                     }
                                     let key = user_rule.effective_id();
                                     if rules_map.contains_key(&key) {
-                                        warnings.push(format!(
-                                            "Rule ID collision for '{}' from {}: overriding earlier rule",
-                                            key,
-                                            path.display()
+                                        warnings.push(render_tpl(
+                                            crate::i18n::current().err.template.warn_rule_collision,
+                                            &[
+                                                ("{id}", &key),
+                                                ("{path}", &path.display().to_string()),
+                                            ],
                                         ));
                                     }
                                     rules_map.insert(key, user_rule);
                                 }
-                                Err(e) => warnings.push(format!(
-                                    "Failed to parse rule {}: {}",
-                                    path.display(),
-                                    e
+                                Err(e) => warnings.push(render_tpl(
+                                    crate::i18n::current().err.template.warn_parse_rule,
+                                    &[
+                                        ("{path}", &path.display().to_string()),
+                                        ("{err}", &e.to_string()),
+                                    ],
                                 )),
                             },
-                            Err(e) => warnings.push(format!(
-                                "Failed to read rule {}: {}",
-                                path.display(),
-                                e
+                            Err(e) => warnings.push(render_tpl(
+                                crate::i18n::current().err.template.warn_read_rule,
+                                &[
+                                    ("{path}", &path.display().to_string()),
+                                    ("{err}", &e.to_string()),
+                                ],
                             )),
                         }
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => warnings.push(format!(
-                    "Failed to read rules directory {}: {}",
-                    rules_dir.display(),
-                    e
+                Err(e) => warnings.push(render_tpl(
+                    crate::i18n::current().err.template.warn_read_rules_dir,
+                    &[
+                        ("{dir}", &rules_dir.display().to_string()),
+                        ("{err}", &e.to_string()),
+                    ],
                 )),
             }
         }

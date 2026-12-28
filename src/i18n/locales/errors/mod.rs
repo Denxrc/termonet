@@ -4,9 +4,11 @@ pub mod cli;
 mod en;
 pub mod filters;
 mod ru;
+pub mod template;
 
 pub use cli::CliErrorStrings;
 pub use filters::FilterErrorStrings;
+pub use template::TemplateErrorStrings;
 
 pub use en::ERROR_EN;
 pub use ru::ERROR_RU;
@@ -24,6 +26,7 @@ pub struct ErrorStrings {
     pub prefix_registry: &'static str,
     pub filters: FilterErrorStrings,
     pub cli: CliErrorStrings,
+    pub template: TemplateErrorStrings,
 }
 
 impl ErrorStrings {
@@ -44,6 +47,7 @@ impl ErrorStrings {
         ];
         out.extend(self.filters.entries());
         out.extend(self.cli.entries());
+        out.extend(self.template.entries());
         out
     }
 }

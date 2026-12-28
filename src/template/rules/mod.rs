@@ -370,25 +370,41 @@ fn validate_template_or_content(
     template: Option<&str>,
     content: Option<&str>,
 ) -> Result<()> {
+    let te = &crate::i18n::current().err.template;
     match (template, content) {
-        (Some(_), Some(_)) => Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} cannot specify both 'template' and 'content'"
+        (Some(_), Some(_)) => Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_both_tpl_and_content,
+            &[("{rule}", rule_name), ("{scope}", scope)],
         ))),
-        (None, None) => Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} must specify either 'template' or 'content'"
+        (None, None) => Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_need_tpl_or_content,
+            &[("{rule}", rule_name), ("{scope}", scope)],
         ))),
-        (Some(tpl), None) if tpl.trim().is_empty() => Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} has empty 'template'"
-        ))),
+        (Some(tpl), None) if tpl.trim().is_empty() => {
+            Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_empty_field,
+                &[
+                    ("{rule}", rule_name),
+                    ("{scope}", scope),
+                    ("{field}", "template"),
+                ],
+            )))
+        }
         _ => Ok(()),
     }
 }
 
 fn validate_file_target(rule_name: &str, idx: usize, file: &RuleFileTarget) -> Result<()> {
+    let te = &crate::i18n::current().err.template;
     let scope = format!("[[files]][{idx}]");
     if file.output_path.to_string_lossy().trim().is_empty() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} must specify a non-empty 'output_path'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_non_empty_field,
+            &[
+                ("{rule}", rule_name),
+                ("{scope}", &scope),
+                ("{field}", "output_path"),
+            ],
         )));
     }
     validate_template_or_content(
@@ -401,20 +417,31 @@ fn validate_file_target(rule_name: &str, idx: usize, file: &RuleFileTarget) -> R
     match (&file.target_config, &file.import_line) {
         (Some(target), Some(import_line)) => {
             if target.to_string_lossy().trim().is_empty() {
-                return Err(TermonetError::Config(format!(
-                    "Rule '{rule_name}' {scope} has empty 'target_config'"
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    te.rule_empty_field,
+                    &[
+                        ("{rule}", rule_name),
+                        ("{scope}", &scope),
+                        ("{field}", "target_config"),
+                    ],
                 )));
             }
             if import_line.trim().is_empty() {
-                return Err(TermonetError::Config(format!(
-                    "Rule '{rule_name}' {scope} has empty 'import_line'"
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    te.rule_empty_field,
+                    &[
+                        ("{rule}", rule_name),
+                        ("{scope}", &scope),
+                        ("{field}", "import_line"),
+                    ],
                 )));
             }
         }
         (None, None) => {}
         _ => {
-            return Err(TermonetError::Config(format!(
-                "Rule '{rule_name}' {scope} must specify both 'target_config' and 'import_line' or neither"
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_target_import_pair,
+                &[("{rule}", rule_name), ("{scope}", &scope)],
             )));
         }
     }
@@ -423,18 +450,25 @@ fn validate_file_target(rule_name: &str, idx: usize, file: &RuleFileTarget) -> R
 }
 
 fn validate_patch(rule_name: &str, idx: usize, patch: &RulePatch) -> Result<()> {
+    let te = &crate::i18n::current().err.template;
     let scope = format!("[[patches]][{idx}]");
     if patch.path.to_string_lossy().trim().is_empty() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} must specify a non-empty 'path'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_non_empty_field,
+            &[
+                ("{rule}", rule_name),
+                ("{scope}", &scope),
+                ("{field}", "path"),
+            ],
         )));
     }
 
     if let Some(ref marker_id) = patch.marker_id
         && !is_valid_marker_id(marker_id)
     {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} has invalid 'marker_id': must match ^[a-zA-Z0-9 _-]{{1,48}}$ and not be blank"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_invalid_marker_id,
+            &[("{rule}", rule_name), ("{scope}", &scope)],
         )));
     }
 
@@ -446,19 +480,28 @@ fn validate_patch(rule_name: &str, idx: usize, patch: &RulePatch) -> Result<()> 
 }
 
 fn validate_ini_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result<()> {
+    let te = &crate::i18n::current().err.template;
     if patch.marker_id.is_some() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (ini) cannot specify 'marker_id'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_forbids_field,
+            &[
+                ("{rule}", rule_name),
+                ("{scope}", scope),
+                ("{fmt}", "ini"),
+                ("{field}", "marker_id"),
+            ],
         )));
     }
     if patch.set.is_empty() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (ini) must specify a non-empty 'set' table"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_empty_set,
+            &[("{rule}", rule_name), ("{scope}", scope), ("{fmt}", "ini")],
         )));
     }
     if patch.template.is_some() || patch.content.is_some() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (ini) cannot specify 'template' or 'content'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_forbids_tpl_content,
+            &[("{rule}", rule_name), ("{scope}", scope), ("{fmt}", "ini")],
         )));
     }
     if let Some(ref section) = patch.section
@@ -468,19 +511,32 @@ fn validate_ini_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result
             || section.contains('[')
             || section.contains(']'))
     {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (ini) has invalid 'section'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_invalid_section,
+            &[("{rule}", rule_name), ("{scope}", scope), ("{fmt}", "ini")],
         )));
     }
     for (key, val) in &patch.set {
         if key.trim().is_empty() || key.contains('=') || key.contains('\n') || key.contains('\r') {
-            return Err(TermonetError::Config(format!(
-                "Rule '{rule_name}' {scope} (ini) has invalid key '{key}'"
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_patch_invalid_key,
+                &[
+                    ("{rule}", rule_name),
+                    ("{scope}", scope),
+                    ("{fmt}", "ini"),
+                    ("{key}", key),
+                ],
             )));
         }
         if matches!(val, toml::Value::Table(_) | toml::Value::Array(_)) {
-            return Err(TermonetError::Config(format!(
-                "Rule '{rule_name}' {scope} (ini) key '{key}' cannot hold a nested table or array"
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_patch_nested_value,
+                &[
+                    ("{rule}", rule_name),
+                    ("{scope}", scope),
+                    ("{fmt}", "ini"),
+                    ("{key}", key),
+                ],
             )));
         }
     }
@@ -488,30 +544,46 @@ fn validate_ini_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result
 }
 
 fn validate_json_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result<()> {
+    let te = &crate::i18n::current().err.template;
     if patch.marker_id.is_some() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (json) cannot specify 'marker_id'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_forbids_field,
+            &[
+                ("{rule}", rule_name),
+                ("{scope}", scope),
+                ("{fmt}", "json"),
+                ("{field}", "marker_id"),
+            ],
         )));
     }
     if patch.section.is_some() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (json) cannot specify 'section'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_forbids_field,
+            &[
+                ("{rule}", rule_name),
+                ("{scope}", scope),
+                ("{fmt}", "json"),
+                ("{field}", "section"),
+            ],
         )));
     }
     if patch.template.is_some() || patch.content.is_some() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (json) cannot specify 'template' or 'content'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_forbids_tpl_content,
+            &[("{rule}", rule_name), ("{scope}", scope), ("{fmt}", "json")],
         )));
     }
     if patch.set.is_empty() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (json) must specify a non-empty 'set' table"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_empty_set,
+            &[("{rule}", rule_name), ("{scope}", scope), ("{fmt}", "json")],
         )));
     }
     for key in patch.set.keys() {
         if key.is_empty() {
-            return Err(TermonetError::Config(format!(
-                "Rule '{rule_name}' {scope} (json) contains an empty key in 'set'"
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_patch_empty_key,
+                &[("{rule}", rule_name), ("{scope}", scope), ("{fmt}", "json")],
             )));
         }
     }
@@ -519,14 +591,27 @@ fn validate_json_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Resul
 }
 
 fn validate_marker_patch(rule_name: &str, scope: &str, patch: &RulePatch) -> Result<()> {
+    let te = &crate::i18n::current().err.template;
     if !patch.set.is_empty() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (marker_block) cannot specify 'set'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_forbids_field,
+            &[
+                ("{rule}", rule_name),
+                ("{scope}", scope),
+                ("{fmt}", "marker_block"),
+                ("{field}", "set"),
+            ],
         )));
     }
     if patch.section.is_some() {
-        return Err(TermonetError::Config(format!(
-            "Rule '{rule_name}' {scope} (marker_block) cannot specify 'section'"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            te.rule_patch_forbids_field,
+            &[
+                ("{rule}", rule_name),
+                ("{scope}", scope),
+                ("{fmt}", "marker_block"),
+                ("{field}", "section"),
+            ],
         )));
     }
     validate_template_or_content(
@@ -553,55 +638,54 @@ impl ProgramRule {
 
     /// Validates rule schema invariants across primary target, `[[files]]`, and `[[patches]]`.
     pub fn validate(&self) -> Result<()> {
+        let te = &crate::i18n::current().err.template;
         if self.name.trim().is_empty() {
-            return Err(TermonetError::Config(
-                "Rule 'name' must not be empty".to_string(),
-            ));
+            return Err(TermonetError::Config(te.rule_name_empty.to_string()));
         }
 
         let has_template = !self.template.trim().is_empty();
         let has_output = !self.output_path.to_string_lossy().trim().is_empty();
         if has_template != has_output {
-            return Err(TermonetError::Config(format!(
-                "Rule '{}' must specify both 'template' and 'output_path', or omit both",
-                self.name
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_primary_pair,
+                &[("{rule}", &self.name)],
             )));
         }
 
         if !has_template && (self.target_config.is_some() || self.import_line.is_some()) {
-            return Err(TermonetError::Config(format!(
-                "Rule '{}' cannot specify top-level 'target_config' or 'import_line' without primary 'template' and 'output_path'",
-                self.name
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_toplevel_import_without_primary,
+                &[("{rule}", &self.name)],
             )));
         }
 
         if let Some(ref target) = self.target_config
             && target.to_string_lossy().trim().is_empty()
         {
-            return Err(TermonetError::Config(format!(
-                "Rule '{}' has empty top-level 'target_config'",
-                self.name
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_empty_toplevel_field,
+                &[("{rule}", &self.name), ("{field}", "target_config")],
             )));
         }
         if let Some(ref import_line) = self.import_line {
             if import_line.trim().is_empty() {
-                return Err(TermonetError::Config(format!(
-                    "Rule '{}' has empty top-level 'import_line'",
-                    self.name
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    te.rule_empty_toplevel_field,
+                    &[("{rule}", &self.name), ("{field}", "import_line")],
                 )));
             }
             if self.target_config.is_none() {
-                return Err(TermonetError::Config(format!(
-                    "Rule '{}' specifies 'import_line' without 'target_config'",
-                    self.name
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    te.rule_import_without_target,
+                    &[("{rule}", &self.name)],
                 )));
             }
         }
 
         if !has_template && self.files.is_empty() && self.patches.is_empty() {
-            return Err(TermonetError::Config(format!(
-                "Rule '{}' must define a primary target, at least one '[[files]]' entry, or at least one '[[patches]]' entry",
-                self.name
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                te.rule_no_targets,
+                &[("{rule}", &self.name)],
             )));
         }
 

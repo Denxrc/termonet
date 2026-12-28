@@ -45,7 +45,11 @@ fn scan_string_end(bytes: &[u8], start: usize) -> Result<usize> {
         }
     }
     Err(TermonetError::Config(
-        "Unterminated string literal in JSON/JSONC".to_string(),
+        crate::i18n::current()
+            .err
+            .template
+            .json_unterminated_string
+            .to_string(),
     ))
 }
 
@@ -58,7 +62,11 @@ fn scan_block_comment_end(bytes: &[u8], start: usize, limit: usize) -> Result<us
         pos += 1;
     }
     Err(TermonetError::Config(
-        "Unterminated block comment in JSONC".to_string(),
+        crate::i18n::current()
+            .err
+            .template
+            .json_unterminated_comment
+            .to_string(),
     ))
 }
 
@@ -155,12 +163,19 @@ pub(super) fn render_toml_value_to_json(
         toml::Value::Integer(i) => Ok(serde_json::Value::Number(serde_json::Number::from(*i))),
         toml::Value::Float(f) => {
             if !f.is_finite() {
-                return Err(TermonetError::Config(format!(
-                    "JSON value cannot be a non-finite float: {f}"
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current().err.template.json_non_finite_float,
+                    &[("{val}", &f.to_string())],
                 )));
             }
             let num = serde_json::Number::from_f64(*f).ok_or_else(|| {
-                TermonetError::Config(format!("JSON value cannot represent float: {f}"))
+                TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current()
+                        .err
+                        .template
+                        .json_unrepresentable_float,
+                    &[("{val}", &f.to_string())],
+                ))
             })?;
             Ok(serde_json::Value::Number(num))
         }
@@ -209,7 +224,11 @@ fn scan_compound_end(bytes: &[u8], start: usize, limit: usize) -> Result<usize> 
             b'}' | b']' => {
                 if depth == 0 {
                     return Err(TermonetError::Config(
-                        "Unexpected closing delimiter in JSON/JSONC".to_string(),
+                        crate::i18n::current()
+                            .err
+                            .template
+                            .json_unexpected_closing
+                            .to_string(),
                     ));
                 }
                 depth -= 1;
@@ -225,14 +244,22 @@ fn scan_compound_end(bytes: &[u8], start: usize, limit: usize) -> Result<usize> 
     }
 
     Err(TermonetError::Config(
-        "Unterminated object or array in JSON/JSONC".to_string(),
+        crate::i18n::current()
+            .err
+            .template
+            .json_unterminated_container
+            .to_string(),
     ))
 }
 
 fn scan_value_end(bytes: &[u8], start: usize, limit: usize) -> Result<usize> {
     if start >= limit {
         return Err(TermonetError::Config(
-            "Unexpected end of JSON/JSONC value".to_string(),
+            crate::i18n::current()
+                .err
+                .template
+                .json_unexpected_eof
+                .to_string(),
         ));
     }
     if bytes[start] == b'"' {
@@ -269,18 +296,27 @@ fn scan_object_members(src: &str, obj_start: usize, obj_end: usize) -> Result<Ob
     while pos < obj_end {
         if bytes[pos] != b'"' {
             return Err(TermonetError::Config(
-                "Expected string key inside JSON/JSONC object".to_string(),
+                crate::i18n::current()
+                    .err
+                    .template
+                    .json_expected_key
+                    .to_string(),
             ));
         }
         let key_start = pos;
         let key_end = scan_string_end(bytes, key_start)?;
-        let key: String = serde_json::from_str(&src[key_start..key_end])
-            .map_err(|e| TermonetError::Config(format!("Invalid JSON object key literal: {e}")))?;
+        let key: String = serde_json::from_str(&src[key_start..key_end]).map_err(|e| {
+            TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.template.json_invalid_key_literal,
+                &[("{err}", &e.to_string())],
+            ))
+        })?;
 
         pos = skip_ws_and_comments(bytes, key_end, obj_end)?;
         if pos >= obj_end || bytes[pos] != b':' {
-            return Err(TermonetError::Config(format!(
-                "Expected ':' after JSON key '{key}'"
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.template.json_expected_colon,
+                &[("{key}", &key)],
             )));
         }
 
@@ -311,7 +347,11 @@ fn scan_object_members(src: &str, obj_start: usize, obj_end: usize) -> Result<Ob
             break;
         } else {
             return Err(TermonetError::Config(
-                "Expected ',' or '}' after JSON object member".to_string(),
+                crate::i18n::current()
+                    .err
+                    .template
+                    .json_expected_comma_or_end
+                    .to_string(),
             ));
         }
     }
@@ -363,12 +403,20 @@ fn format_json_value(
         || val.as_object().is_some_and(serde_json::Map::is_empty);
 
     if is_compact {
-        return serde_json::to_string(val)
-            .map_err(|e| TermonetError::Config(format!("Failed to serialize JSON value: {e}")));
+        return serde_json::to_string(val).map_err(|e| {
+            TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.template.json_serialize_value,
+                &[("{err}", &e.to_string())],
+            ))
+        });
     }
 
-    let pretty = serde_json::to_string_pretty(val)
-        .map_err(|e| TermonetError::Config(format!("Failed to serialize JSON value: {e}")))?;
+    let pretty = serde_json::to_string_pretty(val).map_err(|e| {
+        TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current().err.template.json_serialize_value,
+            &[("{err}", &e.to_string())],
+        ))
+    })?;
     let mut out = String::with_capacity(pretty.len() + indent.len() * 4);
     for (idx, line) in pretty.lines().enumerate() {
         if idx > 0 {
@@ -387,8 +435,12 @@ fn format_json_member(
     eol: &str,
     single_line: bool,
 ) -> Result<String> {
-    let key_json = serde_json::to_string(key)
-        .map_err(|e| TermonetError::Config(format!("Failed to serialize JSON key '{key}': {e}")))?;
+    let key_json = serde_json::to_string(key).map_err(|e| {
+        TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current().err.template.json_serialize_key,
+            &[("{key}", key), ("{err}", &e.to_string())],
+        ))
+    })?;
     let val_json = format_json_value(val, indent, eol, single_line)?;
     Ok(format!("{key_json}: {val_json}"))
 }
@@ -457,8 +509,12 @@ fn collect_object_edits(
         let stripped_existing = strip_jsonc_to_json(existing_slice)?;
         let existing_parsed: serde_json::Value =
             serde_json::from_str(&stripped_existing).map_err(|e| {
-                TermonetError::Config(format!(
-                    "Failed to parse existing JSON value for '{key}': {e}"
+                TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current()
+                        .err
+                        .template
+                        .json_parse_existing_value,
+                    &[("{key}", key), ("{err}", &e.to_string())],
                 ))
             })?;
 
@@ -534,7 +590,13 @@ fn collect_object_edits(
     }
 
     let last_end = scan.last_member_end.ok_or_else(|| {
-        TermonetError::Config("Internal error: non-empty JSON object missing end span".to_string())
+        TermonetError::Config(
+            crate::i18n::current()
+                .err
+                .template
+                .json_internal_missing_end
+                .to_string(),
+        )
     })?;
 
     if !is_multiline {
@@ -613,11 +675,19 @@ pub(super) fn patch_jsonc_content<'a>(
     }
 
     let stripped = strip_jsonc_to_json(content)?;
-    let parsed: serde_json::Value = serde_json::from_str(&stripped)
-        .map_err(|e| TermonetError::Config(format!("Invalid JSON/JSONC content: {e}")))?;
+    let parsed: serde_json::Value = serde_json::from_str(&stripped).map_err(|e| {
+        TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current().err.template.json_invalid_content,
+            &[("{err}", &e.to_string())],
+        ))
+    })?;
     if !parsed.is_object() {
         return Err(TermonetError::Config(
-            "JSON/JSONC root must be a JSON object".to_string(),
+            crate::i18n::current()
+                .err
+                .template
+                .json_root_must_be_object
+                .to_string(),
         ));
     }
 
@@ -629,7 +699,11 @@ pub(super) fn patch_jsonc_content<'a>(
     let root_start = skip_ws_and_comments(bytes, 0, bytes.len())?;
     if root_start >= bytes.len() || bytes[root_start] != b'{' {
         return Err(TermonetError::Config(
-            "JSON/JSONC root must start with '{'".to_string(),
+            crate::i18n::current()
+                .err
+                .template
+                .json_root_must_start_brace
+                .to_string(),
         ));
     }
     let root_end_exclusive = scan_compound_end(bytes, root_start, bytes.len())?;
@@ -660,13 +734,21 @@ pub(super) fn patch_jsonc_content<'a>(
 
     let verify_stripped = strip_jsonc_to_json(&out)?;
     let verified: serde_json::Value = serde_json::from_str(&verify_stripped).map_err(|e| {
-        TermonetError::Config(format!(
-            "Patched JSON/JSONC output failed syntax verification: {e}"
+        TermonetError::Config(crate::i18n::render_tpl(
+            crate::i18n::current()
+                .err
+                .template
+                .json_output_verify_failed,
+            &[("{err}", &e.to_string())],
         ))
     })?;
     if !verified.is_object() {
         return Err(TermonetError::Config(
-            "Patched JSON/JSONC output root is not an object".to_string(),
+            crate::i18n::current()
+                .err
+                .template
+                .json_output_root_not_object
+                .to_string(),
         ));
     }
 
