@@ -213,7 +213,7 @@ impl AppState {
                     Err(e) => {
                         let t = get_translations(self.config.language);
                         self.set_status(
-                            format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                            format!("{} {}", t.tui.status_error_prefix, e.display_with(t)),
                             true,
                         );
                     }
@@ -321,14 +321,14 @@ impl AppState {
                                     self.set_status(
                                         format!(
                                             "{} {}",
-                                            t.status_config_save_error,
+                                            t.tui.status_config_save_error,
                                             e.display_with(t)
                                         ),
                                         true,
                                     );
                                 } else {
                                     self.set_status(
-                                        format!("{} {}", t.preset_source, resolved_id),
+                                        format!("{} {}", t.tui.preset_source, resolved_id),
                                         false,
                                     );
                                 }
@@ -336,7 +336,7 @@ impl AppState {
                             Err(e) => {
                                 self.restore_preview_snapshot(sp.snapshot);
                                 self.set_status(
-                                    format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                                    format!("{} {}", t.tui.status_error_prefix, e.display_with(t)),
                                     true,
                                 );
                             }
@@ -351,7 +351,10 @@ impl AppState {
                         self.restore_preview_snapshot(sp.snapshot);
                         if let Err(e) = self.switch_to_auto_and_reload() {
                             let t = get_translations(self.config.language);
-                            self.set_status(format!("{} {}", t.status_auto_detect_error, e), true);
+                            self.set_status(
+                                format!("{} {}", t.tui.status_auto_detect_error, e),
+                                true,
+                            );
                         }
                         self.clamp_theme_row();
                     }
@@ -468,7 +471,7 @@ impl AppState {
                 if let Err(e) = self.save_config_target(&self.config) {
                     let t = get_translations(self.config.language);
                     self.set_status(
-                        format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                        format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                         true,
                     );
                 }
@@ -488,7 +491,7 @@ impl AppState {
         if let Err(e) = self.save_config_target(&self.config) {
             let t = get_translations(self.config.language);
             self.set_status(
-                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                 true,
             );
         }
@@ -505,7 +508,7 @@ impl AppState {
         if let Err(e) = self.save_config_target(&self.config) {
             let t = get_translations(self.config.language);
             self.set_status(
-                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                 true,
             );
         }
@@ -522,7 +525,7 @@ impl AppState {
         if let Err(e) = self.save_config_target(&self.config) {
             let t = get_translations(self.config.language);
             self.set_status(
-                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                 true,
             );
         }
@@ -545,7 +548,7 @@ impl AppState {
         if let Err(e) = self.save_config_target(&self.config) {
             let t = get_translations(self.config.language);
             self.set_status(
-                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                 true,
             );
         }
@@ -638,7 +641,7 @@ impl AppState {
                     }
                     None => {
                         if let Some(ActiveModal::ContrastInput(ref mut cs)) = self.active_modal {
-                            cs.error_msg = Some(t.contrast_input_error.to_string());
+                            cs.error_msg = Some(t.tui.contrast_input_error.to_string());
                         }
                     }
                 }
@@ -723,7 +726,7 @@ impl AppState {
                         {
                             cs.input.remove(cs.cursor_pos);
                         }
-                        update_contrast_input_feedback(cs, t.contrast_input_error)
+                        update_contrast_input_feedback(cs, t.tui.contrast_input_error)
                     } else {
                         None
                     };
@@ -742,7 +745,7 @@ impl AppState {
                             cs.input.insert(cs.cursor_pos, c);
                             cs.cursor_pos += c.len_utf8();
                         }
-                        update_contrast_input_feedback(cs, t.contrast_input_error)
+                        update_contrast_input_feedback(cs, t.tui.contrast_input_error)
                     } else {
                         None
                     };

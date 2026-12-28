@@ -63,6 +63,7 @@ impl AppState {
                             Language::Ru => Language::En,
                             Language::En => Language::Ru,
                         };
+                        crate::i18n::set_active_language(self.config.language);
                         self.refresh_localized_program_descriptions();
                         self.status_message = None;
                         self.status_expires_at = None;
@@ -141,7 +142,7 @@ impl AppState {
                 if changed && let Err(e) = self.save_config_target(&self.config) {
                     let t = get_translations(self.config.language);
                     self.set_status(
-                        format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                        format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                         true,
                     );
                 }

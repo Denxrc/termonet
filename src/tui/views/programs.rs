@@ -66,7 +66,7 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
     let total_count = state.programs.len();
 
     let tokens = super::common::UiTokens::from_state(state);
-    let list_title = format!(" {} ({}/{}) ", t.tab_apps, selected_count, total_count);
+    let list_title = format!(" {} ({}/{}) ", t.tui.tab_apps, selected_count, total_count);
     let mut list_block = super::common::card_block_titled(&list_title, true, &tokens, text_muted);
     if tokens.is_expressive && area.height >= 10 && area.width >= 28 {
         list_block = list_block.padding(Padding::new(1, 1, 1, 1));
@@ -75,7 +75,7 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
     if state.programs.is_empty() {
         let empty = Paragraph::new(Line::from(vec![
             Span::raw("  "),
-            Span::styled(t.programs_empty, Style::default().fg(text_muted)),
+            Span::styled(t.tui.programs_empty, Style::default().fg(text_muted)),
         ]))
         .wrap(Wrap { trim: false })
         .block(list_block);
@@ -187,7 +187,7 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
                 if *locally_modified {
                     row_spans.push(Span::raw(" "));
                     row_spans.push(Span::styled(
-                        t.programs_badge_edited,
+                        t.tui.programs_badge_edited,
                         Style::default().fg(Color::Yellow),
                     ));
                 }
@@ -198,14 +198,14 @@ fn render_apps_list_card(frame: &mut Frame, area: Rect, state: &AppState) {
             }) => {
                 row_spans.push(Span::raw(" "));
                 row_spans.push(Span::styled(
-                    t.programs_badge_incompatible,
+                    t.tui.programs_badge_incompatible,
                     Style::default().fg(Color::LightRed),
                 ));
             }
             Some(CatalogStatus::LocalCustom) => {
                 row_spans.push(Span::raw(" "));
                 row_spans.push(Span::styled(
-                    t.programs_badge_local,
+                    t.tui.programs_badge_local,
                     Style::default().fg(secondary_color),
                 ));
             }
@@ -234,14 +234,14 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     let use_padding = tokens.is_expressive && area.height >= 10 && area.width >= 28;
     let Some(prog) = state.programs.get(state.selected_program_idx) else {
         let mut block =
-            super::common::card_block_titled(t.apps_details_title, false, &tokens, text_muted);
+            super::common::card_block_titled(t.tui.apps_details_title, false, &tokens, text_muted);
         if use_padding {
             block = block.padding(Padding::new(1, 1, 1, 1));
         }
         frame.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::raw("  "),
-                Span::styled(t.apps_details_empty, Style::default().fg(text_muted)),
+                Span::styled(t.tui.apps_details_empty, Style::default().fg(text_muted)),
             ]))
             .wrap(Wrap { trim: false })
             .block(block),
@@ -250,7 +250,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
         return;
     };
 
-    let details_title = format!(" {}: {} ", t.apps_details_title.trim(), prog.name);
+    let details_title = format!(" {}: {} ", t.tui.apps_details_title.trim(), prog.name);
     let mut block = super::common::card_block_titled(&details_title, false, &tokens, text_muted);
     if use_padding {
         block = block.padding(Padding::new(1, 1, 1, 1));
@@ -265,7 +265,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     // Status row
     let mut status_spans = vec![
         Span::raw(" "),
-        Span::styled(t.apps_details_status, label_style),
+        Span::styled(t.tui.apps_details_status, label_style),
         Span::raw(" "),
     ];
     match &prog.catalog_status {
@@ -277,7 +277,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
             ..
         }) => {
             status_spans.push(Span::styled(
-                t.apps_status_installed,
+                t.tui.apps_status_installed,
                 Style::default().fg(text_color).add_modifier(Modifier::BOLD),
             ));
             status_spans.push(Span::styled(
@@ -300,7 +300,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
             if *locally_modified {
                 status_spans.push(Span::raw(" "));
                 status_spans.push(Span::styled(
-                    t.programs_badge_edited,
+                    t.tui.programs_badge_edited,
                     Style::default().fg(Color::Yellow),
                 ));
             }
@@ -311,7 +311,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
             compatible: true,
         }) => {
             status_spans.push(Span::styled(
-                t.apps_status_available,
+                t.tui.apps_status_available,
                 Style::default().fg(secondary_color),
             ));
             status_spans.push(Span::styled(
@@ -325,7 +325,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
             compatible: false,
         }) => {
             status_spans.push(Span::styled(
-                t.apps_status_incompatible,
+                t.tui.apps_status_incompatible,
                 Style::default().fg(Color::LightRed),
             ));
             status_spans.push(Span::styled(
@@ -335,14 +335,14 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
         }
         Some(CatalogStatus::LocalCustom) | None => {
             status_spans.push(Span::styled(
-                t.apps_status_local,
+                t.tui.apps_status_local,
                 Style::default().fg(text_color),
             ));
         }
         #[cfg(not(feature = "registry"))]
         _ => {
             status_spans.push(Span::styled(
-                t.apps_status_local,
+                t.tui.apps_status_local,
                 Style::default().fg(text_color),
             ));
         }
@@ -353,7 +353,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     if !matches!(prog.catalog_status, Some(CatalogStatus::Available { .. })) {
         lines.push(Line::from(vec![
             Span::raw(" "),
-            Span::styled(t.apps_details_output, label_style),
+            Span::styled(t.tui.apps_details_output, label_style),
             Span::raw(" "),
             Span::styled(prog.output_path.as_str(), Style::default().fg(text_color)),
         ]));
@@ -367,7 +367,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     {
         lines.push(Line::from(vec![
             Span::raw(" "),
-            Span::styled(t.apps_details_target, label_style),
+            Span::styled(t.tui.apps_details_target, label_style),
             Span::raw(" "),
             Span::styled(
                 target_config.to_string_lossy().into_owned(),
@@ -381,7 +381,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![
             Span::raw(" "),
-            Span::styled(t.apps_details_extra, label_style),
+            Span::styled(t.tui.apps_details_extra, label_style),
         ]));
         for extra in &prog.extra_targets {
             lines.push(Line::from(vec![
@@ -412,7 +412,7 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
         };
         lines.push(Line::from(vec![
             Span::raw(" "),
-            Span::styled(t.apps_details_hook, label_style),
+            Span::styled(t.tui.apps_details_hook, label_style),
             Span::raw(" "),
             hook_box,
             Span::styled(cmd.as_str(), cmd_style),
@@ -426,9 +426,9 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
     } else {
         lines.push(Line::from(vec![
             Span::raw(" "),
-            Span::styled(t.apps_details_hook, label_style),
+            Span::styled(t.tui.apps_details_hook, label_style),
             Span::raw(" "),
-            Span::styled(t.apps_details_no_hook, Style::default().fg(text_dim)),
+            Span::styled(t.tui.apps_details_no_hook, Style::default().fg(text_dim)),
         ]));
     }
 
@@ -444,11 +444,11 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
             Span::raw(" "),
             Span::styled("Space", key_style),
             Span::raw(" "),
-            Span::styled(t.hint_space, Style::default().fg(text_muted)),
+            Span::styled(t.tui.hint_space, Style::default().fg(text_muted)),
             Span::styled(" · ", sep_style),
             Span::styled("x", key_style),
             Span::raw(" "),
-            Span::styled(t.hint_hook, Style::default().fg(text_muted)),
+            Span::styled(t.tui.hint_hook, Style::default().fg(text_muted)),
         ];
         #[cfg(feature = "registry")]
         {
@@ -456,14 +456,14 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
             spans.push(Span::styled("u", key_style));
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
-                t.hint_update_rules,
+                t.tui.hint_update_rules,
                 Style::default().fg(text_muted),
             ));
             spans.push(Span::styled(" · ", sep_style));
             spans.push(Span::styled("d", key_style));
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
-                t.hint_remove_rule,
+                t.tui.hint_remove_rule,
                 Style::default().fg(text_muted),
             ));
         }
@@ -474,11 +474,11 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
             Span::raw(" "),
             Span::styled("[Space]", key_style),
             Span::raw(" "),
-            Span::styled(t.hint_space, Style::default().fg(text_muted)),
+            Span::styled(t.tui.hint_space, Style::default().fg(text_muted)),
             Span::raw("  "),
             Span::styled("[x]", key_style),
             Span::raw(" "),
-            Span::styled(t.hint_hook, Style::default().fg(text_muted)),
+            Span::styled(t.tui.hint_hook, Style::default().fg(text_muted)),
         ];
         #[cfg(feature = "registry")]
         {
@@ -486,14 +486,14 @@ fn render_apps_details_card(frame: &mut Frame, area: Rect, state: &AppState) {
             spans.push(Span::styled("[u]", key_style));
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
-                t.hint_update_rules,
+                t.tui.hint_update_rules,
                 Style::default().fg(text_muted),
             ));
             spans.push(Span::raw("  "));
             spans.push(Span::styled("[d]", key_style));
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
-                t.hint_remove_rule,
+                t.tui.hint_remove_rule,
                 Style::default().fg(text_muted),
             ));
         }

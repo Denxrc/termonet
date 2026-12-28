@@ -17,18 +17,19 @@ pub fn handle_list_rules() -> Result<()> {
     if let Err(err) = service.sync_indexes_if_empty() {
         eprintln!(
             "{}",
-            tr.cli_reg_warn_fetch_index
+            tr.cli
+                .reg_warn_fetch_index
                 .replace("{err}", &err.display_with(tr).to_string())
         );
     }
 
     let (catalog, warnings) = service.catalog()?;
     for warn in warnings {
-        eprintln!("{} {}", tr.cli_reg_warn_prefix, { warn });
+        eprintln!("{} {}", tr.cli.reg_warn_prefix, { warn });
     }
 
     if catalog.is_empty() {
-        println!("{}", tr.cli_reg_no_programs);
+        println!("{}", tr.cli.reg_no_programs);
         return Ok(());
     }
 
@@ -96,9 +97,9 @@ pub fn handle_sync_repos() -> Result<()> {
     service.ensure_default_repo_config()?;
     let warnings = service.sync_indexes()?;
     let tr = get_translations(resolve_language());
-    println!("{}", tr.cli_reg_repos_synced);
+    println!("{}", tr.cli.reg_repos_synced);
     for warn in warnings {
-        eprintln!("{} {}", tr.cli_reg_warn_prefix, { warn });
+        eprintln!("{} {}", tr.cli.reg_warn_prefix, { warn });
     }
     Ok(())
 }
@@ -120,7 +121,7 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     }
     let tr = get_translations(config.language);
 
-    writeln!(writer, "{}", tr.cli_reg_install_header)?;
+    writeln!(writer, "{}", tr.cli.reg_install_header)?;
     for item in &prepared {
         let p = &item.preview;
         if p.template_version == 0 {
@@ -128,7 +129,7 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
                 writer,
                 "{}",
                 render_tpl(
-                    tr.cli_reg_install_item_rule,
+                    tr.cli.reg_install_item_rule,
                     &[
                         ("{id}", &p.id),
                         ("{name}", &p.name),
@@ -142,7 +143,7 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
                 writer,
                 "{}",
                 render_tpl(
-                    tr.cli_reg_install_item_rule_tpl,
+                    tr.cli.reg_install_item_rule_tpl,
                     &[
                         ("{id}", &p.id),
                         ("{name}", &p.name),
@@ -173,29 +174,29 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
                 writeln!(
                     writer,
                     "{}",
-                    render_tpl(tr.cli_reg_install_warn_hook_yellow, &[("{cmd}", cmd)])
+                    render_tpl(tr.cli.reg_install_warn_hook_yellow, &[("{cmd}", cmd)])
                 )?;
             } else {
                 writeln!(
                     writer,
                     "{}",
-                    render_tpl(tr.cli_reg_install_warn_hook, &[("{cmd}", cmd)])
+                    render_tpl(tr.cli.reg_install_warn_hook, &[("{cmd}", cmd)])
                 )?;
             }
         }
         if p.has_local_conflict {
-            writeln!(writer, "{}", tr.cli_reg_install_warn_conflict)?;
+            writeln!(writer, "{}", tr.cli.reg_install_warn_conflict)?;
         }
     }
 
     if !yes {
-        write!(writer, "{}", tr.cli_reg_install_prompt)?;
+        write!(writer, "{}", tr.cli.reg_install_prompt)?;
         writer.flush()?;
         let mut answer = String::new();
         reader.read_line(&mut answer)?;
         let confirmed = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
         if !confirmed {
-            writeln!(writer, "{}", tr.cli_reg_install_cancelled)?;
+            writeln!(writer, "{}", tr.cli.reg_install_cancelled)?;
             return Ok(false);
         }
     }
@@ -232,7 +233,7 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
         writeln!(
             writer,
             "{}",
-            render_tpl(tr.cli_reg_install_ok, &[("{id}", id)])
+            render_tpl(tr.cli.reg_install_ok, &[("{id}", id)])
         )?;
     }
     Ok(true)
@@ -254,14 +255,14 @@ pub fn execute_remove_rule_with_io<T: RegistryTransport, R: BufRead, W: Write>(
         write!(
             writer,
             "{}",
-            render_tpl(tr.cli_reg_remove_prompt, &[("{id}", id)])
+            render_tpl(tr.cli.reg_remove_prompt, &[("{id}", id)])
         )?;
         writer.flush()?;
         let mut answer = String::new();
         reader.read_line(&mut answer)?;
         let confirmed = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
         if !confirmed {
-            writeln!(writer, "{}", tr.cli_reg_remove_cancelled)?;
+            writeln!(writer, "{}", tr.cli.reg_remove_cancelled)?;
             return Ok(false);
         }
     }
@@ -274,7 +275,7 @@ pub fn execute_remove_rule_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     writeln!(
         writer,
         "{}",
-        render_tpl(tr.cli_reg_remove_ok, &[("{id}", id)])
+        render_tpl(tr.cli.reg_remove_ok, &[("{id}", id)])
     )?;
     Ok(true)
 }
@@ -287,34 +288,34 @@ pub fn handle_update_rules(force: bool, no_backup: bool, backup: bool) -> Result
     service.ensure_default_repo_config()?;
 
     let report = service.update_installed(force, cfg.create_backups)?;
-    println!("{}", tr.cli_reg_update_header);
+    println!("{}", tr.cli.reg_update_header);
     for item in &report.updated {
-        println!("{}", tr.cli_reg_update_ok.replace("{item}", item));
+        println!("{}", tr.cli.reg_update_ok.replace("{item}", item));
     }
     for item in &report.skipped_modified {
         eprintln!(
             "{}",
-            tr.cli_reg_update_skip_modified.replace("{item}", item)
+            tr.cli.reg_update_skip_modified.replace("{item}", item)
         );
     }
     for item in &report.skipped_hook_changed {
-        eprintln!("{}", tr.cli_reg_update_skip_hook.replace("{item}", item));
+        eprintln!("{}", tr.cli.reg_update_skip_hook.replace("{item}", item));
     }
     for item in &report.skipped_incompatible {
         eprintln!(
             "{}",
-            tr.cli_reg_update_skip_incompat.replace("{item}", item)
+            tr.cli.reg_update_skip_incompat.replace("{item}", item)
         );
     }
     for err in &report.errors {
-        eprintln!("  ! {} {err}", tr.cli_reg_warn_prefix);
+        eprintln!("  ! {} {err}", tr.cli.reg_warn_prefix);
     }
     if report.updated.is_empty()
         && report.skipped_modified.is_empty()
         && report.skipped_hook_changed.is_empty()
         && report.skipped_incompatible.is_empty()
     {
-        println!("{}", tr.cli_reg_update_all_up_to_date);
+        println!("{}", tr.cli.reg_update_all_up_to_date);
     }
     Ok(())
 }

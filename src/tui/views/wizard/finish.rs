@@ -37,7 +37,7 @@ pub(super) fn render_step_finish(
 
     let tokens = crate::tui::views::common::UiTokens::from_state(state);
     let block = crate::tui::views::common::card_block_titled(
-        t.wizard_finish_title,
+        t.wizard.finish_title,
         true,
         &tokens,
         text_muted,
@@ -51,19 +51,19 @@ pub(super) fn render_step_finish(
     };
 
     let theme_str = match wizard.config.tui_theme {
-        TuiTheme::Dark => t.val_dark,
-        TuiTheme::Light => t.val_light,
-        TuiTheme::System => t.val_system,
+        TuiTheme::Dark => t.tui.val_dark,
+        TuiTheme::Light => t.tui.val_light,
+        TuiTheme::System => t.tui.val_system,
     };
 
     let style_str = match wizard.config.tui_style {
-        TuiStyle::Expressive => t.val_style_expressive,
-        TuiStyle::Classic => t.val_style_classic,
+        TuiStyle::Expressive => t.tui.val_style_expressive,
+        TuiStyle::Classic => t.tui.val_style_classic,
     };
 
     let font_str = match wizard.config.font_mode {
-        FontMode::Pixel => t.val_pixel_font,
-        FontMode::Standard => t.val_standard_font,
+        FontMode::Pixel => t.tui.val_pixel_font,
+        FontMode::Standard => t.tui.val_standard_font,
     };
 
     let server_str = match wizard.config.display_server {
@@ -75,34 +75,34 @@ pub(super) fn render_step_finish(
         crate::tui::views::common::backend_short_label(wizard.config.wallpaper_backend, t);
 
     let programs_str = if wizard.config.enabled_programs.is_empty() {
-        t.wizard_summary_programs_empty.to_string()
+        t.wizard.summary_programs_empty.to_string()
     } else {
         format!(
             "{} {} ({})",
             wizard.config.enabled_programs.len(),
-            t.wizard_summary_programs_count,
+            t.wizard.summary_programs_count,
             wizard.config.enabled_programs.join(", ")
         )
     };
 
-    let backup_options = [(t.wizard_backup_clean, false), (t.wizard_backup_safe, true)];
+    let backup_options = [(t.wizard.backup_clean, false), (t.wizard.backup_safe, true)];
 
     let contrast_str = format!("{:+.2}", wizard.config.contrast_level);
 
     let val_bold = Style::default().fg(text_color).add_modifier(Modifier::BOLD);
     let mut lines = vec![
-        section_header_line(t.wizard_summary_sec, area.width, secondary_color),
-        summary_item_line(t.wizard_summary_lang, lang_str, val_bold, text_muted),
-        summary_item_line(t.wizard_summary_theme, theme_str, val_bold, text_muted),
-        summary_item_line(t.wizard_summary_style, style_str, val_bold, text_muted),
-        summary_item_line(t.wizard_summary_font, font_str, val_bold, text_muted),
-        summary_item_line(t.wizard_summary_server, server_str, val_bold, text_muted),
-        summary_item_line(t.wizard_summary_backend, backend_str, val_bold, text_muted),
+        section_header_line(t.wizard.summary_sec, area.width, secondary_color),
+        summary_item_line(t.wizard.summary_lang, lang_str, val_bold, text_muted),
+        summary_item_line(t.wizard.summary_theme, theme_str, val_bold, text_muted),
+        summary_item_line(t.wizard.summary_style, style_str, val_bold, text_muted),
+        summary_item_line(t.wizard.summary_font, font_str, val_bold, text_muted),
+        summary_item_line(t.wizard.summary_server, server_str, val_bold, text_muted),
+        summary_item_line(t.wizard.summary_backend, backend_str, val_bold, text_muted),
     ];
 
     if let Some(ref preset) = wizard.config.preset {
         lines.push(summary_item_line(
-            t.preset_source,
+            t.tui.preset_source,
             preset.as_str(),
             val_bold,
             text_muted,
@@ -110,7 +110,7 @@ pub(super) fn render_step_finish(
     } else {
         if wizard.config.scheme_variant != SchemeVariant::default() {
             lines.push(summary_item_line(
-                t.theme_row_variant,
+                t.tui.theme_row_variant,
                 wizard.config.scheme_variant.as_str(),
                 val_bold,
                 text_muted,
@@ -118,7 +118,7 @@ pub(super) fn render_step_finish(
         }
         if wizard.config.contrast_level.abs() >= 0.005 {
             lines.push(summary_item_line(
-                t.theme_row_contrast,
+                t.tui.theme_row_contrast,
                 &contrast_str,
                 val_bold,
                 text_muted,
@@ -127,20 +127,20 @@ pub(super) fn render_step_finish(
     }
 
     lines.push(summary_item_line(
-        t.wizard_summary_programs,
+        t.wizard.summary_programs,
         &programs_str,
         val_bold,
         text_muted,
     ));
     lines.push(summary_item_line(
-        t.wizard_summary_config_path,
+        t.wizard.summary_config_path,
         config_path,
         Style::default().fg(path_color),
         text_muted,
     ));
     lines.push(Line::raw(""));
     lines.push(section_header_line(
-        t.wizard_backup_sec,
+        t.wizard.backup_sec,
         area.width,
         secondary_color,
     ));
@@ -168,7 +168,7 @@ pub(super) fn render_step_finish(
         if !wizard.pending_downloads.is_empty() {
             lines.push(Line::from(vec![
                 Span::raw("      • "),
-                Span::styled(t.wizard_pending_downloads, Style::default().fg(text_muted)),
+                Span::styled(t.wizard.pending_downloads, Style::default().fg(text_muted)),
                 Span::raw(" "),
                 Span::styled(
                     wizard.pending_downloads.join(", "),
@@ -179,7 +179,7 @@ pub(super) fn render_step_finish(
             ]));
             lines.push(Line::from(vec![
                 Span::raw("        "),
-                Span::styled(t.wizard_pending_warning, Style::default().fg(text_dim)),
+                Span::styled(t.wizard.pending_warning, Style::default().fg(text_dim)),
             ]));
             lines.push(Line::raw(""));
         }
@@ -243,13 +243,13 @@ pub(super) fn render_step_finish(
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(" "),
-        Span::styled(t.wizard_finish_btn, btn_style),
+        Span::styled(t.wizard.finish_btn, btn_style),
         Span::raw(" "),
     ]));
     lines.push(Line::raw(""));
     lines.push(Line::from(vec![
         Span::raw("   "),
-        Span::styled(t.wizard_finish_hint, Style::default().fg(text_dim)),
+        Span::styled(t.wizard.finish_hint, Style::default().fg(text_dim)),
     ]));
 
     let finish_cursor_row = match wizard.selected_idx {

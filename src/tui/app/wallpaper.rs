@@ -40,7 +40,7 @@ impl AppState {
         let trimmed = raw_path.trim();
         if trimmed.is_empty() {
             if let Some(input_state) = self.wallpaper_input_mut() {
-                input_state.error_msg = Some(t.status_input_empty.to_string());
+                input_state.error_msg = Some(t.tui.status_input_empty.to_string());
             }
             return false;
         }
@@ -79,25 +79,25 @@ impl AppState {
                     wizard.config.preset = None;
                 }
                 self.set_status(
-                    format!("{} {}", t.status_seed_applied, color.to_hex()),
+                    format!("{} {}", t.tui.status_seed_applied, color.to_hex()),
                     false,
                 );
             } else if self.config.preset.is_some() {
                 self.config.preset = None;
                 if let Err(e) = self.save_config_target(&self.config) {
                     self.set_status(
-                        format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                        format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                         true,
                     );
                 } else {
                     self.set_status(
-                        format!("{} {}", t.status_seed_applied, color.to_hex()),
+                        format!("{} {}", t.tui.status_seed_applied, color.to_hex()),
                         false,
                     );
                 }
             } else {
                 self.set_status(
-                    format!("{} {}", t.status_seed_applied, color.to_hex()),
+                    format!("{} {}", t.tui.status_seed_applied, color.to_hex()),
                     false,
                 );
             }
@@ -110,7 +110,7 @@ impl AppState {
         {
             let _ = resolved_candidate;
             if let Some(input_state) = self.wallpaper_input_mut() {
-                input_state.error_msg = Some(t.status_images_disabled.to_string());
+                input_state.error_msg = Some(t.tui.status_images_disabled.to_string());
             }
             false
         }
@@ -121,7 +121,7 @@ impl AppState {
                 if let Some(input_state) = self.wallpaper_input_mut() {
                     input_state.error_msg = Some(format!(
                         "{}: {}",
-                        t.wallpaper_error_not_found,
+                        t.tui.wallpaper_error_not_found,
                         resolved_candidate.display()
                     ));
                 }
@@ -146,18 +146,18 @@ impl AppState {
                             wizard.config.manual_wallpaper_path = Some(path_str);
                             wizard.config.wallpaper_backend = WallpaperBackend::Manual;
                         }
-                        self.set_status(t.wallpaper_applied_success.to_string(), false);
+                        self.set_status(t.tui.wallpaper_applied_success.to_string(), false);
                     } else {
                         self.config.manual_wallpaper_path = Some(path_str);
                         self.config.wallpaper_backend = WallpaperBackend::Manual;
                         self.config.preset = None;
                         if let Err(e) = self.save_config_target(&self.config) {
                             self.set_status(
-                                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                                format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                                 true,
                             );
                         } else {
-                            self.set_status(t.wallpaper_applied_success.to_string(), false);
+                            self.set_status(t.tui.wallpaper_applied_success.to_string(), false);
                         }
                     }
 
@@ -168,7 +168,7 @@ impl AppState {
                     if let Some(input_state) = self.wallpaper_input_mut() {
                         input_state.error_msg = Some(format!(
                             "{}: {}",
-                            t.wallpaper_error_decode,
+                            t.tui.wallpaper_error_decode,
                             e.display_with(t)
                         ));
                     }
@@ -236,7 +236,7 @@ impl AppState {
         let path = {
             if self.config.wallpaper_backend != WallpaperBackend::Manual {
                 return Err(crate::error::TermonetError::WallpaperNotFound(
-                    t.status_wallpaper_disabled.to_string(),
+                    t.tui.status_wallpaper_disabled.to_string(),
                 ));
             }
             self.active_monitors.clear();
@@ -256,7 +256,7 @@ impl AppState {
             if !candidate.exists() {
                 return Err(crate::error::TermonetError::WallpaperNotFound(format!(
                     "{}: {}",
-                    t.wallpaper_error_not_found,
+                    t.tui.wallpaper_error_not_found,
                     candidate.display()
                 )));
             }
@@ -282,14 +282,14 @@ impl AppState {
             self.seed_candidates = candidates;
             self.selected_seed_idx = 0;
             self.clamp_theme_row();
-            self.set_status(t.status_wallpaper_reloaded.to_string(), false);
+            self.set_status(t.tui.status_wallpaper_reloaded.to_string(), false);
             Ok(())
         }
 
         #[cfg(not(feature = "images"))]
         {
             Err(crate::error::TermonetError::WallpaperNotFound(
-                t.status_wallpaper_disabled.to_string(),
+                t.tui.status_wallpaper_disabled.to_string(),
             ))
         }
     }
@@ -359,13 +359,13 @@ impl AppState {
                     self.seed_candidates = candidates;
                     self.selected_seed_idx = 0;
                     self.clamp_theme_row();
-                    self.set_status(format!("{} {}", t.status_monitor_switched, name), false);
+                    self.set_status(format!("{} {}", t.tui.status_monitor_switched, name), false);
                 }
                 Err(e) => {
                     self.set_status(
                         format!(
                             "{} ({}): {}",
-                            t.wallpaper_error_decode,
+                            t.tui.wallpaper_error_decode,
                             name,
                             e.display_with(t)
                         ),
@@ -378,7 +378,7 @@ impl AppState {
         #[cfg(not(feature = "images"))]
         {
             let _ = (name, path);
-            self.set_status(t.status_images_disabled.to_string(), true);
+            self.set_status(t.tui.status_images_disabled.to_string(), true);
         }
     }
 
@@ -404,7 +404,7 @@ impl AppState {
         {
             let t = get_translations(self.config.language);
             Err(crate::error::TermonetError::WallpaperNotFound(
-                t.status_wallpaper_disabled.to_string(),
+                t.tui.status_wallpaper_disabled.to_string(),
             ))
         }
     }
@@ -503,7 +503,7 @@ impl AppState {
         let t = get_translations(self.config.language);
         let Some(ref palette) = self.palette else {
             return Err(crate::error::TermonetError::Config(
-                t.status_no_palette.into(),
+                t.tui.status_no_palette.into(),
             ));
         };
 
@@ -667,7 +667,7 @@ impl AppState {
             cache.save_to_path(&state_path)?;
         }
 
-        self.set_status(t.status_theme_applied.to_string(), false);
+        self.set_status(t.tui.status_theme_applied.to_string(), false);
         Ok(())
     }
 }

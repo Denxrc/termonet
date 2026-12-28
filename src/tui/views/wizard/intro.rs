@@ -29,15 +29,15 @@ pub(super) fn render_step_language(
 
     let tokens = crate::tui::views::common::UiTokens::from_state(state);
     let block = crate::tui::views::common::card_block_titled(
-        t.wizard_lang_title,
+        t.wizard.lang_title,
         true,
         &tokens,
         text_muted,
     );
 
     let options = [
-        (t.wizard_lang_ru, Language::Ru),
-        (t.wizard_lang_en, Language::En),
+        (t.wizard.lang_ru, Language::Ru),
+        (t.wizard.lang_en, Language::En),
     ];
 
     let mut lines = vec![
@@ -45,7 +45,7 @@ pub(super) fn render_step_language(
         Line::from(vec![
             Span::raw("   "),
             Span::styled(
-                t.wizard_lang_prompt,
+                t.wizard.lang_prompt,
                 Style::default()
                     .fg(secondary_color)
                     .add_modifier(Modifier::BOLD),
@@ -72,7 +72,7 @@ pub(super) fn render_step_language(
 
     lines.push(Line::from(vec![
         Span::raw("   "),
-        Span::styled(t.wizard_lang_hint, Style::default().fg(text_dim)),
+        Span::styled(t.wizard.lang_hint, Style::default().fg(text_dim)),
     ]));
 
     let lang_cursor_row = 3u16.saturating_add((wizard.selected_idx as u16).saturating_mul(2));
@@ -98,7 +98,7 @@ pub(super) fn render_step_appearance(
 
     let tokens = crate::tui::views::common::UiTokens::from_state(state);
     let block = crate::tui::views::common::card_block_titled(
-        t.wizard_appearance_title,
+        t.wizard.appearance_title,
         true,
         &tokens,
         text_muted,
@@ -106,14 +106,14 @@ pub(super) fn render_step_appearance(
 
     let mut lines = vec![
         Line::raw(""),
-        section_header_line(t.wizard_theme_sec, area.width, secondary_color),
+        section_header_line(t.wizard.theme_sec, area.width, secondary_color),
         Line::raw(""),
     ];
 
     let theme_options = [
-        (t.wizard_theme_dark, TuiTheme::Dark),
-        (t.wizard_theme_light, TuiTheme::Light),
-        (t.wizard_theme_system, TuiTheme::System),
+        (t.wizard.theme_dark, TuiTheme::Dark),
+        (t.wizard.theme_light, TuiTheme::Light),
+        (t.wizard.theme_system, TuiTheme::System),
     ];
 
     let mut app_cursor_row = 0u16;
@@ -137,15 +137,15 @@ pub(super) fn render_step_appearance(
 
     lines.push(Line::raw(""));
     lines.push(section_header_line(
-        t.wizard_font_sec,
+        t.wizard.font_sec,
         area.width,
         secondary_color,
     ));
     lines.push(Line::raw(""));
 
     let font_options = [
-        (t.wizard_font_pixel, FontMode::Pixel),
-        (t.wizard_font_standard, FontMode::Standard),
+        (t.wizard.font_pixel, FontMode::Pixel),
+        (t.wizard.font_standard, FontMode::Standard),
     ];
 
     for (offset, (label, mode)) in font_options.into_iter().enumerate() {
@@ -168,15 +168,15 @@ pub(super) fn render_step_appearance(
 
     lines.push(Line::raw(""));
     lines.push(section_header_line(
-        t.wizard_style_sec,
+        t.wizard.style_sec,
         area.width,
         secondary_color,
     ));
     lines.push(Line::raw(""));
 
     let style_options = [
-        (t.wizard_style_expressive, TuiStyle::Expressive),
-        (t.wizard_style_classic, TuiStyle::Classic),
+        (t.wizard.style_expressive, TuiStyle::Expressive),
+        (t.wizard.style_classic, TuiStyle::Classic),
     ];
 
     for (offset, (label, tui_style)) in style_options.into_iter().enumerate() {

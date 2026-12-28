@@ -274,38 +274,38 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
 
     // Essential hints that stay strictly <= 80 columns in both EN and RU across all 4 steps.
     let mut primary_hints: Vec<(&'static str, &'static str)> = Vec::with_capacity(6);
-    primary_hints.push(("←/→", t.hint_steps_nav));
+    primary_hints.push(("←/→", t.tui.hint_steps_nav));
 
     let mut optional_hints: Vec<(&'static str, &'static str)> = Vec::with_capacity(4);
     match state.current_step {
         Step::Theme => {
-            primary_hints.push(("Enter", t.hint_edit));
+            primary_hints.push(("Enter", t.tui.hint_edit));
             #[cfg(feature = "wallpaper")]
-            primary_hints.push(("r", t.hint_auto_detect));
-            optional_hints.push(("↑/↓", t.hint_select));
+            primary_hints.push(("r", t.tui.hint_auto_detect));
+            optional_hints.push(("↑/↓", t.tui.hint_select));
         }
         Step::Preview => {
-            primary_hints.push(("Tab", t.hint_preview_toggle));
+            primary_hints.push(("Tab", t.tui.hint_preview_toggle));
         }
         Step::Apps => {
-            primary_hints.push(("Space", t.hint_space));
-            primary_hints.push(("x", t.hint_hook));
+            primary_hints.push(("Space", t.tui.hint_space));
+            primary_hints.push(("x", t.tui.hint_hook));
             #[cfg(feature = "registry")]
             {
-                optional_hints.push(("u", t.hint_update_rules));
-                optional_hints.push(("d", t.hint_remove_rule));
+                optional_hints.push(("u", t.tui.hint_update_rules));
+                optional_hints.push(("d", t.tui.hint_remove_rule));
             }
-            optional_hints.push(("↑/↓", t.hint_select));
+            optional_hints.push(("↑/↓", t.tui.hint_select));
         }
         Step::Apply => {
-            primary_hints.push(("Enter", t.hint_choose));
+            primary_hints.push(("Enter", t.tui.hint_choose));
         }
     }
 
     let suffix_hints = [
-        ("s", t.hint_settings, key_style),
-        ("F1/?", t.hint_help, key_style),
-        ("q", t.hint_quit, quit_key_style),
+        ("s", t.tui.hint_settings, key_style),
+        ("F1/?", t.tui.hint_help, key_style),
+        ("q", t.tui.hint_quit, quit_key_style),
     ];
 
     let mut used_width = 0usize;

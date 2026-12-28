@@ -8,34 +8,67 @@ use minijinja::value::{Rest, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, Value};
 
 use crate::core::RgbColor;
+use crate::i18n::{FilterErrorStrings, render_tpl};
 
 use super::views::RgbColorObject;
+
+fn fe() -> &'static FilterErrorStrings {
+    &crate::i18n::current().err.filters
+}
+
+fn invalid_op(tpl: &str, vars: &[(&str, &str)]) -> Error {
+    Error::new(ErrorKind::InvalidOperation, render_tpl(tpl, vars))
+}
+
+fn undefined_err(tpl: &str, vars: &[(&str, &str)]) -> Error {
+    Error::new(ErrorKind::UndefinedError, render_tpl(tpl, vars))
+}
 
 fn is_valid_hex_len(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn parse_u8_channel(val: &Value, channel: &str) -> std::result::Result<u8, Error> {
-    if val.kind() != ValueKind::Number {
-        return Err(Error::new(
-            ErrorKind::InvalidOperation,
-            format!("Expected integer channel '{channel}' in 0..=255, got '{val}'"),
-        ));
+    if val.kind() == ValueKind::Number
+        && let Ok(byte) = u8::try_from(val.clone())
+    {
+        return Ok(byte);
     }
-    u8::try_from(val.clone()).map_err(|_| {
-        Error::new(
-            ErrorKind::InvalidOperation,
-            format!("Expected integer channel '{channel}' in 0..=255, got '{val}'"),
-        )
-    })
+    let val_str = val.to_string();
+    Err(invalid_op(
+        fe().invalid_channel,
+        &[("{channel}", channel), ("{val}", &val_str)],
+    ))
+}
+
+fn parse_hex_attr(
+    val: &Value,
+    attr: &str,
+    require_hash: bool,
+) -> std::result::Result<RgbColor, Error> {
+    let raw = val.as_str();
+    let is_valid = raw.is_some_and(|s| {
+        let rest = if require_hash {
+            s.strip_prefix('#')
+        } else {
+            Some(s)
+        };
+        rest.is_some_and(|digits| is_valid_hex_len(digits, 6))
+    });
+    if is_valid && let Some(s) = raw {
+        return RgbColor::from_hex(s)
+            .map_err(|e| Error::new(ErrorKind::InvalidOperation, e.to_string()));
+    }
+    let val_str = val.to_string();
+    Err(invalid_op(
+        fe().invalid_hex_attr,
+        &[("{attr}", attr), ("{val}", &val_str)],
+    ))
 }
 
 fn extract_rgb(val: &Value) -> std::result::Result<RgbColor, Error> {
     if val.is_undefined() {
-        return Err(Error::new(
-            ErrorKind::UndefinedError,
-            "Color filter cannot be applied to an undefined value",
-        ));
+        return Err(undefined_err(fe().undefined_color, &[]));
     }
 
     if let Some(obj) = val.downcast_object_ref::<RgbColorObject>() {
@@ -63,48 +96,18 @@ fn extract_rgb(val: &Value) -> std::result::Result<RgbColor, Error> {
         if let Ok(hex_val) = val.get_attr("hex")
             && !hex_val.is_undefined()
         {
-            let Some(s) = hex_val.as_str() else {
-                return Err(Error::new(
-                    ErrorKind::InvalidOperation,
-                    format!("Invalid 6-digit hex color in 'hex': '{hex_val}'"),
-                ));
-            };
-            if let Some(rest) = s.strip_prefix('#')
-                && is_valid_hex_len(rest, 6)
-            {
-                return RgbColor::from_hex(s)
-                    .map_err(|e| Error::new(ErrorKind::InvalidOperation, e.to_string()));
-            }
-            return Err(Error::new(
-                ErrorKind::InvalidOperation,
-                format!("Invalid 6-digit hex color in 'hex': '{s}'"),
-            ));
+            return parse_hex_attr(&hex_val, "hex", true);
         }
 
         if let Ok(strip_val) = val.get_attr("strip")
             && !strip_val.is_undefined()
         {
-            let Some(s) = strip_val.as_str() else {
-                return Err(Error::new(
-                    ErrorKind::InvalidOperation,
-                    format!("Invalid 6-digit hex color in 'strip': '{strip_val}'"),
-                ));
-            };
-            if is_valid_hex_len(s, 6) {
-                return RgbColor::from_hex(s)
-                    .map_err(|e| Error::new(ErrorKind::InvalidOperation, e.to_string()));
-            }
-            return Err(Error::new(
-                ErrorKind::InvalidOperation,
-                format!("Invalid 6-digit hex color in 'strip': '{s}'"),
-            ));
+            return parse_hex_attr(&strip_val, "strip", false);
         }
     }
 
-    Err(Error::new(
-        ErrorKind::InvalidOperation,
-        format!("Expected color object or HEX string, got '{val}'"),
-    ))
+    let val_str = val.to_string();
+    Err(invalid_op(fe().expected_color, &[("{val}", &val_str)]))
 }
 
 fn parse_bounded_number(
@@ -114,32 +117,30 @@ fn parse_bounded_number(
     filter_name: &str,
 ) -> std::result::Result<f64, Error> {
     if val.is_undefined() {
-        return Err(Error::new(
-            ErrorKind::UndefinedError,
-            format!("{filter_name} filter argument is undefined"),
+        return Err(undefined_err(
+            fe().undefined_arg,
+            &[("{filter}", filter_name)],
         ));
     }
-    if val.kind() != ValueKind::Number {
-        return Err(Error::new(
-            ErrorKind::InvalidOperation,
-            format!("Expected numeric argument in [{min}, {max}] for {filter_name}, got '{val}'"),
-        ));
+    if val.kind() == ValueKind::Number
+        && let Ok(n) = f64::try_from(val.clone())
+        && n.is_finite()
+        && (min..=max).contains(&n)
+    {
+        return Ok(if n == 0.0 { 0.0 } else { n });
     }
-    let n = f64::try_from(val.clone()).map_err(|_| {
-        Error::new(
-            ErrorKind::InvalidOperation,
-            format!("Expected numeric argument in [{min}, {max}] for {filter_name}, got '{val}'"),
-        )
-    })?;
-    if !n.is_finite() || !(min..=max).contains(&n) {
-        return Err(Error::new(
-            ErrorKind::InvalidOperation,
-            format!(
-                "Argument for {filter_name} must be a finite number in [{min}, {max}], got '{n}'"
-            ),
-        ));
-    }
-    Ok(if n == 0.0 { 0.0 } else { n })
+    let min_str = min.to_string();
+    let max_str = max.to_string();
+    let val_str = val.to_string();
+    Err(invalid_op(
+        fe().expected_number_range,
+        &[
+            ("{min}", &min_str),
+            ("{max}", &max_str),
+            ("{filter}", filter_name),
+            ("{val}", &val_str),
+        ],
+    ))
 }
 
 fn parse_alpha_byte(val: Option<Value>, filter_name: &str) -> std::result::Result<u8, Error> {
@@ -147,38 +148,35 @@ fn parse_alpha_byte(val: Option<Value>, filter_name: &str) -> std::result::Resul
         return Ok(0xff);
     };
     if v.is_undefined() {
-        return Err(Error::new(
-            ErrorKind::UndefinedError,
-            format!("{filter_name} alpha argument is undefined"),
+        return Err(undefined_err(
+            fe().undefined_alpha,
+            &[("{filter}", filter_name)],
         ));
     }
     match v.kind() {
         ValueKind::String => {
-            let raw = v.as_str().unwrap_or("");
-            let a = raw.trim();
-            if !is_valid_hex_len(a, 2) {
-                return Err(Error::new(
-                    ErrorKind::InvalidOperation,
-                    format!("Expected 2-digit hex alpha for {filter_name}, got '{a}'"),
-                ));
+            let a = v.as_str().unwrap_or("").trim();
+            if is_valid_hex_len(a, 2)
+                && let Ok(byte) = u8::from_str_radix(a, 16)
+            {
+                return Ok(byte);
             }
-            u8::from_str_radix(a, 16).map_err(|_| {
-                Error::new(
-                    ErrorKind::InvalidOperation,
-                    format!("Expected 2-digit hex alpha for {filter_name}, got '{a}'"),
-                )
-            })
+            Err(invalid_op(
+                fe().invalid_hex_alpha,
+                &[("{filter}", filter_name), ("{val}", a)],
+            ))
         }
         ValueKind::Number => {
             let f = parse_bounded_number(&v, 0.0, 1.0, filter_name)?;
             Ok((f * 255.0).round() as u8)
         }
-        _ => Err(Error::new(
-            ErrorKind::InvalidOperation,
-            format!(
-                "Expected 2-digit hex string or float in [0.0, 1.0] for {filter_name}, got '{v}'"
-            ),
-        )),
+        _ => {
+            let val_str = v.to_string();
+            Err(invalid_op(
+                fe().invalid_alpha_type,
+                &[("{filter}", filter_name), ("{val}", &val_str)],
+            ))
+        }
     }
 }
 
@@ -212,6 +210,16 @@ fn mix_channel(a: u8, b: u8, t: f64) -> u8 {
         .clamp(0.0, 255.0) as u8
 }
 
+fn too_many_args_err(filter_name: &str, max: &str) -> Error {
+    Error::new(
+        ErrorKind::TooManyArguments,
+        render_tpl(
+            fe().too_many_args,
+            &[("{filter}", filter_name), ("{max}", max)],
+        ),
+    )
+}
+
 fn single_optional_arg(
     args: Rest<Value>,
     filter_name: &str,
@@ -219,10 +227,7 @@ fn single_optional_arg(
     let mut iter = args.0.into_iter();
     let first = iter.next();
     if iter.next().is_some() {
-        return Err(Error::new(
-            ErrorKind::TooManyArguments,
-            format!("{filter_name} filter accepts at most 1 argument"),
-        ));
+        return Err(too_many_args_err(filter_name, "1"));
     }
     Ok(first)
 }
@@ -387,10 +392,7 @@ pub(super) fn register_filters(env: &mut Environment<'static>) {
                 None => RgbColor::new(0x00, 0x00, 0x00),
             };
             if iter.next().is_some() {
-                return Err(Error::new(
-                    ErrorKind::TooManyArguments,
-                    "auto_fg filter accepts at most 2 arguments",
-                ));
+                return Err(too_many_args_err("auto_fg", "2"));
             }
             let chosen = if bg.contrast_ratio(&light_c) >= bg.contrast_ratio(&dark_c) {
                 light_c

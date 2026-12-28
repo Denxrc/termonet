@@ -33,7 +33,7 @@ fn resolve_tui_wallpaper(state: &mut AppState, cli_wallpaper: Option<&str>) -> O
             return Some(p);
         }
         let t = termonet::i18n::get_translations(state.config.language);
-        state.status_message = Some(format!("{}: {}", t.wallpaper_error_not_found, cli_p));
+        state.status_message = Some(format!("{}: {}", t.tui.wallpaper_error_not_found, cli_p));
         state.status_is_error = true;
         return None;
     }
@@ -189,7 +189,7 @@ fn init_tui_palette_state(
                 state.active_preset_hash = None;
                 state.status_message = Some(format!(
                     "{} '{preset_name}': {}",
-                    t.status_error_prefix,
+                    t.tui.status_error_prefix,
                     err.display_with(t)
                 ));
                 state.status_is_error = true;
@@ -242,7 +242,7 @@ fn init_tui_palette_state(
                     let t = termonet::i18n::get_translations(state.config.language);
                     state.status_message = Some(format!(
                         "{} {}: {}",
-                        t.wallpaper_error_decode,
+                        t.tui.wallpaper_error_decode,
                         path.display(),
                         e.display_with(t)
                     ));
@@ -254,7 +254,7 @@ fn init_tui_palette_state(
         {
             let _ = path;
             let t = termonet::i18n::get_translations(state.config.language);
-            state.status_message = Some(t.status_images_disabled.to_string());
+            state.status_message = Some(t.tui.status_images_disabled.to_string());
             state.status_is_error = true;
         }
     }
@@ -418,6 +418,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
     #[cfg(feature = "tui")]
     let is_first_run = loaded_config.is_none();
     let config = loaded_config.unwrap_or_default();
+    termonet::i18n::set_active_language(config.language);
 
     // 1. Fast-path check for headless CLI mode (skip registry network checks on --toggle-theme / --theme)
     if is_headless {
@@ -491,6 +492,7 @@ fn run_with_args(args: &[String]) -> Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
+    termonet::i18n::set_active_language(termonet::i18n::resolve_language());
     let args: Vec<String> = env::args().collect();
     match run_with_args(&args) {
         Ok(()) => std::process::ExitCode::SUCCESS,

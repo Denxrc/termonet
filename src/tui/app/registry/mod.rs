@@ -211,7 +211,7 @@ impl AppState {
                                     format!("[{repo}]")
                                 } else {
                                     let t = get_translations(self.config.language);
-                                    format!("[{repo}] {}", t.programs_badge_incompatible)
+                                    format!("[{repo}] {}", t.tui.programs_badge_incompatible)
                                 };
                                 items.push(ProgramItem {
                                     id: entry.id.clone(),
@@ -243,7 +243,7 @@ impl AppState {
                     let t = get_translations(self.config.language);
                     self.registry_notice = Some(format!(
                         "{} {}",
-                        t.registry_offline_notice,
+                        t.tui.registry_offline_notice,
                         err.display_with(t)
                     ));
                 }
@@ -308,7 +308,7 @@ impl AppState {
                         self.pending_registry_task = None;
                         let t = get_translations(self.config.language);
                         self.set_status(
-                            format!("{} Registry worker disconnected", t.status_error_prefix),
+                            format!("{} Registry worker disconnected", t.tui.status_error_prefix),
                             true,
                         );
                         updated = true;
@@ -332,20 +332,20 @@ impl AppState {
     {
         let t = get_translations(self.config.language);
         let Some(ref reg) = self.registry else {
-            self.set_status(t.registry_unavailable_err.to_string(), true);
+            self.set_status(t.tui.registry_unavailable_err.to_string(), true);
             return;
         };
 
         if self.async_registry {
             if self.pending_registry_task.is_some() || self.pending_queued_registry_task.is_some() {
-                self.set_status(t.registry_loading.to_string(), false);
+                self.set_status(t.tui.registry_loading.to_string(), false);
                 return;
             }
             if self.pending_startup_task.is_some() {
                 // Serialize user registry operations behind startup auto-update so concurrent
                 // background updates cannot race with user install/remove/update actions.
                 self.pending_queued_registry_task = Some(Box::new(task_fn));
-                self.set_status(t.registry_loading.to_string(), false);
+                self.set_status(t.tui.registry_loading.to_string(), false);
                 return;
             }
             let reg_c = Arc::clone(reg);
@@ -358,10 +358,10 @@ impl AppState {
                 }) {
                 Ok(_) => {
                     self.pending_registry_task = Some(rx);
-                    self.set_status(t.registry_loading.to_string(), false);
+                    self.set_status(t.tui.registry_loading.to_string(), false);
                 }
                 Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(format!("{} {}", t.tui.status_error_prefix, err), true);
                 }
             }
         } else {

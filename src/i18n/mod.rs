@@ -5,8 +5,76 @@ pub mod locales;
 #[path = "mod_test.rs"]
 mod tests;
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use crate::config::{AppConfig, AppPaths, Language};
-pub use locales::{EN_TRANSLATIONS, RU_TRANSLATIONS, Translations};
+pub use locales::{
+    CliStrings, EN_TRANSLATIONS, ErrorStrings, FilterErrorStrings, RU_TRANSLATIONS, Translations,
+};
+#[cfg(feature = "tui")]
+pub use locales::{TuiStrings, WizardStrings};
+
+const LANG_EN: u8 = 0;
+const LANG_RU: u8 = 1;
+
+static ACTIVE_LANGUAGE: AtomicU8 = AtomicU8::new(LANG_EN);
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LANG_OVERRIDE: std::cell::Cell<Option<Language>> =
+        const { std::cell::Cell::new(None) };
+}
+
+const fn encode_language(lang: Language) -> u8 {
+    match lang {
+        Language::En => LANG_EN,
+        Language::Ru => LANG_RU,
+    }
+}
+
+const fn decode_language(code: u8) -> Language {
+    match code {
+        LANG_RU => Language::Ru,
+        _ => Language::En,
+    }
+}
+
+/// Returns the active process language (honoring thread-local test overrides in unit tests).
+#[must_use]
+pub fn active_language() -> Language {
+    #[cfg(test)]
+    if let Some(lang) = TEST_LANG_OVERRIDE.with(std::cell::Cell::get) {
+        return lang;
+    }
+    decode_language(ACTIVE_LANGUAGE.load(Ordering::Relaxed))
+}
+
+/// Sets the active process language used by [`current`].
+pub fn set_active_language(lang: Language) {
+    ACTIVE_LANGUAGE.store(encode_language(lang), Ordering::Relaxed);
+}
+
+/// Returns localized string resources for the active process language.
+#[must_use]
+pub fn current() -> &'static Translations {
+    get_translations(active_language())
+}
+
+/// Temporarily overrides [`active_language`] on the current thread for deterministic parallel tests.
+#[cfg(test)]
+pub fn with_language<T>(lang: Language, f: impl FnOnce() -> T) -> T {
+    struct RestoreGuard(Option<Language>);
+
+    impl Drop for RestoreGuard {
+        fn drop(&mut self) {
+            TEST_LANG_OVERRIDE.with(|cell| cell.set(self.0));
+        }
+    }
+
+    let previous = TEST_LANG_OVERRIDE.with(|cell| cell.replace(Some(lang)));
+    let _guard = RestoreGuard(previous);
+    f()
+}
 
 /// Returns localized string resources for the selected language.
 #[must_use]

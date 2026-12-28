@@ -584,3 +584,88 @@ fn test_new_filters_reject_invalid_inputs() {
         );
     }
 }
+
+#[test]
+fn test_filter_errors_localize_with_active_language() {
+    let engine = TemplateEngine::new();
+    let palette = GeneratedPalette::from_seed_color_with_options(
+        MaterialRgb::new(0x21, 0x96, 0xf3),
+        crate::core::PaletteOptions::default(),
+    );
+
+    crate::i18n::with_language(crate::config::Language::Ru, || {
+        let range_err =
+            render_with_palette(&engine, "{{ active.primary | rgba(2.0) }}", &palette, true)
+                .expect_err("Expected range error");
+        assert!(
+            range_err.to_string().contains("Ожидалось конечное число"),
+            "Expected Russian range error, got: {range_err}"
+        );
+
+        let alpha_err = render_with_palette(
+            &engine,
+            "{{ active.primary | hypr_rgba(missing) }}",
+            &palette,
+            true,
+        )
+        .expect_err("Expected undefined alpha error");
+        assert!(
+            alpha_err
+                .to_string()
+                .contains("Аргумент прозрачности фильтра"),
+            "Expected Russian undefined alpha error, got: {alpha_err}"
+        );
+
+        let args_err = render_with_palette(
+            &engine,
+            "{{ active.primary | rgba(0.5, 0.2) }}",
+            &palette,
+            true,
+        )
+        .expect_err("Expected too many args error");
+        assert!(
+            args_err
+                .to_string()
+                .contains("Фильтр rgba принимает не более 1"),
+            "Expected Russian too-many-args error, got: {args_err}"
+        );
+    });
+
+    crate::i18n::with_language(crate::config::Language::En, || {
+        let range_err =
+            render_with_palette(&engine, "{{ active.primary | rgba(2.0) }}", &palette, true)
+                .expect_err("Expected range error");
+        assert!(
+            range_err.to_string().contains("Expected finite number"),
+            "Expected English range error, got: {range_err}"
+        );
+
+        let alpha_err = render_with_palette(
+            &engine,
+            "{{ active.primary | hypr_rgba(missing) }}",
+            &palette,
+            true,
+        )
+        .expect_err("Expected undefined alpha error");
+        assert!(
+            alpha_err
+                .to_string()
+                .contains("alpha argument is undefined"),
+            "Expected English undefined alpha error, got: {alpha_err}"
+        );
+
+        let args_err = render_with_palette(
+            &engine,
+            "{{ active.primary | rgba(0.5, 0.2) }}",
+            &palette,
+            true,
+        )
+        .expect_err("Expected too many args error");
+        assert!(
+            args_err
+                .to_string()
+                .contains("rgba filter accepts at most 1"),
+            "Expected English too-many-args error, got: {args_err}"
+        );
+    });
+}

@@ -175,35 +175,35 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
         let mut spans = vec![
             Span::styled("←/→", key_style),
             Span::raw(" "),
-            Span::styled(t.hint_steps_nav, muted_style),
+            Span::styled(t.tui.hint_steps_nav, muted_style),
             Span::styled(" · ", sep_style),
             Span::styled("1-5", key_style),
             Span::raw(" "),
-            Span::styled(t.hint_jump, muted_style),
+            Span::styled(t.tui.hint_jump, muted_style),
             Span::styled(" · ", sep_style),
             Span::styled("↑/↓", key_style),
             Span::raw(" "),
-            Span::styled(t.hint_select, muted_style),
+            Span::styled(t.tui.hint_select, muted_style),
             Span::styled(" · ", sep_style),
             Span::styled("Space/Enter", key_style),
             Span::raw(" "),
-            Span::styled(t.hint_choose, muted_style),
+            Span::styled(t.tui.hint_choose, muted_style),
         ];
 
         if is_opened_from_main {
             spans.push(Span::styled(" · ", sep_style));
             spans.push(Span::styled("Esc", quit_style));
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(t.hint_cancel, muted_style));
+            spans.push(Span::styled(t.tui.hint_cancel, muted_style));
             spans.push(Span::styled(" · ", sep_style));
             spans.push(Span::styled("q", quit_style));
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(t.hint_quit, muted_style));
+            spans.push(Span::styled(t.tui.hint_quit, muted_style));
         } else {
             spans.push(Span::styled(" · ", sep_style));
             spans.push(Span::styled("q/Esc", quit_style));
             spans.push(Span::raw(" "));
-            spans.push(Span::styled(t.hint_quit, muted_style));
+            spans.push(Span::styled(t.tui.hint_quit, muted_style));
         }
         spans
     } else {
@@ -214,7 +214,7 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(t.hint_steps_nav, Style::default().fg(text_muted)),
+            Span::styled(t.tui.hint_steps_nav, Style::default().fg(text_muted)),
             Span::raw("  "),
             Span::styled(
                 " [1-5] ",
@@ -222,7 +222,7 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(t.hint_jump, Style::default().fg(text_muted)),
+            Span::styled(t.tui.hint_jump, Style::default().fg(text_muted)),
             Span::raw("  "),
             Span::styled(
                 " [↑/↓] ",
@@ -230,7 +230,7 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(t.hint_select, Style::default().fg(text_muted)),
+            Span::styled(t.tui.hint_select, Style::default().fg(text_muted)),
             Span::raw("  "),
             Span::styled(
                 " [Space/Enter] ",
@@ -238,7 +238,7 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
                     .fg(primary_color)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(t.hint_choose, Style::default().fg(text_muted)),
+            Span::styled(t.tui.hint_choose, Style::default().fg(text_muted)),
             Span::raw("  "),
         ];
 
@@ -249,7 +249,10 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
                     .fg(secondary_color)
                     .add_modifier(Modifier::BOLD),
             ));
-            spans.push(Span::styled(t.hint_cancel, Style::default().fg(text_muted)));
+            spans.push(Span::styled(
+                t.tui.hint_cancel,
+                Style::default().fg(text_muted),
+            ));
             spans.push(Span::raw("  "));
             spans.push(Span::styled(
                 " [q] ",
@@ -257,7 +260,10 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
                     .fg(secondary_color)
                     .add_modifier(Modifier::BOLD),
             ));
-            spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
+            spans.push(Span::styled(
+                t.tui.hint_quit,
+                Style::default().fg(text_muted),
+            ));
         } else {
             spans.push(Span::styled(
                 " [q/Esc] ",
@@ -265,7 +271,10 @@ pub fn render_wizard(frame: &mut Frame, area: Rect, state: &AppState) {
                     .fg(secondary_color)
                     .add_modifier(Modifier::BOLD),
             ));
-            spans.push(Span::styled(t.hint_quit, Style::default().fg(text_muted)));
+            spans.push(Span::styled(
+                t.tui.hint_quit,
+                Style::default().fg(text_muted),
+            ));
         }
         spans
     };
@@ -318,7 +327,7 @@ fn render_wizard_header(frame: &mut Frame, area: Rect, state: &AppState, use_pix
         }
 
         let subtitle = Line::from(vec![Span::styled(
-            t.wizard_title,
+            t.wizard.title,
             Style::default()
                 .fg(secondary_color)
                 .add_modifier(Modifier::BOLD),
@@ -338,7 +347,7 @@ fn render_wizard_header(frame: &mut Frame, area: Rect, state: &AppState, use_pix
             ])
             .split(area);
 
-        let title_len = "TERMONET • ".chars().count() + t.wizard_title.chars().count();
+        let title_len = "TERMONET • ".chars().count() + t.wizard.title.chars().count();
         let mut title_spans = Vec::with_capacity(5);
         let show_accents = state.is_atmosphere_active()
             && state.active_holiday.is_some()
@@ -368,7 +377,7 @@ fn render_wizard_header(frame: &mut Frame, area: Rect, state: &AppState, use_pix
         ));
         title_spans.push(Span::styled("• ", Style::default().fg(secondary_color)));
         title_spans.push(Span::styled(
-            t.wizard_title,
+            t.wizard.title,
             Style::default().fg(text_color),
         ));
         if let Some(style) = accent_style {
@@ -407,29 +416,29 @@ fn render_step_pills(frame: &mut Frame, area: Rect, active_step: WizardStep, sta
     let env_label: std::borrow::Cow<'static, str> = if is_monitors_substep {
         std::borrow::Cow::Owned(format!(
             "{}{}",
-            t.wizard_step_env, t.wizard_step_monitors_tag
+            t.wizard.step_env, t.wizard.step_monitors_tag
         ))
     } else {
-        std::borrow::Cow::Borrowed(t.wizard_step_env)
+        std::borrow::Cow::Borrowed(t.wizard.step_env)
     };
 
     let steps: [(WizardStep, std::borrow::Cow<'static, str>); 5] = [
         (
             WizardStep::Language,
-            std::borrow::Cow::Borrowed(t.wizard_step_lang),
+            std::borrow::Cow::Borrowed(t.wizard.step_lang),
         ),
         (
             WizardStep::Appearance,
-            std::borrow::Cow::Borrowed(t.wizard_step_appearance),
+            std::borrow::Cow::Borrowed(t.wizard.step_appearance),
         ),
         (WizardStep::Environment, env_label),
         (
             WizardStep::Programs,
-            std::borrow::Cow::Borrowed(t.wizard_step_programs),
+            std::borrow::Cow::Borrowed(t.wizard.step_programs),
         ),
         (
             WizardStep::Finish,
-            std::borrow::Cow::Borrowed(t.wizard_step_finish),
+            std::borrow::Cow::Borrowed(t.wizard.step_finish),
         ),
     ];
 

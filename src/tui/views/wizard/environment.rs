@@ -29,17 +29,17 @@ pub(super) fn render_step_environment(
 
     let tokens = crate::tui::views::common::UiTokens::from_state(state);
     let block =
-        crate::tui::views::common::card_block_titled(t.wizard_env_title, true, &tokens, text_muted);
+        crate::tui::views::common::card_block_titled(t.wizard.env_title, true, &tokens, text_muted);
 
     let mut lines = vec![section_header_line(
-        t.wizard_server_sec,
+        t.wizard.server_sec,
         area.width,
         secondary_color,
     )];
 
     let server_options = [
-        (t.wizard_server_wayland, DisplayServer::Wayland),
-        (t.wizard_server_x11, DisplayServer::X11),
+        (t.wizard.server_wayland, DisplayServer::Wayland),
+        (t.wizard.server_x11, DisplayServer::X11),
     ];
 
     for (idx, (label, server)) in server_options.into_iter().enumerate() {
@@ -57,25 +57,25 @@ pub(super) fn render_step_environment(
     }
 
     lines.push(section_header_line(
-        t.wizard_backend_sec,
+        t.wizard.backend_sec,
         area.width,
         secondary_color,
     ));
 
     let backend_label = |b: WallpaperBackend| -> &'static str {
         match b {
-            WallpaperBackend::Auto => t.wizard_backend_auto,
-            WallpaperBackend::Swww => t.wizard_backend_swww,
-            WallpaperBackend::Hyprpaper => t.wizard_backend_hyprpaper,
-            WallpaperBackend::Awww => t.wizard_backend_awww,
-            WallpaperBackend::Wpaperd => t.wizard_backend_wpaperd,
-            WallpaperBackend::Swaybg => t.wizard_backend_swaybg,
-            WallpaperBackend::Mpvpaper => t.wizard_backend_mpvpaper,
-            WallpaperBackend::Gnome => t.wizard_backend_gnome,
-            WallpaperBackend::Kde => t.wizard_backend_kde,
-            WallpaperBackend::Feh => t.wizard_backend_feh,
-            WallpaperBackend::Nitrogen => t.wizard_backend_nitrogen,
-            WallpaperBackend::Manual => t.wizard_backend_manual,
+            WallpaperBackend::Auto => t.wizard.backend_auto,
+            WallpaperBackend::Swww => t.wizard.backend_swww,
+            WallpaperBackend::Hyprpaper => t.wizard.backend_hyprpaper,
+            WallpaperBackend::Awww => t.wizard.backend_awww,
+            WallpaperBackend::Wpaperd => t.wizard.backend_wpaperd,
+            WallpaperBackend::Swaybg => t.wizard.backend_swaybg,
+            WallpaperBackend::Mpvpaper => t.wizard.backend_mpvpaper,
+            WallpaperBackend::Gnome => t.wizard.backend_gnome,
+            WallpaperBackend::Kde => t.wizard.backend_kde,
+            WallpaperBackend::Feh => t.wizard.backend_feh,
+            WallpaperBackend::Nitrogen => t.wizard.backend_nitrogen,
+            WallpaperBackend::Manual => t.wizard.backend_manual,
         }
     };
 
@@ -86,7 +86,7 @@ pub(super) fn render_step_environment(
         lines.push(Line::from(vec![
             Span::raw("   "),
             Span::styled(
-                t.wizard_no_backends_notice,
+                t.wizard.no_backends_notice,
                 Style::default().fg(Color::Yellow),
             ),
         ]));
@@ -145,7 +145,7 @@ pub(super) fn render_step_monitors(
 
     let tokens = crate::tui::views::common::UiTokens::from_state(state);
     let block = crate::tui::views::common::card_block_titled(
-        t.wizard_monitors_title,
+        t.wizard.monitors_title,
         true,
         &tokens,
         text_muted,
@@ -153,11 +153,11 @@ pub(super) fn render_step_monitors(
 
     let mut lines = vec![
         Line::raw(""),
-        section_header_line(t.wizard_monitors_sec, area.width, secondary_color),
+        section_header_line(t.wizard.monitors_sec, area.width, secondary_color),
         Line::raw(""),
         Line::from(vec![
             Span::raw("   "),
-            Span::styled(t.wizard_monitors_desc, Style::default().fg(text_muted)),
+            Span::styled(t.wizard.monitors_desc, Style::default().fg(text_muted)),
             Span::raw(" "),
         ]),
         Line::raw(""),

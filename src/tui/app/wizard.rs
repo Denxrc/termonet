@@ -41,7 +41,7 @@ impl AppState {
 
         if let Err(e) = self.save_config_target(&saved_config) {
             self.set_status(
-                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                 true,
             );
             return Err(e);
@@ -58,19 +58,23 @@ impl AppState {
         #[cfg(feature = "images")]
         {
             if !wallpaper_changed && self.active_preset.is_some() {
-                self.set_status(t.wizard_saved_success.to_string(), false);
+                self.set_status(t.wizard.saved_success.to_string(), false);
             } else if let Err(e) = self.reload_wallpaper() {
                 self.set_status(
-                    format!("{} {})", t.status_config_saved_wall_err, e.display_with(t)),
+                    format!(
+                        "{} {})",
+                        t.tui.status_config_saved_wall_err,
+                        e.display_with(t)
+                    ),
                     false,
                 );
             } else {
-                self.set_status(t.wizard_saved_success.to_string(), false);
+                self.set_status(t.wizard.saved_success.to_string(), false);
             }
         }
         #[cfg(not(feature = "images"))]
         {
-            self.set_status(t.wizard_saved_success.to_string(), false);
+            self.set_status(t.wizard.saved_success.to_string(), false);
         }
         Ok(())
     }
@@ -90,10 +94,10 @@ impl AppState {
             if !pending_ids.is_empty() {
                 if self.registry.is_none() {
                     let err = crate::error::TermonetError::Registry(
-                        t.registry_unavailable_err.to_string(),
+                        t.tui.registry_unavailable_err.to_string(),
                     );
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                         true,
                     );
                     return Err(err);
@@ -111,10 +115,10 @@ impl AppState {
                 } else {
                     let Some(ref reg) = self.registry else {
                         let err = crate::error::TermonetError::Registry(
-                            t.registry_unavailable_err.to_string(),
+                            t.tui.registry_unavailable_err.to_string(),
                         );
                         self.set_status(
-                            format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                            format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                             true,
                         );
                         return Err(err);
@@ -123,7 +127,7 @@ impl AppState {
                         Ok(p) => p,
                         Err(e) => {
                             self.set_status(
-                                format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                                format!("{} {}", t.tui.status_error_prefix, e.display_with(t)),
                                 true,
                             );
                             return Err(e);
@@ -176,6 +180,7 @@ impl AppState {
                         _ => {}
                     }
                     self.config.language = wizard.config.language;
+                    crate::i18n::set_active_language(self.config.language);
                 }
                 WizardStep::Appearance => {
                     match wizard.selected_idx {
@@ -244,7 +249,7 @@ impl AppState {
                         } = entry.status
                         {
                             let t = get_translations(self.config.language);
-                            self.set_status(t.registry_incompatible_err.to_string(), true);
+                            self.set_status(t.tui.registry_incompatible_err.to_string(), true);
                             return;
                         }
                         let before_len = wizard.config.enabled_programs.len();
@@ -284,6 +289,7 @@ impl AppState {
                     // Cancel and restore original in-memory config without modifying saved config
                     if let Some(orig) = w.original_config.take() {
                         self.config = orig;
+                        crate::i18n::set_active_language(self.config.language);
                     }
                     self.refresh_theme_mode();
                     self.is_wizard = false;
@@ -361,7 +367,7 @@ impl AppState {
                     if let Err(e) = self.finish_wizard() {
                         let t = get_translations(self.config.language);
                         self.set_status(
-                            format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                            format!("{} {}", t.tui.status_error_prefix, e.display_with(t)),
                             true,
                         );
                     }
@@ -513,7 +519,7 @@ impl AppState {
                 if let Err(e) = self.finish_wizard() {
                     let t = get_translations(self.config.language);
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, e.display_with(t)),
                         true,
                     );
                 }

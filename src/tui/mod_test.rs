@@ -123,11 +123,11 @@ fn test_wizard_render_both_languages() {
         let mut state = AppState::new_wizard(config);
 
         for (step, expected_title) in [
-            (WizardStep::Language, t.wizard_lang_title),
-            (WizardStep::Appearance, t.wizard_appearance_title),
-            (WizardStep::Environment, t.wizard_env_title),
-            (WizardStep::Programs, t.wizard_programs_title),
-            (WizardStep::Finish, t.wizard_finish_title),
+            (WizardStep::Language, t.wizard.lang_title),
+            (WizardStep::Appearance, t.wizard.appearance_title),
+            (WizardStep::Environment, t.wizard.env_title),
+            (WizardStep::Programs, t.wizard.programs_title),
+            (WizardStep::Finish, t.wizard.finish_title),
         ] {
             if let Some(ref mut w) = state.wizard_state {
                 w.step = step;
@@ -1936,7 +1936,7 @@ fn test_wizard_environment_shows_no_backends_notice_without_images() {
         .collect();
     let t = crate::i18n::get_translations(crate::config::Language::En);
     assert!(
-        text.contains(t.wizard_no_backends_notice),
+        text.contains(t.wizard.no_backends_notice),
         "Expected empty backend notice in wizard without images, got:\n{text}"
     );
 }
@@ -2043,7 +2043,7 @@ fn test_wallpaper_modal_renders_when_palette_is_none() {
         .collect();
     let t = get_translations(crate::config::Language::En);
     assert!(
-        text.contains(t.wallpaper_input_title.trim()),
+        text.contains(t.tui.wallpaper_input_title.trim()),
         "Modal title must render even when palette is None, got:\n{text}"
     );
 }
@@ -2549,7 +2549,7 @@ fn test_render_confirm_modal_displays_v2_extra_files_and_patches_en_and_ru() {
         });
         let t = get_translations(lang);
         state.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
-            title: t.registry_confirm_install_title.to_string(),
+            title: t.tui.registry_confirm_install_title.to_string(),
             warning_lines: Vec::new(),
             action: ConfirmAction::InstallProgram {
                 id: "v2modal".into(),
@@ -2576,8 +2576,8 @@ fn test_render_confirm_modal_displays_v2_extra_files_and_patches_en_and_ru() {
             .collect();
 
         for expected in [
-            t.registry_modal_field_extra_file.trim(),
-            t.registry_modal_field_patch.trim(),
+            t.tui.registry_modal_field_extra_file.trim(),
+            t.tui.registry_modal_field_patch.trim(),
             "~/.config/v2/extra.css",
             "~/.config/v2/style.css",
             "[create_if_missing]",
@@ -3772,7 +3772,7 @@ fn test_tui_v2_language_switch_refreshes_program_descriptions_and_clears_status(
             extra_targets: Vec::new(),
             enabled: true,
             reload_cmd: Some("killall -SIGUSR1 kitty".into()),
-            reload_desc: Some(get_translations(Language::En).hook_desc_kitty.into()),
+            reload_desc: Some(get_translations(Language::En).tui.hook_desc_kitty.into()),
             hook_enabled: true,
             rule: None,
             catalog_status: None,
@@ -3784,7 +3784,7 @@ fn test_tui_v2_language_switch_refreshes_program_descriptions_and_clears_status(
             extra_targets: Vec::new(),
             enabled: true,
             reload_cmd: Some("custom --reload".into()),
-            reload_desc: Some(get_translations(Language::En).hook_desc_generic.into()),
+            reload_desc: Some(get_translations(Language::En).tui.hook_desc_generic.into()),
             hook_enabled: true,
             rule: None,
             catalog_status: None,
@@ -3810,11 +3810,11 @@ fn test_tui_v2_language_switch_refreshes_program_descriptions_and_clears_status(
     let ru = get_translations(Language::Ru);
     assert_eq!(
         state.programs[0].reload_desc.as_deref(),
-        Some(ru.hook_desc_kitty)
+        Some(ru.tui.hook_desc_kitty)
     );
     assert_eq!(
         state.programs[1].reload_desc.as_deref(),
-        Some(ru.hook_desc_generic)
+        Some(ru.tui.hook_desc_generic)
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -4079,7 +4079,7 @@ fn test_force_update_modal_does_not_show_yellow_hook_warning_and_refresh_preserv
     );
     let t = get_translations(crate::config::Language::En);
     state.active_modal = Some(ActiveModal::Confirm(crate::tui::app::ConfirmModalState {
-        title: t.registry_confirm_update_title.to_string(),
+        title: t.tui.registry_confirm_update_title.to_string(),
         warning_lines: vec!["Modified rules: kitty".to_string()],
         action: crate::tui::app::ConfirmAction::ForceUpdatePrograms {
             ids: vec!["kitty".to_string()],
@@ -4097,7 +4097,7 @@ fn test_force_update_modal_does_not_show_yellow_hook_warning_and_refresh_preserv
     let modal_text: String = (0..24)
         .flat_map(|y| (0..100).map(move |x| modal_buf[(x, y)].symbol()))
         .collect();
-    assert!(!modal_text.contains(t.registry_hook_yellow_warning));
+    assert!(!modal_text.contains(t.tui.registry_hook_yellow_warning));
 
     // 2. Unsaved enabled & hook_enabled toggles survive refresh_catalog()
     let temp_dir = std::env::temp_dir().join(format!(
@@ -4189,8 +4189,11 @@ fn test_phase3_tui_polish_input_guards_source_picker_available_details_and_help_
         .map(|c| c.symbol())
         .collect();
     let t = get_translations(crate::config::Language::En);
-    assert!(picker_text.contains(t.modal_source_active_tag));
-    assert_eq!(picker_text.matches(t.modal_source_active_tag).count(), 1);
+    assert!(picker_text.contains(t.tui.modal_source_active_tag));
+    assert_eq!(
+        picker_text.matches(t.tui.modal_source_active_tag).count(),
+        1
+    );
     state.active_modal = None;
 
     // 3. 3. Apps Details omits Output: [official] for Available apps
@@ -4239,7 +4242,7 @@ fn test_phase3_tui_polish_input_guards_source_picker_available_details_and_help_
         .map(|c| c.symbol())
         .collect();
     assert!(help_text.contains("Tab / m"));
-    assert!(help_text.contains(t.help_theme_quick_monitor));
+    assert!(help_text.contains(t.tui.help_theme_quick_monitor));
 }
 
 #[test]

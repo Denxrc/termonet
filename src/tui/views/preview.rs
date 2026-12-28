@@ -56,7 +56,7 @@ pub fn render_preview(frame: &mut Frame, area: Rect, state: &AppState) {
             Color::Rgb(170, 90, 0)
         };
         let empty = Paragraph::new(Line::from(Span::styled(
-            t.no_wallpaper,
+            t.tui.no_wallpaper,
             Style::default().fg(warn_color),
         )))
         .alignment(Alignment::Center)
@@ -66,7 +66,7 @@ pub fn render_preview(frame: &mut Frame, area: Rect, state: &AppState) {
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(primary_color))
-                .title(t.preview_code_title),
+                .title(t.tui.preview_code_title),
         );
         frame.render_widget(empty, area);
         return;
@@ -264,7 +264,7 @@ fn render_code_preview_card(
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(primary_color).bg(bg))
         .style(base_style)
-        .title(t.preview_code_title);
+        .title(t.tui.preview_code_title);
 
     frame.render_widget(Paragraph::new(lines).style(base_style).block(block), area);
 }
@@ -286,27 +286,35 @@ fn render_wcag_card(
 
     let pairs: [(&'static str, RgbColor, RgbColor); 10] = [
         (
-            t.preview_pair_text_surface,
+            t.tui.preview_pair_text_surface,
             scheme.on_surface,
             scheme.surface,
         ),
         (
-            t.preview_pair_text_bg,
+            t.tui.preview_pair_text_bg,
             scheme.on_background,
             scheme.background,
         ),
-        (t.preview_pair_on_primary, scheme.on_primary, scheme.primary),
         (
-            t.preview_pair_on_primary_container,
+            t.tui.preview_pair_on_primary,
+            scheme.on_primary,
+            scheme.primary,
+        ),
+        (
+            t.tui.preview_pair_on_primary_container,
             scheme.on_primary_container,
             scheme.primary_container,
         ),
-        (t.preview_pair_on_error, scheme.on_error, scheme.error),
-        (t.preview_pair_term_fg_bg, term.foreground, term.background),
-        (t.preview_pair_ansi_red, term.color1, term.background),
-        (t.preview_pair_ansi_green, term.color2, term.background),
-        (t.preview_pair_ansi_yellow, term.color3, term.background),
-        (t.preview_pair_ansi_blue, term.color4, term.background),
+        (t.tui.preview_pair_on_error, scheme.on_error, scheme.error),
+        (
+            t.tui.preview_pair_term_fg_bg,
+            term.foreground,
+            term.background,
+        ),
+        (t.tui.preview_pair_ansi_red, term.color1, term.background),
+        (t.tui.preview_pair_ansi_green, term.color2, term.background),
+        (t.tui.preview_pair_ansi_yellow, term.color3, term.background),
+        (t.tui.preview_pair_ansi_blue, term.color4, term.background),
     ];
 
     let max_label_width = pairs
@@ -354,8 +362,8 @@ fn render_wcag_card(
 
     let title = format!(
         " {} {} ",
-        t.preview_wcag_title.trim(),
-        t.preview_tab_to_ansi
+        t.tui.preview_wcag_title.trim(),
+        t.tui.preview_tab_to_ansi
     );
     let tokens = super::common::UiTokens::from_state(state);
     let block = super::common::card_block_titled(&title, false, &tokens, state.text_muted());
@@ -400,8 +408,8 @@ fn render_ansi_table_card(
 
     let title = format!(
         " {} {} ",
-        t.preview_ansi_title.trim(),
-        t.preview_tab_to_wcag
+        t.tui.preview_ansi_title.trim(),
+        t.tui.preview_tab_to_wcag
     );
     let tokens = super::common::UiTokens::from_state(state);
     let block = super::common::card_block_titled(&title, false, &tokens, state.text_muted());

@@ -185,9 +185,9 @@ fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState, padded:
             .as_deref()
             .is_some_and(|h| h.starts_with("local:"));
         let origin_badge = if is_local {
-            t.preset_badge_local
+            t.tui.preset_badge_local
         } else {
-            t.preset_badge_builtin
+            t.tui.preset_badge_builtin
         };
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![
@@ -203,12 +203,15 @@ fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState, padded:
         ]));
         lines.push(Line::from(vec![
             Span::raw("   "),
-            Span::styled(t.theme_preset_engine_note, Style::default().fg(text_dim)),
+            Span::styled(
+                t.tui.theme_preset_engine_note,
+                Style::default().fg(text_dim),
+            ),
         ]));
     }
 
     let mut block =
-        super::common::card_block_titled(t.theme_controls_title, true, &tokens, text_muted);
+        super::common::card_block_titled(t.tui.theme_controls_title, true, &tokens, text_muted);
     if padded {
         block = block.padding(Padding::new(2, 2, 1, 1));
     }
@@ -223,12 +226,12 @@ fn render_controls_card(frame: &mut Frame, area: Rect, state: &AppState, padded:
 
 fn row_label(row: ThemeControlRow, t: &'static Translations) -> &'static str {
     match row {
-        ThemeControlRow::Mode => t.theme_row_mode,
-        ThemeControlRow::Source => t.theme_row_source,
-        ThemeControlRow::Monitor => t.theme_row_monitor,
-        ThemeControlRow::Seed => t.theme_row_seed,
-        ThemeControlRow::Variant => t.theme_row_variant,
-        ThemeControlRow::Contrast => t.theme_row_contrast,
+        ThemeControlRow::Mode => t.tui.theme_row_mode,
+        ThemeControlRow::Source => t.tui.theme_row_source,
+        ThemeControlRow::Monitor => t.tui.theme_row_monitor,
+        ThemeControlRow::Seed => t.tui.theme_row_seed,
+        ThemeControlRow::Variant => t.tui.theme_row_variant,
+        ThemeControlRow::Contrast => t.tui.theme_row_contrast,
     }
 }
 
@@ -253,22 +256,22 @@ fn append_row_value(
     match row {
         ThemeControlRow::Mode => {
             let mode_text = match state.config.tui_theme {
-                TuiTheme::Dark => t.theme_mode_dark.to_string(),
-                TuiTheme::Light => t.theme_mode_light.to_string(),
+                TuiTheme::Dark => t.tui.theme_mode_dark.to_string(),
+                TuiTheme::Light => t.tui.theme_mode_light.to_string(),
                 TuiTheme::System => {
                     let resolved = if state.is_dark_mode() {
-                        t.theme_mode_dark
+                        t.tui.theme_mode_dark
                     } else {
-                        t.theme_mode_light
+                        t.tui.theme_mode_light
                     };
-                    format!("{} ({resolved})", t.theme_mode_system)
+                    format!("{} ({resolved})", t.tui.theme_mode_system)
                 }
             };
             spans.push(Span::styled(mode_text, value_style));
         }
         ThemeControlRow::Source => {
             let source_text = if let Some(ref preset) = state.active_preset {
-                format!("{} {preset}", t.preset_source)
+                format!("{} {preset}", t.tui.preset_source)
             } else if let Some(color) = state.custom_seed_color {
                 format!("HEX {}", color.to_hex())
             } else if let Some(ref path) = state.wallpaper_path {
@@ -277,9 +280,9 @@ fn append_row_value(
                     .and_then(|n| n.to_str())
                     .filter(|s| !s.is_empty())
                     .unwrap_or(path.as_str());
-                format!("{} ({basename})", t.hint_wallpaper)
+                format!("{} ({basename})", t.tui.hint_wallpaper)
             } else {
-                t.no_wallpaper.to_string()
+                t.tui.no_wallpaper.to_string()
             };
             spans.push(Span::styled(source_text, value_style));
         }
@@ -407,8 +410,12 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState, padded: 
 
     let t = get_translations(state.config.language);
     let tokens = super::common::UiTokens::from_state(state);
-    let mut block =
-        super::common::card_block_titled(t.theme_palette_title, false, &tokens, state.text_muted());
+    let mut block = super::common::card_block_titled(
+        t.tui.theme_palette_title,
+        false,
+        &tokens,
+        state.text_muted(),
+    );
     if padded {
         block = block.padding(Padding::new(2, 2, 1, 1));
     }
@@ -422,7 +429,7 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState, padded: 
             Color::Rgb(170, 90, 0)
         };
         let empty = Paragraph::new(Line::from(Span::styled(
-            t.no_wallpaper,
+            t.tui.no_wallpaper,
             Style::default().fg(warn_color),
         )))
         .alignment(Alignment::Center)
@@ -440,41 +447,45 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState, padded: 
 
     let roles: [(&'static str, &RgbColor, Color); 8] = [
         (
-            t.role_primary,
+            t.tui.role_primary,
             &scheme.primary,
             Color::from(scheme.on_primary),
         ),
         (
-            t.role_on_primary,
+            t.tui.role_on_primary,
             &scheme.on_primary,
             contrast_fg(scheme.on_primary),
         ),
         (
-            t.role_primary_container,
+            t.tui.role_primary_container,
             &scheme.primary_container,
             Color::from(scheme.on_primary_container),
         ),
         (
-            t.role_secondary,
+            t.tui.role_secondary,
             &scheme.secondary,
             Color::from(scheme.on_secondary),
         ),
         (
-            t.role_tertiary,
+            t.tui.role_tertiary,
             &scheme.tertiary,
             Color::from(scheme.on_tertiary),
         ),
         (
-            t.role_surface,
+            t.tui.role_surface,
             &scheme.surface,
             Color::from(scheme.on_surface),
         ),
         (
-            t.role_background,
+            t.tui.role_background,
             &scheme.background,
             Color::from(scheme.on_background),
         ),
-        (t.role_error, &scheme.error, Color::from(scheme.on_error)),
+        (
+            t.tui.role_error,
+            &scheme.error,
+            Color::from(scheme.on_error),
+        ),
     ];
 
     let max_role_width = roles
@@ -498,7 +509,7 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState, padded: 
     lines.push(Line::raw(""));
     let compact_ansi = inner_width < 41;
     lines.push(render_ansi_strip_line(
-        t.theme_ansi_normal,
+        t.tui.theme_ansi_normal,
         &[
             term.color0,
             term.color1,
@@ -514,7 +525,7 @@ fn render_palette_card(frame: &mut Frame, area: Rect, state: &AppState, padded: 
         compact_ansi,
     ));
     lines.push(render_ansi_strip_line(
-        t.theme_ansi_bright,
+        t.tui.theme_ansi_bright,
         &[
             term.color8,
             term.color9,
@@ -540,13 +551,17 @@ fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) 
 
     let t = get_translations(state.config.language);
     let tokens = super::common::UiTokens::from_state(state);
-    let mut block =
-        super::common::card_block_titled(t.theme_preview_title, false, &tokens, state.text_muted())
-            .padding(Padding::new(2, 2, 1, 1));
+    let mut block = super::common::card_block_titled(
+        t.tui.theme_preview_title,
+        false,
+        &tokens,
+        state.text_muted(),
+    )
+    .padding(Padding::new(2, 2, 1, 1));
 
     let Some(ref palette) = state.palette else {
         let empty = Paragraph::new(Line::from(Span::styled(
-            t.no_wallpaper,
+            t.tui.no_wallpaper,
             Style::default().fg(state.text_muted()),
         )))
         .alignment(Alignment::Center)
@@ -566,9 +581,9 @@ fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) 
 
     let inner_height = block.inner(area).height;
     let mode_label = if is_dark {
-        t.theme_mode_dark
+        t.tui.theme_mode_dark
     } else {
-        t.theme_mode_light
+        t.tui.theme_mode_light
     };
     let meta_summary = if let Some(ref preset) = state.active_preset {
         format!("preset={preset}  mode={mode_label}")
@@ -584,7 +599,7 @@ fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) 
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(5);
     lines.push(Line::from(vec![
         Span::styled(
-            t.theme_preview_surface_sample,
+            t.tui.theme_preview_surface_sample,
             Style::default()
                 .fg(on_surface_fg)
                 .add_modifier(Modifier::BOLD),
@@ -606,7 +621,7 @@ fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) 
 
     lines.push(Line::from(vec![
         Span::styled(
-            format!(" {} ", t.role_primary),
+            format!(" {} ", t.tui.role_primary),
             Style::default()
                 .bg(Color::from(scheme.primary))
                 .fg(Color::from(scheme.on_primary))
@@ -614,7 +629,7 @@ fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) 
         ),
         Span::raw("  "),
         Span::styled(
-            format!(" {} ", t.role_secondary),
+            format!(" {} ", t.tui.role_secondary),
             Style::default()
                 .bg(Color::from(scheme.secondary))
                 .fg(Color::from(scheme.on_secondary))
@@ -622,7 +637,7 @@ fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) 
         ),
         Span::raw("  "),
         Span::styled(
-            format!(" {} ", t.role_tertiary),
+            format!(" {} ", t.tui.role_tertiary),
             Style::default()
                 .bg(Color::from(scheme.tertiary))
                 .fg(Color::from(scheme.on_tertiary))
@@ -630,7 +645,7 @@ fn render_surface_preview_card(frame: &mut Frame, area: Rect, state: &AppState) 
         ),
         Span::raw("  "),
         Span::styled(
-            format!(" {} ", t.role_error),
+            format!(" {} ", t.tui.role_error),
             Style::default()
                 .bg(Color::from(scheme.error))
                 .fg(Color::from(scheme.on_error))

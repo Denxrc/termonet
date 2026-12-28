@@ -192,7 +192,7 @@ fn render_winter_banner_snow_and_badge(
 
     // Reserve top-right holiday badge when horizontal space allows without crowding the banner.
     let mut badge_start_x = area_right;
-    let badge_text = format!("{} {}", t.preset_badge_holiday, t.holiday_name(holiday));
+    let badge_text = format!("{} {}", t.tui.preset_badge_holiday, t.holiday_name(holiday));
     let badge_cols = u16::try_from(badge_text.chars().count()).unwrap_or(u16::MAX);
     let right_margin = area_right.saturating_sub(right_start);
     if banner_area.width >= BADGE_MIN_TERMINAL_WIDTH && right_margin > badge_cols {

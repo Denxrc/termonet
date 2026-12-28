@@ -122,9 +122,9 @@ src/
 │       ├── apply.rs          # Step 4 (`4. Apply`): active theme summary, indented `extra_targets`, and execution status
 │       ├── modals.rs         # Global `ActiveModal` overlay renderer (`SourcePicker`, `VariantPicker`, `ContrastInput`, `Settings`, `WallpaperInput`, `Confirm`, `Help`)
 │       └── wizard/           # First-run onboarding wizard (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
-└── i18n/                     # Internationalization and localization catalogs
-    ├── mod.rs                # get_translations lookup function
-    └── locales/              # Translations struct (`mod.rs`) with `en.rs` and `ru.rs` string catalogs
+└── i18n/                     # Internationalization and modular domain localization catalogs
+    ├── mod.rs                # `active_language`, `set_active_language`, `current()`, `get_translations()`, `render_tpl()`
+    └── locales/              # Root `Translations` (`mod.rs`) split into `cli/`, `errors/` (+ `filters.rs`), `tui/` & `wizard/` (`#[cfg(feature = "tui")]`)
 ```
 
 ### File-by-File Responsibilities & Key Types
@@ -181,8 +181,8 @@ src/
 | `src/tui/views/apply.rs` | Step 4 (`4. Apply`): active theme summary, indented `extra_targets`, and execution status | `render_apply()` |
 | `src/tui/views/modals.rs` | Global `BorderType::Rounded` overlay renderer for all `ActiveModal` variants (over main views and Wizard) | `render_active_modal()` |
 | `src/tui/views/wizard/mod.rs` | First-run onboarding wizard shell (`intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
-| `src/i18n/mod.rs` | Translation catalog dispatcher | `get_translations(Language)` |
-| `src/i18n/locales/mod.rs` | Localization schema (`mod.rs`) with English (`en.rs`) and Russian (`ru.rs`) catalogs | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
+| `src/i18n/mod.rs` | Translation dispatcher & active process language state | `active_language()`, `set_active_language()`, `current()`, `get_translations(Language)` |
+| `src/i18n/locales/mod.rs` | Root schema combining domain sub-catalogs (`cli/`, `errors/` + `filters.rs`, feature-gated `tui/` & `wizard/`) | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
 
 ### 2.1 Cargo Feature Flags & Conditional Compilation Boundaries
 
@@ -990,7 +990,7 @@ Default and community application configs are no longer embedded in the `termone
    footer_spans.push(Span::styled("Contrast  ", Style::default().fg(text_muted)));
    ```
 3. **Update Translations**:
-   In `src/i18n/locales/mod.rs` (plus `en.rs` and `ru.rs`), add corresponding string fields to `Translations` for English and Russian catalogs.
+   In the appropriate domain sub-catalog under `src/i18n/locales/` (`tui/`, `wizard/`, `cli/`, or `errors/`), add corresponding string fields to both `en.rs` and `ru.rs` (verified automatically for placeholder parity by `src/i18n/mod_test.rs`).
 
 ---
 

@@ -58,20 +58,20 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
         .add_modifier(Modifier::BOLD);
 
     let mode_text = match state.config.tui_theme {
-        TuiTheme::Dark => t.theme_mode_dark.to_string(),
-        TuiTheme::Light => t.theme_mode_light.to_string(),
+        TuiTheme::Dark => t.tui.theme_mode_dark.to_string(),
+        TuiTheme::Light => t.tui.theme_mode_light.to_string(),
         TuiTheme::System => {
             let resolved = if state.is_dark_mode() {
-                t.theme_mode_dark
+                t.tui.theme_mode_dark
             } else {
-                t.theme_mode_light
+                t.tui.theme_mode_light
             };
-            format!("{} ({resolved})", t.theme_mode_system)
+            format!("{} ({resolved})", t.tui.theme_mode_system)
         }
     };
 
     let source_text = if let Some(ref preset) = state.active_preset {
-        format!("{} {preset}", t.preset_source)
+        format!("{} {preset}", t.tui.preset_source)
     } else if let Some(color) = state.custom_seed_color {
         format!("HEX {}", color.to_hex())
     } else if let Some(ref path) = state.wallpaper_path {
@@ -80,9 +80,9 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
             .and_then(|n| n.to_str())
             .filter(|s| !s.is_empty())
             .unwrap_or(path.as_str());
-        format!("{} ({basename})", t.hint_wallpaper)
+        format!("{} ({basename})", t.tui.hint_wallpaper)
     } else {
-        t.no_wallpaper.to_string()
+        t.tui.no_wallpaper.to_string()
     };
 
     let sep_span = || Span::styled(" · ", Style::default().fg(text_dim));
@@ -129,11 +129,12 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
         Line::raw(""),
         Line::from(vec![
             Span::styled("   ", btn_style),
-            Span::styled(t.apply_button, btn_style),
+            Span::styled(t.tui.apply_button, btn_style),
             Span::styled("   ", btn_style),
         ]),
     ];
-    let action_block = super::common::card_block_titled(t.apply_title, true, &tokens, text_muted);
+    let action_block =
+        super::common::card_block_titled(t.tui.apply_title, true, &tokens, text_muted);
     frame.render_widget(
         Paragraph::new(action_lines)
             .alignment(Alignment::Center)
@@ -150,7 +151,7 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
     let mut summary_lines = Vec::with_capacity(state.programs.len() * 2 + 8);
     summary_lines.push(Line::from(vec![
         Span::raw(" "),
-        Span::styled(t.apply_files_heading, heading_style),
+        Span::styled(t.tui.apply_files_heading, heading_style),
         Span::raw(" "),
     ]));
     summary_lines.push(Line::raw(""));
@@ -179,7 +180,7 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
     if !has_active_programs {
         summary_lines.push(Line::from(vec![
             Span::raw("   "),
-            Span::styled(t.apply_no_programs, Style::default().fg(text_dim)),
+            Span::styled(t.tui.apply_no_programs, Style::default().fg(text_dim)),
         ]));
     }
 
@@ -187,7 +188,7 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
     summary_lines.push(Line::raw(""));
     summary_lines.push(Line::from(vec![
         Span::raw(" "),
-        Span::styled(t.apply_hooks_heading, heading_style),
+        Span::styled(t.tui.apply_hooks_heading, heading_style),
         Span::raw(" "),
     ]));
     summary_lines.push(Line::raw(""));
@@ -215,7 +216,7 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
     if !has_active_hooks {
         summary_lines.push(Line::from(vec![
             Span::raw("   "),
-            Span::styled(t.apply_no_hooks, Style::default().fg(text_dim)),
+            Span::styled(t.tui.apply_no_hooks, Style::default().fg(text_dim)),
         ]));
     }
 
@@ -224,7 +225,7 @@ pub fn render_apply(frame: &mut Frame, area: Rect, state: &AppState) {
     let scroll_y = state.apply_scroll.min(max_scroll);
 
     let summary_block =
-        super::common::card_block_titled(t.apply_summary, false, &tokens, text_muted);
+        super::common::card_block_titled(t.tui.apply_summary, false, &tokens, text_muted);
     frame.render_widget(
         Paragraph::new(summary_lines)
             .block(summary_block)

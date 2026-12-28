@@ -203,7 +203,7 @@ fn render_source_picker_modal(
 
     frame.render_widget(Clear, popup_area);
 
-    let block = modal_block(t.modal_source_title, primary_color, state, popup_area);
+    let block = modal_block(t.tui.modal_source_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -231,7 +231,7 @@ fn render_source_picker_modal(
     body_lines.push(Line::from(vec![
         Span::raw("  "),
         Span::styled(
-            t.modal_source_sec_dynamic,
+            t.tui.modal_source_sec_dynamic,
             Style::default()
                 .fg(secondary_color)
                 .add_modifier(Modifier::BOLD),
@@ -250,7 +250,7 @@ fn render_source_picker_modal(
                         Span::styled(
                             format!(
                                 "{}: {}",
-                                t.modal_source_sec_seasonal,
+                                t.tui.modal_source_sec_seasonal,
                                 t.holiday_name(holiday)
                             ),
                             Style::default()
@@ -265,7 +265,7 @@ fn render_source_picker_modal(
                 body_lines.push(Line::from(vec![
                     Span::raw("  "),
                     Span::styled(
-                        t.modal_source_sec_presets,
+                        t.tui.modal_source_sec_presets,
                         Style::default()
                             .fg(secondary_color)
                             .add_modifier(Modifier::BOLD),
@@ -319,11 +319,11 @@ fn render_source_picker_modal(
                     && state.config.wallpaper_backend != WallpaperBackend::Manual;
                 let mut spans = vec![
                     cursor_span,
-                    Span::styled(t.modal_source_auto_wallpaper, label_style),
+                    Span::styled(t.tui.modal_source_auto_wallpaper, label_style),
                 ];
                 if is_active {
                     spans.push(Span::styled(
-                        t.modal_source_active_tag,
+                        t.tui.modal_source_active_tag,
                         with_bg(Style::default().fg(text_muted)),
                     ));
                 }
@@ -340,11 +340,11 @@ fn render_source_picker_modal(
                             && state.config.wallpaper_backend == WallpaperBackend::Manual));
                 let mut spans = vec![
                     cursor_span,
-                    Span::styled(t.modal_source_manual_or_hex, label_style),
+                    Span::styled(t.tui.modal_source_manual_or_hex, label_style),
                 ];
                 if is_active {
                     spans.push(Span::styled(
-                        t.modal_source_active_tag,
+                        t.tui.modal_source_active_tag,
                         with_bg(Style::default().fg(text_muted)),
                     ));
                 }
@@ -361,8 +361,8 @@ fn render_source_picker_modal(
                     .as_deref()
                     .is_some_and(|id| id.eq_ignore_ascii_case(&info.id));
                 let origin_badge = match info.origin {
-                    PresetOrigin::Builtin => t.preset_badge_builtin,
-                    PresetOrigin::Local(_) => t.preset_badge_local,
+                    PresetOrigin::Builtin => t.tui.preset_badge_builtin,
+                    PresetOrigin::Local(_) => t.tui.preset_badge_local,
                 };
                 let name_chars = info.name.chars().count();
                 let name_pad = max_preset_name.saturating_sub(name_chars).min(SPACES.len());
@@ -389,17 +389,17 @@ fn render_source_picker_modal(
                 if seasonal_holiday.is_some_and(|h| info.holiday == Some(h)) {
                     spans.push(Span::styled(" ", with_bg(Style::default())));
                     spans.push(Span::styled(
-                        t.preset_badge_holiday,
+                        t.tui.preset_badge_holiday,
                         with_bg(Style::default().fg(primary_color)),
                     ));
-                    used_cols += 1 + t.preset_badge_holiday.chars().count();
+                    used_cols += 1 + t.tui.preset_badge_holiday.chars().count();
                 }
                 if is_active {
                     spans.push(Span::styled(
-                        t.modal_source_active_tag,
+                        t.tui.modal_source_active_tag,
                         with_bg(Style::default().fg(text_muted)),
                     ));
-                    used_cols += t.modal_source_active_tag.chars().count();
+                    used_cols += t.tui.modal_source_active_tag.chars().count();
                 }
 
                 let subtitle = preset_concise_subtitle(&info.id, &info.description);
@@ -446,7 +446,7 @@ fn render_source_picker_modal(
 
     if let Some(footer) = footer_area {
         let hint = super::common::modal_hint_line(
-            t.modal_source_hint,
+            t.tui.modal_source_hint,
             &tokens,
             primary_color,
             text_muted,
@@ -537,7 +537,7 @@ fn render_variant_picker_modal(
 
     frame.render_widget(Clear, popup_area);
 
-    let block = modal_block(t.modal_variant_title, primary_color, state, popup_area);
+    let block = modal_block(t.tui.modal_variant_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -552,7 +552,7 @@ fn render_variant_picker_modal(
 
     if let Some(footer) = footer_area {
         let hint = super::common::modal_hint_line(
-            t.modal_variant_hint,
+            t.tui.modal_variant_hint,
             &tokens,
             primary_color,
             text_muted,
@@ -583,24 +583,24 @@ fn render_settings_modal(
         Language::En => "English",
     };
     let style_val = match state.config.tui_style {
-        TuiStyle::Expressive => t.val_style_expressive,
-        TuiStyle::Classic => t.val_style_classic,
+        TuiStyle::Expressive => t.tui.val_style_expressive,
+        TuiStyle::Classic => t.tui.val_style_classic,
     };
     let font_val = match state.config.font_mode {
-        FontMode::Pixel => t.val_pixel_font,
-        FontMode::Standard => t.val_standard_font,
+        FontMode::Pixel => t.tui.val_pixel_font,
+        FontMode::Standard => t.tui.val_standard_font,
     };
     let holiday_val = match state.config.holiday_mode {
         crate::core::HolidayMode::Auto => {
             if let Some(id) = crate::core::holiday::current_local_date()
                 .and_then(crate::core::holiday::holiday_for_date)
             {
-                format!("{} ({})", t.settings_val_auto, t.holiday_name(id))
+                format!("{} ({})", t.tui.settings_val_auto, t.holiday_name(id))
             } else {
-                t.settings_val_auto.to_string()
+                t.tui.settings_val_auto.to_string()
             }
         }
-        crate::core::HolidayMode::Off => t.settings_val_off.to_string(),
+        crate::core::HolidayMode::Off => t.tui.settings_val_off.to_string(),
         crate::core::HolidayMode::Forced(id) => t.holiday_name(id).to_string(),
     };
     let server_val = match state.config.display_server {
@@ -609,41 +609,47 @@ fn render_settings_modal(
     };
     let backend_val = super::common::backend_short_label(state.config.wallpaper_backend, t);
     let backups_val = if state.effective_create_backups() {
-        t.settings_val_on
+        t.tui.settings_val_on
     } else {
-        t.settings_val_off
+        t.tui.settings_val_off
     };
     let auto_update_val = if state.config.auto_update_rules {
-        t.settings_val_on
+        t.tui.settings_val_on
     } else {
-        t.settings_val_off
+        t.tui.settings_val_off
     };
 
     let rows: [(&'static str, std::borrow::Cow<'_, str>); 8] = [
         (
-            t.settings_row_language,
+            t.tui.settings_row_language,
             std::borrow::Cow::Borrowed(lang_val),
         ),
         (
-            t.settings_row_tui_style,
+            t.tui.settings_row_tui_style,
             std::borrow::Cow::Borrowed(style_val),
         ),
-        (t.settings_row_font, std::borrow::Cow::Borrowed(font_val)),
-        (t.settings_row_holiday, std::borrow::Cow::Owned(holiday_val)),
         (
-            t.settings_row_server,
+            t.tui.settings_row_font,
+            std::borrow::Cow::Borrowed(font_val),
+        ),
+        (
+            t.tui.settings_row_holiday,
+            std::borrow::Cow::Owned(holiday_val),
+        ),
+        (
+            t.tui.settings_row_server,
             std::borrow::Cow::Borrowed(server_val),
         ),
         (
-            t.settings_row_backend,
+            t.tui.settings_row_backend,
             std::borrow::Cow::Borrowed(backend_val),
         ),
         (
-            t.settings_row_backups,
+            t.tui.settings_row_backups,
             std::borrow::Cow::Borrowed(backups_val),
         ),
         (
-            t.settings_row_auto_update,
+            t.tui.settings_row_auto_update,
             std::borrow::Cow::Borrowed(auto_update_val),
         ),
     ];
@@ -726,7 +732,7 @@ fn render_settings_modal(
             Span::raw("   ")
         },
         Span::styled(
-            t.settings_row_wizard,
+            t.tui.settings_row_wizard,
             if is_wizard_selected {
                 Style::default()
                     .fg(primary_color)
@@ -746,7 +752,7 @@ fn render_settings_modal(
 
     frame.render_widget(Clear, popup_area);
 
-    let block = modal_block(t.modal_settings_title, primary_color, state, popup_area);
+    let block = modal_block(t.tui.modal_settings_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -761,7 +767,7 @@ fn render_settings_modal(
 
     if let Some(footer) = footer_area {
         let hint = super::common::modal_hint_line(
-            t.modal_settings_hint,
+            t.tui.modal_settings_hint,
             &tokens,
             primary_color,
             text_muted,
@@ -793,7 +799,12 @@ fn render_wallpaper_input_modal(
     };
     frame.render_widget(Clear, popup_area);
 
-    let block = modal_block(t.wallpaper_input_title, primary_color, state, popup_area);
+    let block = modal_block(
+        t.tui.wallpaper_input_title,
+        primary_color,
+        state,
+        popup_area,
+    );
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -843,7 +854,10 @@ fn render_wallpaper_input_modal(
 
     let prompt_line = Line::from(vec![
         Span::raw("  "),
-        Span::styled(t.wallpaper_input_prompt, Style::default().fg(text_muted)),
+        Span::styled(
+            t.tui.wallpaper_input_prompt,
+            Style::default().fg(text_muted),
+        ),
     ]);
     frame.render_widget(
         Paragraph::new(prompt_line).wrap(Wrap { trim: false }),
@@ -887,7 +901,7 @@ fn render_wallpaper_input_modal(
         ]));
     }
     let mut hint_line = super::common::modal_hint_line(
-        t.wallpaper_input_hint,
+        t.tui.wallpaper_input_hint,
         &tokens,
         primary_color,
         text_muted,
@@ -920,7 +934,7 @@ fn render_contrast_input_modal(
     };
     frame.render_widget(Clear, popup_area);
 
-    let block = modal_block(t.contrast_input_title, primary_color, state, popup_area);
+    let block = modal_block(t.tui.contrast_input_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -993,7 +1007,10 @@ fn render_contrast_input_modal(
     let slider_line = Line::from(std::mem::take(&mut slider_spans));
 
     let mut preset_spans = vec![
-        Span::styled(t.contrast_input_presets, Style::default().fg(text_muted)),
+        Span::styled(
+            t.tui.contrast_input_presets,
+            Style::default().fg(text_muted),
+        ),
         Span::raw("  "),
     ];
     let (active_bg, active_fg) = if let Some(scheme) = state.active_scheme() {
@@ -1064,7 +1081,7 @@ fn render_contrast_input_modal(
             ),
             Span::raw(" "),
             Span::styled(
-                t.contrast_input_preview_text,
+                t.tui.contrast_input_preview_text,
                 Style::default().fg(text_muted),
             ),
             Span::raw(" "),
@@ -1087,7 +1104,7 @@ fn render_contrast_input_modal(
             ),
             Span::raw(" "),
             Span::styled(
-                t.contrast_input_preview_accent,
+                t.tui.contrast_input_preview_accent,
                 Style::default().fg(text_muted),
             ),
             Span::raw(" "),
@@ -1101,7 +1118,7 @@ fn render_contrast_input_modal(
     };
 
     let hint_line = Line::from(Span::styled(
-        t.contrast_input_hint,
+        t.tui.contrast_input_hint,
         Style::default().fg(text_dim),
     ));
 
@@ -1149,7 +1166,7 @@ fn render_confirm_modal(
             body_lines.push(Line::from(vec![
                 Span::raw("  "),
                 Span::styled(
-                    t.registry_modal_install_intro,
+                    t.tui.registry_modal_install_intro,
                     Style::default().fg(text_muted),
                 ),
             ]));
@@ -1158,13 +1175,16 @@ fn render_confirm_modal(
             for item in prepared {
                 let pv = &item.preview;
                 let ver_label = if pv.template_version == 0 {
-                    format!("  ({} v{})", t.registry_modal_rule_label, pv.rule_version)
+                    format!(
+                        "  ({} v{})",
+                        t.tui.registry_modal_rule_label, pv.rule_version
+                    )
                 } else {
                     format!(
                         "  ({} v{} · {} v{})",
-                        t.registry_modal_rule_label,
+                        t.tui.registry_modal_rule_label,
                         pv.rule_version,
-                        t.registry_modal_template_label,
+                        t.tui.registry_modal_template_label,
                         pv.template_version
                     )
                 };
@@ -1194,7 +1214,7 @@ fn render_confirm_modal(
                     body_lines.push(Line::from(vec![
                         Span::styled("    • ", Style::default().fg(text_dim)),
                         Span::styled(
-                            t.registry_modal_field_output,
+                            t.tui.registry_modal_field_output,
                             Style::default().fg(secondary_color),
                         ),
                         Span::raw(" "),
@@ -1205,7 +1225,7 @@ fn render_confirm_modal(
                     body_lines.push(Line::from(vec![
                         Span::styled("    • ", Style::default().fg(text_dim)),
                         Span::styled(
-                            t.registry_modal_field_target,
+                            t.tui.registry_modal_field_target,
                             Style::default().fg(secondary_color),
                         ),
                         Span::raw(" "),
@@ -1216,7 +1236,7 @@ fn render_confirm_modal(
                     body_lines.push(Line::from(vec![
                         Span::styled("    • ", Style::default().fg(text_dim)),
                         Span::styled(
-                            t.registry_modal_field_extra_file,
+                            t.tui.registry_modal_field_extra_file,
                             Style::default().fg(secondary_color),
                         ),
                         Span::raw(" "),
@@ -1226,7 +1246,7 @@ fn render_confirm_modal(
                         body_lines.push(Line::from(vec![
                             Span::styled("      → ", Style::default().fg(text_dim)),
                             Span::styled(
-                                t.registry_modal_field_target,
+                                t.tui.registry_modal_field_target,
                                 Style::default().fg(secondary_color),
                             ),
                             Span::raw(" "),
@@ -1238,7 +1258,7 @@ fn render_confirm_modal(
                     body_lines.push(Line::from(vec![
                         Span::styled("    • ", Style::default().fg(text_dim)),
                         Span::styled(
-                            t.registry_modal_field_patch,
+                            t.tui.registry_modal_field_patch,
                             Style::default().fg(secondary_color),
                         ),
                         Span::raw(" "),
@@ -1254,7 +1274,7 @@ fn render_confirm_modal(
                                 .add_modifier(Modifier::BOLD),
                         ),
                         Span::styled(
-                            t.registry_modal_field_hook,
+                            t.tui.registry_modal_field_hook,
                             Style::default()
                                 .fg(Color::Yellow)
                                 .add_modifier(Modifier::BOLD),
@@ -1272,7 +1292,7 @@ fn render_confirm_modal(
                     body_lines.push(Line::from(vec![
                         Span::raw("    "),
                         Span::styled(
-                            t.registry_modal_conflict_hint,
+                            t.tui.registry_modal_conflict_hint,
                             Style::default()
                                 .fg(Color::Yellow)
                                 .add_modifier(Modifier::BOLD),
@@ -1318,7 +1338,7 @@ fn render_confirm_modal(
         body_lines.push(Line::from(vec![
             Span::raw("  "),
             Span::styled(
-                t.registry_hook_yellow_warning,
+                t.tui.registry_hook_yellow_warning,
                 Style::default()
                     .fg(Color::Yellow)
                     .add_modifier(Modifier::BOLD),
@@ -1391,16 +1411,19 @@ fn render_confirm_modal(
         Style::default().fg(text_muted)
     };
     let button_line = Line::from(vec![
-        Span::styled(format!(" [ {} ] ", t.btn_confirm), confirm_style),
+        Span::styled(format!(" [ {} ] ", t.tui.btn_confirm), confirm_style),
         Span::raw("   "),
-        Span::styled(format!(" [ {} ] ", t.btn_cancel), cancel_style),
+        Span::styled(format!(" [ {} ] ", t.tui.btn_cancel), cancel_style),
     ])
     .alignment(Alignment::Center);
 
     let hint_text = if max_scroll > 0 {
-        format!("{}   [↑/↓] {}", t.registry_confirm_hint, t.scroll_hint)
+        format!(
+            "{}   [↑/↓] {}",
+            t.tui.registry_confirm_hint, t.tui.scroll_hint
+        )
     } else {
-        t.registry_confirm_hint.to_string()
+        t.tui.registry_confirm_hint.to_string()
     };
     let footer_lines = if footer_h >= 2 {
         vec![
@@ -1441,76 +1464,86 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
     let mut lines: Vec<Line<'_>> = vec![
         Line::from(vec![
             Span::raw("  "),
-            Span::styled(t.help_sec_global, sec_style),
+            Span::styled(t.tui.help_sec_global, sec_style),
         ]),
-        help_row("← / →, 1-4", t.help_key_tabs, key_style, text_color),
-        help_row("s / F2", t.help_key_settings, key_style, text_color),
-        help_row("F1 / ?", t.help_key_help, key_style, text_color),
-        help_row("q / Esc", t.help_key_quit, key_style, text_color),
+        help_row("← / →, 1-4", t.tui.help_key_tabs, key_style, text_color),
+        help_row("s / F2", t.tui.help_key_settings, key_style, text_color),
+        help_row("F1 / ?", t.tui.help_key_help, key_style, text_color),
+        help_row("q / Esc", t.tui.help_key_quit, key_style, text_color),
         Line::raw(""),
     ];
 
     let tab_name = match state.current_step {
-        Step::Theme => t.tab_theme,
-        Step::Preview => t.tab_preview,
-        Step::Apps => t.tab_apps,
-        Step::Apply => t.tab_apply,
+        Step::Theme => t.tui.tab_theme,
+        Step::Preview => t.tui.tab_preview,
+        Step::Apps => t.tui.tab_apps,
+        Step::Apply => t.tui.tab_apply,
     };
     lines.push(Line::from(vec![
         Span::raw("  "),
-        Span::styled(format!("{} ({})", t.help_sec_tab, tab_name), sec_style),
+        Span::styled(format!("{} ({})", t.tui.help_sec_tab, tab_name), sec_style),
     ]));
 
     match state.current_step {
         Step::Theme => {
-            lines.push(help_row("↑ / ↓", t.help_theme_nav, key_style, text_color));
             lines.push(help_row(
-                "Enter / Space",
-                t.help_theme_activate,
+                "↑ / ↓",
+                t.tui.help_theme_nav,
                 key_style,
                 text_color,
             ));
-            lines.push(help_row("[ / ]", t.help_theme_step, key_style, text_color));
+            lines.push(help_row(
+                "Enter / Space",
+                t.tui.help_theme_activate,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row(
+                "[ / ]",
+                t.tui.help_theme_step,
+                key_style,
+                text_color,
+            ));
             lines.push(help_row(
                 "- / +",
-                t.help_theme_contrast,
+                t.tui.help_theme_contrast,
                 key_style,
                 text_color,
             ));
             lines.push(help_row(
                 "w / o",
-                t.help_theme_quick_path,
+                t.tui.help_theme_quick_path,
                 key_style,
                 text_color,
             ));
             #[cfg(feature = "wallpaper")]
             lines.push(help_row(
                 "r",
-                t.help_theme_quick_auto,
+                t.tui.help_theme_quick_auto,
                 key_style,
                 text_color,
             ));
             lines.push(help_row(
                 "p / v",
-                t.help_theme_quick_pickers,
+                t.tui.help_theme_quick_pickers,
                 key_style,
                 text_color,
             ));
             lines.push(help_row(
                 "t",
-                t.help_theme_quick_mode,
+                t.tui.help_theme_quick_mode,
                 key_style,
                 text_color,
             ));
             lines.push(help_row(
                 "c",
-                t.help_theme_quick_seed,
+                t.tui.help_theme_quick_seed,
                 key_style,
                 text_color,
             ));
             lines.push(help_row(
                 "Tab / m",
-                t.help_theme_quick_monitor,
+                t.tui.help_theme_quick_monitor,
                 key_style,
                 text_color,
             ));
@@ -1518,31 +1551,41 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
         Step::Preview => {
             lines.push(help_row(
                 "Tab / Space",
-                t.help_preview_toggle,
+                t.tui.help_preview_toggle,
                 key_style,
                 text_color,
             ));
         }
         Step::Apps => {
-            lines.push(help_row("↑ / ↓", t.help_apps_nav, key_style, text_color));
             lines.push(help_row(
-                "Space / Enter",
-                t.help_apps_toggle,
+                "↑ / ↓",
+                t.tui.help_apps_nav,
                 key_style,
                 text_color,
             ));
-            lines.push(help_row("x", t.help_apps_hook, key_style, text_color));
+            lines.push(help_row(
+                "Space / Enter",
+                t.tui.help_apps_toggle,
+                key_style,
+                text_color,
+            ));
+            lines.push(help_row("x", t.tui.help_apps_hook, key_style, text_color));
             #[cfg(feature = "registry")]
             lines.push(Line::from(vec![
                 Span::raw("   "),
-                Span::styled(t.help_apps_registry, Style::default().fg(text_muted)),
+                Span::styled(t.tui.help_apps_registry, Style::default().fg(text_muted)),
             ]));
         }
         Step::Apply => {
-            lines.push(help_row("Enter", t.help_apply_run, key_style, text_color));
+            lines.push(help_row(
+                "Enter",
+                t.tui.help_apply_run,
+                key_style,
+                text_color,
+            ));
             lines.push(help_row(
                 "↑ / ↓, PgUp/Dn",
-                t.help_apply_scroll,
+                t.tui.help_apply_scroll,
                 key_style,
                 text_color,
             ));
@@ -1559,7 +1602,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
 
     frame.render_widget(Clear, popup_area);
 
-    let block = modal_block(t.modal_help_title, primary_color, state, popup_area);
+    let block = modal_block(t.tui.modal_help_title, primary_color, state, popup_area);
     let inner_area = block.inner(popup_area);
     frame.render_widget(block, popup_area);
 
@@ -1585,7 +1628,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, state: &AppState) {
 
     if let Some(footer) = footer_area {
         let hint = super::common::modal_hint_line(
-            t.modal_help_hint,
+            t.tui.modal_help_hint,
             &tokens,
             primary_color,
             text_muted,
@@ -1647,14 +1690,14 @@ fn active_marker(
 
 fn variant_description(variant: SchemeVariant, t: &'static Translations) -> &'static str {
     match variant {
-        SchemeVariant::Content => t.variant_desc_content,
-        SchemeVariant::TonalSpot => t.variant_desc_tonal_spot,
-        SchemeVariant::Vibrant => t.variant_desc_vibrant,
-        SchemeVariant::Expressive => t.variant_desc_expressive,
-        SchemeVariant::Fidelity => t.variant_desc_fidelity,
-        SchemeVariant::Monochrome => t.variant_desc_monochrome,
-        SchemeVariant::Neutral => t.variant_desc_neutral,
-        SchemeVariant::Rainbow => t.variant_desc_rainbow,
-        SchemeVariant::FruitSalad => t.variant_desc_fruit_salad,
+        SchemeVariant::Content => t.tui.variant_desc_content,
+        SchemeVariant::TonalSpot => t.tui.variant_desc_tonal_spot,
+        SchemeVariant::Vibrant => t.tui.variant_desc_vibrant,
+        SchemeVariant::Expressive => t.tui.variant_desc_expressive,
+        SchemeVariant::Fidelity => t.tui.variant_desc_fidelity,
+        SchemeVariant::Monochrome => t.tui.variant_desc_monochrome,
+        SchemeVariant::Neutral => t.tui.variant_desc_neutral,
+        SchemeVariant::Rainbow => t.tui.variant_desc_rainbow,
+        SchemeVariant::FruitSalad => t.tui.variant_desc_fruit_salad,
     }
 }

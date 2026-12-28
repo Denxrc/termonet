@@ -20,7 +20,7 @@ impl AppState {
         if let Some(CatalogStatus::Available { compatible, .. }) = item.catalog_status {
             let t = get_translations(self.config.language);
             if !compatible {
-                self.set_status(t.registry_incompatible_err.to_string(), true);
+                self.set_status(t.tui.registry_incompatible_err.to_string(), true);
                 return;
             }
             #[cfg(feature = "registry")]
@@ -37,7 +37,7 @@ impl AppState {
             }
             #[cfg(not(feature = "registry"))]
             {
-                self.set_status(t.registry_unavailable_err.to_string(), true);
+                self.set_status(t.tui.registry_unavailable_err.to_string(), true);
             }
             return;
         }
@@ -65,11 +65,11 @@ impl AppState {
             return;
         };
         if !matches!(item.catalog_status, Some(CatalogStatus::Installed { .. })) {
-            self.set_status(t.registry_local_remove_blocked.to_string(), true);
+            self.set_status(t.tui.registry_local_remove_blocked.to_string(), true);
             return;
         }
         let mut warning_lines = vec![
-            t.registry_modal_remove_desc.to_string(),
+            t.tui.registry_modal_remove_desc.to_string(),
             format!("• rules/{}.toml", item.id),
         ];
         match item.rule.as_ref() {
@@ -88,9 +88,9 @@ impl AppState {
                 warning_lines.push(format!("• templates/{}.tmpl", item.id));
             }
         }
-        warning_lines.push(t.registry_modal_remove_safe.to_string());
+        warning_lines.push(t.tui.registry_modal_remove_safe.to_string());
         self.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
-            title: t.registry_confirm_remove_title.to_string(),
+            title: t.tui.registry_confirm_remove_title.to_string(),
             warning_lines,
             action: ConfirmAction::RemoveProgram { id: item.id },
             scroll: 0,
@@ -149,7 +149,7 @@ impl AppState {
                     return;
                 }
                 if self.registry.is_none() {
-                    self.set_status(t.registry_unavailable_err.to_string(), true);
+                    self.set_status(t.tui.registry_unavailable_err.to_string(), true);
                     return;
                 }
                 let create_backups = self.effective_create_backups();

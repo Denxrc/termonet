@@ -258,7 +258,7 @@ pub(crate) fn modal_hint_line<'a>(
 #[must_use]
 pub(super) fn backend_short_label(backend: WallpaperBackend, t: &Translations) -> &str {
     match backend {
-        WallpaperBackend::Auto => t.settings_val_auto,
+        WallpaperBackend::Auto => t.tui.settings_val_auto,
         WallpaperBackend::Swww => "swww",
         WallpaperBackend::Hyprpaper => "hyprpaper",
         WallpaperBackend::Awww => "awww",
@@ -269,7 +269,7 @@ pub(super) fn backend_short_label(backend: WallpaperBackend, t: &Translations) -
         WallpaperBackend::Kde => "KDE Plasma",
         WallpaperBackend::Feh => "feh",
         WallpaperBackend::Nitrogen => "nitrogen",
-        WallpaperBackend::Manual => t.wizard_backend_manual,
+        WallpaperBackend::Manual => t.wizard.backend_manual,
     }
 }
 

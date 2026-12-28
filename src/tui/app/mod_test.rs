@@ -97,7 +97,7 @@ fn test_tui_complete_wizard_save_without_images_sets_success_status() {
     assert!(!state.status_is_error);
     assert_eq!(
         state.status_message.as_deref(),
-        Some(t.wizard_saved_success)
+        Some(t.wizard.saved_success)
     );
 
     let _ = std::fs::remove_file(&temp_cfg);
@@ -530,7 +530,7 @@ fn test_empty_programs_views_render_empty_message_at_minimal_inner_height() {
         .map(|c| c.symbol())
         .collect();
     assert!(
-        buf_text.contains(t.programs_empty),
+        buf_text.contains(t.tui.programs_empty),
         "render_apps must still show programs_empty when inner_height == 1"
     );
 
@@ -554,7 +554,7 @@ fn test_empty_programs_views_render_empty_message_at_minimal_inner_height() {
         .map(|c| c.symbol())
         .collect();
     assert!(
-        wiz_text.contains(t.programs_empty),
+        wiz_text.contains(t.tui.programs_empty),
         "wizard render_step_programs must still show programs_empty when inner_height == 1"
     );
 }

@@ -21,7 +21,7 @@ impl AppState {
                         self.set_status(
                             format!(
                                 "{} {}",
-                                t.registry_updated_success,
+                                t.tui.registry_updated_success,
                                 report.updated.join(", ")
                             ),
                             false,
@@ -29,7 +29,8 @@ impl AppState {
                     }
                 }
                 AutoUpdateOutcome::FailedNonFatal(warn) => {
-                    self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, warn));
+                    self.registry_notice =
+                        Some(format!("{} {}", t.tui.registry_offline_notice, warn));
                 }
                 _ => {}
             },
@@ -37,13 +38,13 @@ impl AppState {
                 if let Err(err) = res {
                     self.registry_notice = Some(format!(
                         "{} {}",
-                        t.registry_offline_notice,
+                        t.tui.registry_offline_notice,
                         err.display_with(t)
                     ));
                 }
                 self.refresh_catalog();
                 if self.registry_notice.is_none()
-                    && self.status_message.as_deref() == Some(t.registry_loading)
+                    && self.status_message.as_deref() == Some(t.tui.registry_loading)
                 {
                     self.status_message = None;
                 }
@@ -55,7 +56,7 @@ impl AppState {
                         .any(|p| p.preview.reload_trust == HookTrustLevel::Yellow);
                     let warning_lines = Self::build_install_warning_lines(&prepared);
                     self.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
-                        title: t.registry_confirm_install_title.to_string(),
+                        title: t.tui.registry_confirm_install_title.to_string(),
                         warning_lines,
                         action: ConfirmAction::InstallProgram { id, prepared },
                         scroll: 0,
@@ -63,13 +64,13 @@ impl AppState {
                         show_yellow_hook_warning: has_yellow,
                         focus_cancel: has_yellow,
                     }));
-                    if self.status_message.as_deref() == Some(t.registry_loading) {
+                    if self.status_message.as_deref() == Some(t.tui.registry_loading) {
                         self.status_message = None;
                     }
                 }
                 Err(err) => {
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                         true,
                     );
                 }
@@ -86,11 +87,11 @@ impl AppState {
                     let title = if prepared.len() > 1 {
                         format!(
                             "{} ({}) ",
-                            t.registry_confirm_install_title.trim_end(),
+                            t.tui.registry_confirm_install_title.trim_end(),
                             prepared.len()
                         )
                     } else {
-                        t.registry_confirm_install_title.to_string()
+                        t.tui.registry_confirm_install_title.to_string()
                     };
                     self.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
                         title,
@@ -104,13 +105,13 @@ impl AppState {
                         show_yellow_hook_warning: has_yellow,
                         focus_cancel: has_yellow,
                     }));
-                    if self.status_message.as_deref() == Some(t.registry_loading) {
+                    if self.status_message.as_deref() == Some(t.tui.registry_loading) {
                         self.status_message = None;
                     }
                 }
                 Err(err) => {
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                         true,
                     );
                 }
@@ -135,20 +136,20 @@ impl AppState {
                         if !report.skipped_modified.is_empty() {
                             warning_lines.push(format!(
                                 "⚠ {} {}",
-                                t.registry_modal_update_intro,
+                                t.tui.registry_modal_update_intro,
                                 report.skipped_modified.join(", ")
                             ));
                         }
                         if !report.skipped_hook_changed.is_empty() {
                             warning_lines.push(format!(
                                 "{} {}",
-                                t.registry_hook_changed_notice,
+                                t.tui.registry_hook_changed_notice,
                                 report.skipped_hook_changed.join(", ")
                             ));
                         }
-                        warning_lines.push(t.registry_modal_update_desc.to_string());
+                        warning_lines.push(t.tui.registry_modal_update_desc.to_string());
                         self.active_modal = Some(ActiveModal::Confirm(ConfirmModalState {
-                            title: t.registry_confirm_update_title.to_string(),
+                            title: t.tui.registry_confirm_update_title.to_string(),
                             warning_lines,
                             action: ConfirmAction::ForceUpdatePrograms { ids },
                             scroll: 0,
@@ -156,30 +157,30 @@ impl AppState {
                             show_yellow_hook_warning: false,
                             focus_cancel: true,
                         }));
-                        if self.status_message.as_deref() == Some(t.registry_loading) {
+                        if self.status_message.as_deref() == Some(t.tui.registry_loading) {
                             self.status_message = None;
                         }
                     } else if !report.updated.is_empty() {
                         self.set_status(
                             format!(
                                 "{} {}",
-                                t.registry_updated_success,
+                                t.tui.registry_updated_success,
                                 report.updated.join(", ")
                             ),
                             false,
                         );
                     } else if !report.errors.is_empty() {
                         self.set_status(
-                            format!("{} {}", t.status_error_prefix, report.errors.join("; ")),
+                            format!("{} {}", t.tui.status_error_prefix, report.errors.join("; ")),
                             true,
                         );
                     } else {
-                        self.set_status(t.registry_up_to_date.to_string(), false);
+                        self.set_status(t.tui.registry_up_to_date.to_string(), false);
                     }
                 }
                 Err(err) => {
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                         true,
                     );
                 }
@@ -197,17 +198,19 @@ impl AppState {
                     let save_res = self.save_config_target(&self.config);
                     self.refresh_catalog();
                     match save_res {
-                        Ok(()) => self
-                            .set_status(format!("{} {}", t.registry_installed_success, id), false),
+                        Ok(()) => self.set_status(
+                            format!("{} {}", t.tui.registry_installed_success, id),
+                            false,
+                        ),
                         Err(e) => self.set_status(
-                            format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                            format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                             true,
                         ),
                     }
                 }
                 Err(err) => {
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                         true,
                     );
                 }
@@ -221,7 +224,7 @@ impl AppState {
                 }
                 Err(err) => {
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                         true,
                     );
                 }
@@ -231,15 +234,15 @@ impl AppState {
                     self.refresh_catalog();
                     if !report.errors.is_empty() {
                         self.set_status(
-                            format!("{} {}", t.status_error_prefix, report.errors.join("; ")),
+                            format!("{} {}", t.tui.status_error_prefix, report.errors.join("; ")),
                             true,
                         );
                     } else if report.updated.is_empty() {
                         self.set_status(
                             format!(
                                 "{} {} ({})",
-                                t.status_error_prefix,
-                                t.registry_no_programs_updated,
+                                t.tui.status_error_prefix,
+                                t.tui.registry_no_programs_updated,
                                 ids.join(", ")
                             ),
                             true,
@@ -248,7 +251,7 @@ impl AppState {
                         self.set_status(
                             format!(
                                 "{} {}",
-                                t.registry_updated_success,
+                                t.tui.registry_updated_success,
                                 report.updated.join(", ")
                             ),
                             false,
@@ -257,7 +260,7 @@ impl AppState {
                 }
                 Err(err) => {
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                         true,
                     );
                 }
@@ -270,18 +273,19 @@ impl AppState {
                     let save_res = self.save_config_target(&self.config);
                     self.refresh_catalog();
                     match save_res {
-                        Ok(()) => {
-                            self.set_status(format!("{} {}", t.registry_removed_success, id), false)
-                        }
+                        Ok(()) => self.set_status(
+                            format!("{} {}", t.tui.registry_removed_success, id),
+                            false,
+                        ),
                         Err(e) => self.set_status(
-                            format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                            format!("{} {}", t.tui.status_config_save_error, e.display_with(t)),
                             true,
                         ),
                     }
                 }
                 Err(err) => {
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, err.display_with(t)),
                         true,
                     );
                 }

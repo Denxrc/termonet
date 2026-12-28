@@ -136,12 +136,12 @@ impl AppState {
         let eff_cmd = rule.effective_reload_cmd().map(str::to_string);
         let reload_desc = if eff_cmd.is_some() {
             let desc = match name_lower.as_str() {
-                "kitty" => t.hook_desc_kitty,
-                "waybar" => t.hook_desc_waybar,
-                "hyprland" => t.hook_desc_hyprland,
-                "dunst" => t.hook_desc_dunst,
-                "sway" => t.hook_desc_sway,
-                _ => t.hook_desc_generic,
+                "kitty" => t.tui.hook_desc_kitty,
+                "waybar" => t.tui.hook_desc_waybar,
+                "hyprland" => t.tui.hook_desc_hyprland,
+                "dunst" => t.tui.hook_desc_dunst,
+                "sway" => t.tui.hook_desc_sway,
+                _ => t.tui.hook_desc_generic,
             };
             Some(desc.to_string())
         } else {
@@ -341,12 +341,12 @@ impl AppState {
             if item.reload_cmd.is_some() {
                 let name_lower = item.name.to_lowercase();
                 let desc = match name_lower.as_str() {
-                    "kitty" => t.hook_desc_kitty,
-                    "waybar" => t.hook_desc_waybar,
-                    "hyprland" => t.hook_desc_hyprland,
-                    "dunst" => t.hook_desc_dunst,
-                    "sway" => t.hook_desc_sway,
-                    _ => t.hook_desc_generic,
+                    "kitty" => t.tui.hook_desc_kitty,
+                    "waybar" => t.tui.hook_desc_waybar,
+                    "hyprland" => t.tui.hook_desc_hyprland,
+                    "dunst" => t.tui.hook_desc_dunst,
+                    "sway" => t.tui.hook_desc_sway,
+                    _ => t.tui.hook_desc_generic,
                 };
                 item.reload_desc = Some(desc.to_string());
             }

@@ -105,10 +105,10 @@ fn render_step_tabs(
         .split(area);
 
     let steps = [
-        (Step::Theme, t.tab_theme),
-        (Step::Preview, t.tab_preview),
-        (Step::Apps, t.tab_apps),
-        (Step::Apply, t.tab_apply),
+        (Step::Theme, t.tui.tab_theme),
+        (Step::Preview, t.tui.tab_preview),
+        (Step::Apps, t.tui.tab_apps),
+        (Step::Apply, t.tui.tab_apply),
     ];
 
     let tokens = super::common::UiTokens::from_state(state);

@@ -123,7 +123,7 @@ pub fn run_cli_mode(args: &CliArgs) -> crate::error::Result<bool> {
 
 fn format_preset_precedence_note(active_preset: &str, lang: crate::config::Language) -> String {
     let tr = get_translations(lang);
-    render_tpl(tr.cli_run_preset_precedence, &[("{preset}", active_preset)])
+    render_tpl(tr.cli.run_preset_precedence, &[("{preset}", active_preset)])
 }
 
 fn maybe_print_preset_precedence_note(args: &CliArgs, config: &crate::config::AppConfig) {
@@ -237,7 +237,7 @@ fn handle_config_only_save(
     println!(
         "{}",
         render_tpl(
-            tr.cli_run_saved_config,
+            tr.cli.run_saved_config,
             &[("{items}", &saved_items.join(", "))]
         )
     );
@@ -364,7 +364,7 @@ pub fn run_cli_mode_with_options(
             eprintln!(
                 "{}",
                 render_tpl(
-                    tr.cli_run_warn_read_cache,
+                    tr.cli.run_warn_read_cache,
                     &[("{err}", &err.display_with(tr).to_string())],
                 )
             );
@@ -372,7 +372,7 @@ pub fn run_cli_mode_with_options(
         }
     };
     if let Some(warn) = state_warn {
-        eprintln!("{} {warn}", tr.cli_run_warn_prefix);
+        eprintln!("{} {warn}", tr.cli.run_warn_prefix);
     }
 
     let config_fp = if custom_rules.is_none() {
@@ -465,7 +465,7 @@ pub fn run_cli_mode_with_options(
                 maybe_print_preset_precedence_note(args, &persisted_config);
                 println!(
                     "{}",
-                    render_tpl(tr.cli_run_up_to_date_preset, &[("{preset}", preset_id)])
+                    render_tpl(tr.cli.run_up_to_date_preset, &[("{preset}", preset_id)])
                 );
                 return Ok(true);
             }
@@ -483,7 +483,7 @@ pub fn run_cli_mode_with_options(
             {
                 persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
                 maybe_print_preset_precedence_note(args, &persisted_config);
-                println!("{}", tr.cli_run_up_to_date);
+                println!("{}", tr.cli.run_up_to_date);
                 return Ok(true);
             }
             let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
@@ -512,7 +512,7 @@ pub fn run_cli_mode_with_options(
             {
                 persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
                 maybe_print_preset_precedence_note(args, &persisted_config);
-                println!("{}", tr.cli_run_up_to_date);
+                println!("{}", tr.cli.run_up_to_date);
                 return Ok(true);
             }
             let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
@@ -558,14 +558,14 @@ pub fn run_cli_mode_with_options(
                     maybe_print_preset_precedence_note(args, &persisted_config);
                     println!(
                         "{}",
-                        render_tpl(tr.cli_run_up_to_date_wallpaper, &[("{path}", &wp_display)])
+                        render_tpl(tr.cli.run_up_to_date_wallpaper, &[("{path}", &wp_display)])
                     );
                     return Ok(true);
                 }
 
                 println!(
                     "{}",
-                    render_tpl(tr.cli_run_generating_palette, &[("{path}", &wp_display)])
+                    render_tpl(tr.cli.run_generating_palette, &[("{path}", &wp_display)])
                 );
                 let (palette, candidates) =
                     crate::core::GeneratedPalette::from_image_path_with_candidates(
@@ -595,7 +595,7 @@ pub fn run_cli_mode_with_options(
     } else {
         let (loaded_rules, warnings) = crate::template::ProgramRule::load_all_with_warnings()?;
         for warning in warnings {
-            eprintln!("{} {warning}", tr.cli_run_warn_prefix);
+            eprintln!("{} {warning}", tr.cli.run_warn_prefix);
         }
         loaded_rules
     };
@@ -617,7 +617,7 @@ pub fn run_cli_mode_with_options(
                     applied_count += 1;
                     println!(
                         "{}",
-                        render_tpl(tr.cli_run_applied_program, &[("{name}", &rule.name)])
+                        render_tpl(tr.cli.run_applied_program, &[("{name}", &rule.name)])
                     );
                     if let Some(cmd) = rule.effective_reload_cmd()
                         && seen_hooks.insert(cmd)
@@ -629,7 +629,7 @@ pub fn run_cli_mode_with_options(
                     eprintln!(
                         "{}",
                         render_tpl(
-                            tr.cli_run_failed_program,
+                            tr.cli.run_failed_program,
                             &[
                                 ("{name}", &rule.name),
                                 ("{err}", &err.display_with(tr).to_string()),
@@ -648,10 +648,10 @@ pub fn run_cli_mode_with_options(
         if crate::template::ProgramRule::execute_hook_command(cmd) {
             println!(
                 "{}",
-                render_tpl(tr.cli_run_hook_executed, &[("{cmd}", cmd)])
+                render_tpl(tr.cli.run_hook_executed, &[("{cmd}", cmd)])
             );
         } else {
-            eprintln!("{}", render_tpl(tr.cli_run_hook_warn, &[("{cmd}", cmd)]));
+            eprintln!("{}", render_tpl(tr.cli.run_hook_warn, &[("{cmd}", cmd)]));
         }
     } else if pending_hooks.len() > 1 {
         let results: Vec<(&str, bool)> = std::thread::scope(|s| {
@@ -673,10 +673,10 @@ pub fn run_cli_mode_with_options(
             if ok {
                 println!(
                     "{}",
-                    render_tpl(tr.cli_run_hook_executed, &[("{cmd}", cmd)])
+                    render_tpl(tr.cli.run_hook_executed, &[("{cmd}", cmd)])
                 );
             } else {
-                eprintln!("{}", render_tpl(tr.cli_run_hook_warn, &[("{cmd}", cmd)]));
+                eprintln!("{}", render_tpl(tr.cli.run_hook_warn, &[("{cmd}", cmd)]));
             }
         }
     }
@@ -691,7 +691,7 @@ pub fn run_cli_mode_with_options(
         eprintln!(
             "{}",
             render_tpl(
-                tr.cli_run_warn_no_rules_registry,
+                tr.cli.run_warn_no_rules_registry,
                 &[("{programs}", &programs)]
             )
         );
@@ -699,7 +699,7 @@ pub fn run_cli_mode_with_options(
         eprintln!(
             "{}",
             render_tpl(
-                tr.cli_run_warn_no_rules_manual,
+                tr.cli.run_warn_no_rules_manual,
                 &[("{programs}", &programs)]
             )
         );
@@ -724,15 +724,15 @@ pub fn run_cli_mode_with_options(
     new_cache.save_to_path(&state_path_owned)?;
 
     let mode = if is_dark {
-        tr.cli_run_mode_dark
+        tr.cli.run_mode_dark
     } else {
-        tr.cli_run_mode_light
+        tr.cli.run_mode_light
     };
     let count_str = applied_count.to_string();
     println!(
         "{}",
         render_tpl(
-            tr.cli_run_success_summary,
+            tr.cli.run_success_summary,
             &[("{mode}", mode), ("{count}", &count_str)]
         )
     );

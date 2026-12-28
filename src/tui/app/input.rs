@@ -232,7 +232,7 @@ impl AppState {
             KeyCode::Char('r') => {
                 if let Err(e) = self.switch_to_auto_and_reload() {
                     let t = get_translations(self.config.language);
-                    self.set_status(format!("{} {}", t.status_auto_detect_error, e), true);
+                    self.set_status(format!("{} {}", t.tui.status_auto_detect_error, e), true);
                 }
             }
             KeyCode::Char('p') => self.open_source_picker(),
@@ -281,7 +281,7 @@ impl AppState {
                 if let Err(e) = self.apply_theme() {
                     let t = get_translations(self.config.language);
                     self.set_status(
-                        format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                        format!("{} {}", t.tui.status_error_prefix, e.display_with(t)),
                         true,
                     );
                 }

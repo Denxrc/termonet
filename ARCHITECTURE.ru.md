@@ -143,10 +143,10 @@ src/
 │       ├── apply.rs          # Шаг 4 (`4. Применить`): сводка активной темы, вложенные `extra_targets` и статус выполнения
 │       ├── modals.rs         # Глобальный рендерер стека `ActiveModal` (`SourcePicker`, `VariantPicker`, `ContrastInput`, `Settings`, `WallpaperInput`, `Confirm`, `Help`)
 │       └── wizard/           # Мастер первичной настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`)
-└── i18n/                     # Интернационализация и словари локализации
-    ├── mod.rs                # Диспетчер get_translations
-    ├── locales/              # Словари локализации (`mod.rs` — `Translations`, `en.rs`, `ru.rs`)
-    └── mod_test.rs           # Тесты паритета и полноты словарей локализации
+└── i18n/                     # Интернационализация и модульные доменные словари локализации
+    ├── mod.rs                # `active_language`, `set_active_language`, `current()`, `get_translations()`, `render_tpl()`
+    ├── locales/              # Корневой `Translations` (`mod.rs`), разбитый на `cli/`, `errors/` (+ `filters.rs`), `tui/` и `wizard/` (`#[cfg(feature = "tui")]`)
+    └── mod_test.rs           # Тесты паритета ключей, плейсхолдеров и потоково-изолированного переключения языка
 ```
 
 ### Ответственность файлов и ключевые сущности
@@ -203,8 +203,8 @@ src/
 | `src/tui/views/apply.rs` | Шаг 4 (`4. Применить`): сводка активной темы (с вложенными `extra_targets`), подтверждение и статус | `render_apply()` |
 | `src/tui/views/modals.rs` | Глобальный рендерер всех вариантов `ActiveModal` (`BorderType::Rounded`) поверх основных экранов и мастера | `render_active_modal()` |
 | `src/tui/views/wizard/` | Пошаговый мастер первичной настройки (`mod.rs`, `intro.rs`, `environment.rs`, `programs.rs`, `finish.rs`) | `render_wizard()` |
-| `src/i18n/mod.rs` | Диспетчер локализации | `get_translations(Language)` |
-| `src/i18n/locales/` | Словари для английского (`en.rs`) и русского (`ru.rs`) языков, `mod.rs` | `struct Translations` |
+| `src/i18n/mod.rs` | Диспетчер локализации и состояние активного языка процесса | `active_language()`, `set_active_language()`, `current()`, `get_translations(Language)` |
+| `src/i18n/locales/` | Корневой каталог и доменные подкаталоги (`cli/`, `errors/` + `filters.rs`, feature-gated `tui/` и `wizard/`) | `struct Translations`, `EN_TRANSLATIONS`, `RU_TRANSLATIONS` |
 
 ### 2.1 Feature-флаги Cargo и границы условной компиляции
 
@@ -705,7 +705,7 @@ flowchart TD
 
 1. Обработайте клавишу в `AppState::handle_key()` (`src/tui/app/input.rs`).
 2. При необходимости добавьте подсказку в `render_footer()` (`src/tui/mod.rs`).
-3. Добавьте переводы для обоих языков в `Translations` (`src/i18n/locales/`).
+3. Добавьте переводы для обоих языков в нужный доменный подкаталог `src/i18n/locales/` (`tui/`, `wizard/`, `cli/` или `errors/`) — паритет ключей и плейсхолдеров проверяется автоматически в `src/i18n/mod_test.rs`.
 
 ---
 

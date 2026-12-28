@@ -54,17 +54,17 @@ impl TermonetError {
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
         match self {
-            Self::Io(err) => write!(f, "{}: {err}", t.err_prefix_io),
+            Self::Io(err) => write!(f, "{}: {err}", t.err.prefix_io),
             #[cfg(feature = "images")]
-            Self::Image(err) => write!(f, "{}: {err}", t.err_prefix_image),
+            Self::Image(err) => write!(f, "{}: {err}", t.err.prefix_image),
             #[cfg(feature = "video")]
-            Self::Video(msg) => write!(f, "{}: {msg}", t.err_prefix_video),
-            Self::TomlDe(err) => write!(f, "{}: {err}", t.err_prefix_toml_de),
-            Self::TomlSer(err) => write!(f, "{}: {err}", t.err_prefix_toml_ser),
-            Self::Template(msg) => write!(f, "{}: {msg}", t.err_prefix_template),
-            Self::WallpaperNotFound(msg) => write!(f, "{}: {msg}", t.err_prefix_wallpaper),
-            Self::Config(msg) => write!(f, "{}: {msg}", t.err_prefix_config),
-            Self::Registry(msg) => write!(f, "{}: {msg}", t.err_prefix_registry),
+            Self::Video(msg) => write!(f, "{}: {msg}", t.err.prefix_video),
+            Self::TomlDe(err) => write!(f, "{}: {err}", t.err.prefix_toml_de),
+            Self::TomlSer(err) => write!(f, "{}: {err}", t.err.prefix_toml_ser),
+            Self::Template(msg) => write!(f, "{}: {msg}", t.err.prefix_template),
+            Self::WallpaperNotFound(msg) => write!(f, "{}: {msg}", t.err.prefix_wallpaper),
+            Self::Config(msg) => write!(f, "{}: {msg}", t.err.prefix_config),
+            Self::Registry(msg) => write!(f, "{}: {msg}", t.err.prefix_registry),
         }
     }
 

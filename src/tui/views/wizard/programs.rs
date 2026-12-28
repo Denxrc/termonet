@@ -30,7 +30,7 @@ pub(super) fn render_step_programs(
 
     let tokens = crate::tui::views::common::UiTokens::from_state(state);
     let block = crate::tui::views::common::card_block_titled(
-        t.wizard_programs_title,
+        t.wizard.programs_title,
         true,
         &tokens,
         text_muted,
@@ -68,7 +68,7 @@ pub(super) fn render_step_programs(
         lines.push(Line::from(vec![
             Span::raw("   "),
             Span::styled(
-                t.wizard_programs_desc,
+                t.wizard.programs_desc,
                 Style::default()
                     .fg(secondary_color)
                     .add_modifier(Modifier::BOLD),
@@ -88,7 +88,7 @@ pub(super) fn render_step_programs(
         if catalog.is_empty() {
             lines.push(Line::from(vec![
                 Span::raw("   "),
-                Span::styled(t.programs_empty, Style::default().fg(text_muted)),
+                Span::styled(t.tui.programs_empty, Style::default().fg(text_muted)),
             ]));
         }
     }
@@ -197,7 +197,7 @@ pub(super) fn render_step_programs(
                         .fg(Color::LightGreen)
                         .add_modifier(Modifier::BOLD);
                     row_spans.push(Span::styled("[", dl_style));
-                    row_spans.push(Span::styled(t.wizard_prog_badge_download, dl_style));
+                    row_spans.push(Span::styled(t.wizard.prog_badge_download, dl_style));
                     row_spans.push(Span::styled(" · ", dl_style));
                     row_spans.push(Span::styled(repo.as_str(), dl_style));
                     row_spans.push(Span::styled("]", dl_style));
@@ -225,11 +225,11 @@ pub(super) fn render_step_programs(
                 row_spans.push(Span::styled("[", err_style));
                 row_spans.push(Span::styled(repo.as_str(), err_style));
                 row_spans.push(Span::styled("] ", err_style));
-                row_spans.push(Span::styled(t.programs_badge_incompatible, err_style));
+                row_spans.push(Span::styled(t.tui.programs_badge_incompatible, err_style));
             }
             crate::registry::CatalogStatus::LocalCustom => {
                 row_spans.push(Span::styled(
-                    t.programs_badge_local,
+                    t.tui.programs_badge_local,
                     Style::default().fg(secondary_color),
                 ));
                 row_spans.push(Span::raw(" "));
