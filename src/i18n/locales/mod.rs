@@ -8,7 +8,7 @@ pub mod tui;
 pub mod wizard;
 
 pub use cli::CliStrings;
-pub use errors::{ErrorStrings, FilterErrorStrings};
+pub use errors::{CliErrorStrings, ErrorStrings, FilterErrorStrings};
 #[cfg(feature = "tui")]
 pub use tui::TuiStrings;
 #[cfg(feature = "tui")]

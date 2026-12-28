@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::config::{AppConfig, AppPaths, Language};
 pub use locales::{
-    CliStrings, EN_TRANSLATIONS, ErrorStrings, FilterErrorStrings, RU_TRANSLATIONS, Translations,
+    CliErrorStrings, CliStrings, EN_TRANSLATIONS, ErrorStrings, FilterErrorStrings,
+    RU_TRANSLATIONS, Translations,
 };
 #[cfg(feature = "tui")]
 pub use locales::{TuiStrings, WizardStrings};

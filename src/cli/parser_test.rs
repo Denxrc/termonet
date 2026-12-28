@@ -775,3 +775,54 @@ fn test_parse_rejects_unused_modifiers_on_incompatible_actions() {
         );
     }
 }
+
+#[test]
+fn test_cli_parser_and_runner_errors_localize_in_ru_and_en() {
+    crate::i18n::with_language(Language::Ru, || {
+        let unknown = parse_cli_args(&owned_args(&["termonet", "--bogus"]))
+            .expect_err("Expected unknown option error");
+        assert!(
+            unknown.to_string().contains("Неизвестная опция"),
+            "Expected Russian unknown option error, got: {unknown}"
+        );
+
+        let conflict = parse_cli_args(&owned_args(&["termonet", "--backup", "--no-backup"]))
+            .expect_err("Expected backup conflict error");
+        assert!(
+            conflict.to_string().contains("нельзя комбинировать"),
+            "Expected Russian backup conflict error, got: {conflict}"
+        );
+
+        let contrast = parse_cli_args(&owned_args(&["termonet", "--contrast", "abc"]))
+            .expect_err("Expected invalid contrast error");
+        assert!(
+            contrast
+                .to_string()
+                .contains("Некорректный уровень контраста"),
+            "Expected Russian invalid contrast error, got: {contrast}"
+        );
+    });
+
+    crate::i18n::with_language(Language::En, || {
+        let unknown = parse_cli_args(&owned_args(&["termonet", "--bogus"]))
+            .expect_err("Expected unknown option error");
+        assert!(
+            unknown.to_string().contains("Unknown option"),
+            "Expected English unknown option error, got: {unknown}"
+        );
+
+        let conflict = parse_cli_args(&owned_args(&["termonet", "--backup", "--no-backup"]))
+            .expect_err("Expected backup conflict error");
+        assert!(
+            conflict.to_string().contains("cannot be combined"),
+            "Expected English backup conflict error, got: {conflict}"
+        );
+
+        let contrast = parse_cli_args(&owned_args(&["termonet", "--contrast", "abc"]))
+            .expect_err("Expected invalid contrast error");
+        assert!(
+            contrast.to_string().contains("Invalid contrast level"),
+            "Expected English invalid contrast error, got: {contrast}"
+        );
+    });
+}

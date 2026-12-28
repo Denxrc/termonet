@@ -93,6 +93,16 @@ pub struct CliStrings {
     pub run_success_summary: &'static str,
     pub run_mode_dark: &'static str,
     pub run_mode_light: &'static str,
+    pub run_weekly_updated: &'static str,
+    pub run_weekly_warn: &'static str,
+    pub reg_badge_installed: &'static str,
+    pub reg_badge_available: &'static str,
+    pub reg_badge_update_rule: &'static str,
+    pub reg_badge_update_rule_tpl: &'static str,
+    pub reg_badge_modified: &'static str,
+    pub reg_badge_requires: &'static str,
+    pub reg_badge_newer: &'static str,
+    pub reg_badge_local: &'static str,
 }
 
 impl CliStrings {
@@ -195,6 +205,16 @@ impl CliStrings {
             ("run_success_summary", self.run_success_summary),
             ("run_mode_dark", self.run_mode_dark),
             ("run_mode_light", self.run_mode_light),
+            ("run_weekly_updated", self.run_weekly_updated),
+            ("run_weekly_warn", self.run_weekly_warn),
+            ("reg_badge_installed", self.reg_badge_installed),
+            ("reg_badge_available", self.reg_badge_available),
+            ("reg_badge_update_rule", self.reg_badge_update_rule),
+            ("reg_badge_update_rule_tpl", self.reg_badge_update_rule_tpl),
+            ("reg_badge_modified", self.reg_badge_modified),
+            ("reg_badge_requires", self.reg_badge_requires),
+            ("reg_badge_newer", self.reg_badge_newer),
+            ("reg_badge_local", self.reg_badge_local),
         ];
         out
     }

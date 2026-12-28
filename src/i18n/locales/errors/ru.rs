@@ -13,4 +13,5 @@ pub const ERROR_RU: ErrorStrings = ErrorStrings {
     prefix_config: "Ошибка конфигурации",
     prefix_registry: "Ошибка реестра",
     filters: super::filters::RU,
+    cli: super::cli::RU,
 };

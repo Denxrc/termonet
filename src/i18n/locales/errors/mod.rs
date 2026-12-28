@@ -1,9 +1,11 @@
 //! ERRORS localization strings.
 
+pub mod cli;
 mod en;
 pub mod filters;
 mod ru;
 
+pub use cli::CliErrorStrings;
 pub use filters::FilterErrorStrings;
 
 pub use en::ERROR_EN;
@@ -21,6 +23,7 @@ pub struct ErrorStrings {
     pub prefix_config: &'static str,
     pub prefix_registry: &'static str,
     pub filters: FilterErrorStrings,
+    pub cli: CliErrorStrings,
 }
 
 impl ErrorStrings {
@@ -40,6 +43,7 @@ impl ErrorStrings {
             ("prefix_registry", self.prefix_registry),
         ];
         out.extend(self.filters.entries());
+        out.extend(self.cli.entries());
         out
     }
 }

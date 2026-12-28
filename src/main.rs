@@ -160,13 +160,17 @@ fn init_tui_palette_state(
     if let Some((ref preset_name, from_cli)) = effective_preset
         && (cli_args.variant.is_some() || cli_args.contrast.is_some())
     {
-        let origin = if from_cli {
-            "passed via --preset"
+        let ce = &termonet::i18n::get_translations(state.config.language)
+            .err
+            .cli;
+        let tpl = if from_cli {
+            ce.preset_active_conflict_cli
         } else {
-            "is active in config.toml"
+            ce.preset_active_conflict_config
         };
-        return Err(TermonetError::Config(format!(
-            "Preset '{preset_name}' {origin} and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options."
+        return Err(TermonetError::Config(termonet::i18n::render_tpl(
+            tpl,
+            &[("{preset}", preset_name)],
         )));
     }
 
@@ -273,14 +277,13 @@ fn init_tui_palette_state(
 
 #[cfg(not(feature = "tui"))]
 fn tui_disabled_error() -> TermonetError {
-    let hint = if cfg!(feature = "images") {
-        "pass -a/--apply with -c/--color <HEX>, --preset <NAME>, or -w/--wallpaper <PATH> for headless mode, or --help"
+    let ce = &termonet::i18n::current().err.cli;
+    let msg = if cfg!(feature = "images") {
+        ce.feature_tui_required_images
     } else {
-        "pass -a/--apply with -c/--color <HEX> or --preset <NAME> for headless mode, or --help"
+        ce.feature_tui_required_no_images
     };
-    TermonetError::Config(format!(
-        "Interactive TUI mode requires the 'tui' feature to be enabled ({hint})"
-    ))
+    TermonetError::Config(msg.to_string())
 }
 
 fn dispatch_action(action: CliAction) -> Result<()> {
@@ -372,7 +375,10 @@ fn dispatch_action(action: CliAction) -> Result<()> {
         | CliAction::RemoveRule { .. }
         | CliAction::UpdateRules { .. } => {
             return Err(TermonetError::Config(
-                "Registry management commands require the 'registry' feature to be enabled"
+                termonet::i18n::current()
+                    .err
+                    .cli
+                    .feature_registry_required
                     .to_string(),
             ));
         }
@@ -386,7 +392,10 @@ fn dispatch_action(action: CliAction) -> Result<()> {
             #[cfg(not(feature = "wallpaper"))]
             {
                 return Err(TermonetError::Config(
-                    "Wallpaper diagnostics (--debug-wallpaper) require the 'wallpaper' feature to be enabled"
+                    termonet::i18n::current()
+                        .err
+                        .cli
+                        .feature_debug_wallpaper_required
                         .to_string(),
                 ));
             }
@@ -400,7 +409,10 @@ fn dispatch_action(action: CliAction) -> Result<()> {
     #[cfg(not(feature = "images"))]
     if cli_args.wallpaper.is_some() {
         return Err(TermonetError::Config(
-            "Wallpaper image support (-w/--wallpaper) requires the 'images' feature to be enabled"
+            termonet::i18n::current()
+                .err
+                .cli
+                .feature_images_flag_required
                 .to_string(),
         ));
     }
@@ -429,13 +441,21 @@ fn dispatch_action(action: CliAction) -> Result<()> {
             let _ = service.ensure_default_repo_config();
             match service.maybe_auto_update(&config, current_epoch_secs()) {
                 AutoUpdateOutcome::Completed(report) if !report.updated.is_empty() => {
+                    let tr = termonet::i18n::get_translations(config.language);
                     println!(
-                        "Weekly registry auto-update updated: {}",
-                        report.updated.join(", ")
+                        "{}",
+                        termonet::i18n::render_tpl(
+                            tr.cli.run_weekly_updated,
+                            &[("{items}", &report.updated.join(", "))]
+                        )
                     );
                 }
                 AutoUpdateOutcome::FailedNonFatal(warn) => {
-                    eprintln!("Warning: weekly registry check failed ({warn})");
+                    let tr = termonet::i18n::get_translations(config.language);
+                    eprintln!(
+                        "{}",
+                        termonet::i18n::render_tpl(tr.cli.run_weekly_warn, &[("{err}", &warn)])
+                    );
                 }
                 _ => {}
             }

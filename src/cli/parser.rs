@@ -5,8 +5,13 @@ use crate::config::AppConfig;
 use crate::core::presets::{is_preset_clear_keyword, validate_preset_name};
 use crate::core::{PaletteOptions, SchemeVariant};
 use crate::error::{Result, TermonetError};
+use crate::i18n::{CliErrorStrings, render_tpl};
 #[cfg(feature = "registry")]
 use std::time::{SystemTime, UNIX_EPOCH};
+
+fn ce() -> &'static CliErrorStrings {
+    &crate::i18n::current().err.cli
+}
 
 pub use super::help::{format_help_string, format_version_string, print_help};
 
@@ -88,7 +93,7 @@ fn take_option_value<'a>(
 fn assign_wallpaper_path(slot: &mut Option<String>, path: &str) -> Result<()> {
     if slot.is_some() {
         return Err(TermonetError::Config(
-            "Multiple wallpaper paths specified; provide at most one wallpaper path".into(),
+            ce().multiple_wallpaper_paths.to_string(),
         ));
     }
     *slot = Some(path.to_string());
@@ -134,8 +139,9 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                     | "--remove-rule"
             )
         {
-            return Err(TermonetError::Config(format!(
-                "Unknown option: '{raw_arg}'. Run 'termonet --help' for usage."
+            return Err(TermonetError::Config(render_tpl(
+                ce().unknown_option,
+                &[("{opt}", raw_arg)],
             )));
         }
 
@@ -156,13 +162,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                 yes = true;
             }
             "-c" | "--color" => {
-                let val = take_option_value(
-                    args,
-                    &mut i,
-                    inline_val,
-                    true,
-                    "Option '-c/--color' requires a valid HEX color argument (e.g. '#385e72')",
-                )?;
+                let val = take_option_value(args, &mut i, inline_val, true, ce().missing_color)?;
                 cli_args.color = Some(val.to_string());
             }
             "--toggle-theme" => {
@@ -170,59 +170,29 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                 cli_args.apply = true;
             }
             "--theme" => {
-                let val = take_option_value(
-                    args,
-                    &mut i,
-                    inline_val,
-                    true,
-                    "Option '--theme' requires a mode argument ('dark' or 'light')",
-                )?;
+                let val = take_option_value(args, &mut i, inline_val, true, ce().missing_theme)?;
                 cli_args.theme = Some(val.to_string());
                 cli_args.apply = true;
             }
             "-w" | "--wallpaper" => {
-                let val = take_option_value(
-                    args,
-                    &mut i,
-                    inline_val,
-                    false,
-                    "Option '-w/--wallpaper' requires a valid file path argument",
-                )?;
+                let val =
+                    take_option_value(args, &mut i, inline_val, false, ce().missing_wallpaper)?;
                 assign_wallpaper_path(&mut wallpaper_path, val)?;
             }
             "--variant" => {
-                let val = take_option_value(
-                    args,
-                    &mut i,
-                    inline_val,
-                    true,
-                    "Option '--variant' requires a scheme variant (e.g. 'content', 'vibrant', 'tonal-spot')",
-                )?;
+                let val = take_option_value(args, &mut i, inline_val, true, ce().missing_variant)?;
                 cli_args.variant = Some(val.parse::<SchemeVariant>()?);
             }
             "--contrast" => {
-                let val = take_option_value(
-                    args,
-                    &mut i,
-                    inline_val,
-                    false,
-                    "Option '--contrast' requires a numeric level in [-1.0, 1.0] (e.g. '-0.5', '0.0', '0.5')",
-                )?;
+                let val =
+                    take_option_value(args, &mut i, inline_val, false, ce().missing_contrast)?;
                 let parsed: f64 = val.parse().map_err(|_| {
-                    TermonetError::Config(format!(
-                        "Invalid contrast level '{val}': expected a finite number in [-1.0, 1.0]"
-                    ))
+                    TermonetError::Config(render_tpl(ce().invalid_contrast, &[("{val}", val)]))
                 })?;
                 cli_args.contrast = Some(PaletteOptions::validate_contrast(parsed)?);
             }
             "--preset" => {
-                let val = take_option_value(
-                    args,
-                    &mut i,
-                    inline_val,
-                    true,
-                    "Option '--preset' requires a preset name or 'none'/'off'",
-                )?;
+                let val = take_option_value(args, &mut i, inline_val, true, ce().missing_preset)?;
                 cli_args.preset = if is_preset_clear_keyword(val) {
                     Some(PresetArg::Clear)
                 } else {
@@ -239,7 +209,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                 if i + 1 < args.len() {
                     if i + 2 < args.len() {
                         return Err(TermonetError::Config(
-                            "Too many positional arguments after '--'".into(),
+                            ce().too_many_positional_after_dash.to_string(),
                         ));
                     }
                     assign_wallpaper_path(&mut wallpaper_path, args[i + 1].as_str())?;
@@ -262,13 +232,8 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                 sync_repos = true;
             }
             "--install" => {
-                let val = take_option_value(
-                    args,
-                    &mut i,
-                    inline_val,
-                    true,
-                    "Option '--install' requires a program ID (e.g. 'kitty' or 'official/kitty')",
-                )?;
+                let val =
+                    take_option_value(args, &mut i, inline_val, true, ce().missing_install_id)?;
                 let mut parsed_any = false;
                 for part in val.split(',') {
                     let trimmed = part.trim();
@@ -278,24 +243,15 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                     }
                 }
                 if !parsed_any {
-                    return Err(TermonetError::Config(
-                        "Option '--install' requires at least one non-empty program ID".into(),
-                    ));
+                    return Err(TermonetError::Config(ce().empty_install_id.to_string()));
                 }
             }
             "--remove-rule" => {
-                let val = take_option_value(
-                    args,
-                    &mut i,
-                    inline_val,
-                    true,
-                    "Option '--remove-rule' requires a program ID",
-                )?;
+                let val =
+                    take_option_value(args, &mut i, inline_val, true, ce().missing_remove_id)?;
                 let trimmed = val.trim();
                 if trimmed.is_empty() {
-                    return Err(TermonetError::Config(
-                        "Option '--remove-rule' requires a non-empty program ID".into(),
-                    ));
+                    return Err(TermonetError::Config(ce().empty_remove_id.to_string()));
                 }
                 remove_rule = Some(trimmed.to_string());
             }
@@ -313,8 +269,9 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                 assign_wallpaper_path(&mut wallpaper_path, arg)?;
             }
             unknown => {
-                return Err(TermonetError::Config(format!(
-                    "Unknown option: '{unknown}'. Run 'termonet --help' for usage."
+                return Err(TermonetError::Config(render_tpl(
+                    ce().unknown_option,
+                    &[("{opt}", unknown)],
                 )));
             }
         }
@@ -331,10 +288,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
         + usize::from(list_presets);
 
     if standalone_count > 1 {
-        return Err(TermonetError::Config(
-            "Standalone actions (--list-rules, --sync-repos, --install, --remove-rule, --update-rules/--reset-rules, --debug-wallpaper, --list-presets) cannot be combined with each other"
-                .into(),
-        ));
+        return Err(TermonetError::Config(ce().standalone_conflict.to_string()));
     }
 
     let has_run_or_config_flags = cli_args.apply
@@ -349,32 +303,24 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
         || force_wizard;
 
     if standalone_count > 0 && has_run_or_config_flags {
-        return Err(TermonetError::Config(
-            "Standalone actions cannot be combined with run, palette, color engine, --save, or --wizard options"
-                .into(),
-        ));
+        return Err(TermonetError::Config(ce().standalone_with_run.to_string()));
     }
 
     // Category B: Execution triggers & --save
     if cli_args.backup && cli_args.no_backup {
-        return Err(TermonetError::Config(
-            "Options '--backup' and '--no-backup' cannot be combined".into(),
-        ));
+        return Err(TermonetError::Config(ce().backup_conflict.to_string()));
     }
 
     if cli_args.theme.is_some() && cli_args.toggle_theme {
         return Err(TermonetError::Config(
-            "Options '--theme' and '--toggle-theme' cannot be combined".into(),
+            ce().theme_toggle_conflict.to_string(),
         ));
     }
 
     if force_wizard
         && (cli_args.apply || cli_args.toggle_theme || cli_args.theme.is_some() || cli_args.save)
     {
-        return Err(TermonetError::Config(
-            "Option '-i/--wizard/--init' cannot be combined with '--apply', '--theme', '--toggle-theme', or '--save'"
-                .into(),
-        ));
+        return Err(TermonetError::Config(ce().wizard_conflict.to_string()));
     }
 
     let has_saveable_option = cli_args.variant.is_some()
@@ -387,8 +333,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
 
     if cli_args.save && !has_saveable_option {
         return Err(TermonetError::Config(
-            "Option '--save' requires at least one persistent setting (--variant, --contrast, --preset, --backup, --no-backup, --theme, or --toggle-theme)"
-                .into(),
+            ce().save_requires_setting.to_string(),
         ));
     }
 
@@ -396,8 +341,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
     if cli_args.save && !is_apply_trigger && (wallpaper_path.is_some() || cli_args.color.is_some())
     {
         return Err(TermonetError::Config(
-            "Config-only '--save' cannot be combined with one-shot '-w/--wallpaper' or '-c/--color' (add '-a/--apply' to apply and save simultaneously)"
-                .into(),
+            ce().save_with_oneshot_source.to_string(),
         ));
     }
 
@@ -408,8 +352,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
 
     if palette_source_count > 1 {
         return Err(TermonetError::Config(
-            "Palette sources (-w/--wallpaper, -c/--color, --preset) are mutually exclusive; specify at most one"
-                .into(),
+            ce().palette_sources_exclusive.to_string(),
         ));
     }
 
@@ -418,16 +361,14 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
         && (cli_args.variant.is_some() || cli_args.contrast.is_some())
     {
         return Err(TermonetError::Config(
-            "Options '--variant' and '--contrast' cannot be combined with a named '--preset' (use '--preset none' to clear the preset and re-enable dynamic engine tuning)"
-                .into(),
+            ce().preset_with_engine_tuning.to_string(),
         ));
     }
 
     if list_rules || list_presets || sync_repos || debug_wallpaper {
         if cli_args.force || yes || cli_args.backup || cli_args.no_backup {
             return Err(TermonetError::Config(
-                "Options '-f/--force', '-y/--yes', '--backup', and '--no-backup' are not supported with '--list-rules', '--list-presets', '--sync-repos', or '--debug-wallpaper'"
-                    .into(),
+                ce().modifiers_on_query_actions.to_string(),
             ));
         }
         if list_rules {
@@ -453,18 +394,14 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
     if let Some(id) = remove_rule {
         if cli_args.force || cli_args.backup || cli_args.no_backup {
             return Err(TermonetError::Config(
-                "Options '-f/--force', '--backup', and '--no-backup' are not supported with '--remove-rule'"
-                    .into(),
+                ce().modifiers_on_remove_rule.to_string(),
             ));
         }
         return Ok(CliAction::RemoveRule { id, yes });
     }
     if update_rules {
         if yes {
-            return Err(TermonetError::Config(
-                "Option '-y/--yes' is not supported with '--update-rules' or '--reset-rules'"
-                    .into(),
-            ));
+            return Err(TermonetError::Config(ce().yes_on_update_rules.to_string()));
         }
         return Ok(CliAction::UpdateRules {
             force: cli_args.force || reset_rules_alias,
@@ -474,15 +411,10 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
     }
 
     if yes {
-        return Err(TermonetError::Config(
-            "Option '-y/--yes' is only supported with '--install' or '--remove-rule'".into(),
-        ));
+        return Err(TermonetError::Config(ce().yes_unsupported_here.to_string()));
     }
     if cli_args.force && !is_apply_trigger {
-        return Err(TermonetError::Config(
-            "Option '-f/--force' in run mode requires an apply trigger ('-a/--apply', '--theme', or '--toggle-theme')"
-                .into(),
-        ));
+        return Err(TermonetError::Config(ce().force_requires_apply.to_string()));
     }
 
     cli_args.wallpaper = wallpaper_path;

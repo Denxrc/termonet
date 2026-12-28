@@ -13,4 +13,5 @@ pub const ERROR_EN: ErrorStrings = ErrorStrings {
     prefix_config: "Configuration error",
     prefix_registry: "Registry error",
     filters: super::filters::EN,
+    cli: super::cli::EN,
 };

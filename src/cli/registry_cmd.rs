@@ -1,7 +1,7 @@
 //! CLI subcommand handlers for registry management (`--list-rules`, `--install`, `--remove-rule`, `--update-rules`).
 
 use super::parser::apply_backup_flags;
-use crate::config::AppConfig;
+use crate::config::{AppConfig, Language};
 use crate::error::{Result, TermonetError};
 use crate::i18n::{get_translations, render_tpl, resolve_language};
 use crate::registry::{CatalogStatus, RegistryService, RegistryTransport};
@@ -12,7 +12,8 @@ use std::path::Path;
 pub fn handle_list_rules() -> Result<()> {
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
-    let tr = get_translations(resolve_language());
+    let lang = resolve_language();
+    let tr = get_translations(lang);
 
     if let Err(err) = service.sync_indexes_if_empty() {
         eprintln!(
@@ -40,51 +41,77 @@ pub fn handle_list_rules() -> Result<()> {
                 update_available: Some((rv, tv)),
                 locally_modified: true,
             } => {
-                if *tv == 0 {
-                    format!("[installed:{repo}] [update v{rv}] [locally modified]")
+                let installed = render_tpl(tr.cli.reg_badge_installed, &[("{repo}", repo)]);
+                let update = if *tv == 0 {
+                    render_tpl(tr.cli.reg_badge_update_rule, &[("{rv}", &rv.to_string())])
                 } else {
-                    format!("[installed:{repo}] [update v{rv}/t{tv}] [locally modified]")
-                }
+                    render_tpl(
+                        tr.cli.reg_badge_update_rule_tpl,
+                        &[("{rv}", &rv.to_string()), ("{tv}", &tv.to_string())],
+                    )
+                };
+                format!("{installed} {update} {}", tr.cli.reg_badge_modified)
             }
             CatalogStatus::Installed {
                 repo,
                 update_available: Some((rv, tv)),
                 locally_modified: false,
             } => {
-                if *tv == 0 {
-                    format!("[installed:{repo}] [update v{rv}]")
+                let installed = render_tpl(tr.cli.reg_badge_installed, &[("{repo}", repo)]);
+                let update = if *tv == 0 {
+                    render_tpl(tr.cli.reg_badge_update_rule, &[("{rv}", &rv.to_string())])
                 } else {
-                    format!("[installed:{repo}] [update v{rv}/t{tv}]")
-                }
+                    render_tpl(
+                        tr.cli.reg_badge_update_rule_tpl,
+                        &[("{rv}", &rv.to_string()), ("{tv}", &tv.to_string())],
+                    )
+                };
+                format!("{installed} {update}")
             }
             CatalogStatus::Installed {
                 repo,
                 update_available: None,
                 locally_modified: true,
-            } => format!("[installed:{repo}] [locally modified]"),
+            } => format!(
+                "{} {}",
+                render_tpl(tr.cli.reg_badge_installed, &[("{repo}", repo)]),
+                tr.cli.reg_badge_modified
+            ),
             CatalogStatus::Installed {
                 repo,
                 update_available: None,
                 locally_modified: false,
-            } => format!("[installed:{repo}]"),
+            } => render_tpl(tr.cli.reg_badge_installed, &[("{repo}", repo)]),
             CatalogStatus::Available {
                 repo,
                 compatible: true,
-            } => format!("[available:{repo}]"),
+            } => render_tpl(tr.cli.reg_badge_available, &[("{repo}", repo)]),
             CatalogStatus::Available {
                 repo,
                 compatible: false,
             } => {
-                let req = entry.min_termonet_version.as_deref().unwrap_or("newer");
-                format!("[available:{repo}] [requires termonet >= {req}]")
+                let req = entry
+                    .min_termonet_version
+                    .as_deref()
+                    .unwrap_or(tr.cli.reg_badge_newer);
+                format!(
+                    "{} {}",
+                    render_tpl(tr.cli.reg_badge_available, &[("{repo}", repo)]),
+                    render_tpl(tr.cli.reg_badge_requires, &[("{ver}", req)])
+                )
             }
-            CatalogStatus::LocalCustom => "[local]".to_string(),
+            CatalogStatus::LocalCustom => tr.cli.reg_badge_local.to_string(),
         };
 
-        let desc = if entry.description.is_empty() {
+        let raw_desc = if lang == Language::Ru && !entry.description_ru.is_empty() {
+            &entry.description_ru
+        } else {
+            &entry.description
+        };
+        let desc = if raw_desc.is_empty() {
             String::new()
         } else {
-            format!(" - {}", entry.description)
+            format!(" - {raw_desc}")
         };
         println!("  {:<16} {:<20} {}{}", entry.id, entry.name, badge, desc);
     }
@@ -96,7 +123,8 @@ pub fn handle_sync_repos() -> Result<()> {
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
     let warnings = service.sync_indexes()?;
-    let tr = get_translations(resolve_language());
+    let lang = resolve_language();
+    let tr = get_translations(lang);
     println!("{}", tr.cli.reg_repos_synced);
     for warn in warnings {
         eprintln!("{} {}", tr.cli.reg_warn_prefix, { warn });
@@ -222,10 +250,14 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
         for id in &newly_installed_ids {
             let _ = service.remove_program(id);
         }
-        return Err(TermonetError::Config(format!(
-            "Failed saving config '{}' after install (rolled back newly installed rules {:?}): {err}",
-            config_file.display(),
-            newly_installed_ids
+        let rules_dbg = format!("{newly_installed_ids:?}");
+        return Err(TermonetError::Config(render_tpl(
+            tr.err.cli.install_save_rollback_failed,
+            &[
+                ("{path}", &config_file.display().to_string()),
+                ("{rules}", &rules_dbg),
+                ("{err}", &err.display_with(tr).to_string()),
+            ],
         )));
     }
 

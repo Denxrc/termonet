@@ -69,21 +69,31 @@ fn resolve_configured_wallpaper(
             crate::config::WallpaperBackend::Manual => {
                 let raw = config.manual_wallpaper_path.as_deref().ok_or_else(|| {
                     crate::error::TermonetError::WallpaperNotFound(
-                        "Manual wallpaper path not specified in configuration".into(),
+                        get_translations(config.language)
+                            .err
+                            .cli
+                            .manual_wallpaper_not_configured
+                            .to_string(),
                     )
                 })?;
                 let expanded = crate::config::paths::AppPaths::resolve_user_path(raw);
                 if expanded.exists() {
                     Ok(expanded)
                 } else {
-                    Err(crate::error::TermonetError::WallpaperNotFound(format!(
-                        "Manual wallpaper file not found: {}",
-                        expanded.display()
+                    Err(crate::error::TermonetError::WallpaperNotFound(render_tpl(
+                        get_translations(config.language)
+                            .err
+                            .cli
+                            .manual_wallpaper_not_found,
+                        &[("{path}", &expanded.display().to_string())],
                     )))
                 }
             }
             _ => Err(crate::error::TermonetError::Config(
-                "Wallpaper auto-detection requires the 'wallpaper' feature to be enabled (pass -w <PATH> or set wallpaper_backend = \"manual\")"
+                get_translations(config.language)
+                    .err
+                    .cli
+                    .feature_wallpaper_required
                     .to_string(),
             )),
         }
@@ -160,16 +170,16 @@ fn handle_config_only_save(
     custom_config_file: Option<&std::path::Path>,
     effective_presets_dir: Option<&std::path::Path>,
 ) -> crate::error::Result<bool> {
+    let tr = get_translations(config.language);
     if args.no_backup && args.backup {
         return Err(crate::error::TermonetError::Config(
-            "Options '--backup' and '--no-backup' cannot be combined".to_string(),
+            tr.err.cli.backup_conflict.to_string(),
         ));
     }
 
     if args.wallpaper.is_some() || args.color.is_some() {
         return Err(crate::error::TermonetError::Config(
-            "One-shot '-w/--wallpaper' and '-c/--color' cannot be used with config-only '--save' (pass '-a/--apply' to apply them)"
-                .to_string(),
+            tr.err.cli.save_with_oneshot_source.to_string(),
         ));
     }
 
@@ -177,8 +187,7 @@ fn handle_config_only_save(
         && (args.variant.is_some() || args.contrast.is_some())
     {
         return Err(crate::error::TermonetError::Config(
-            "Options '--variant' and '--contrast' cannot be combined with a named '--preset'"
-                .to_string(),
+            tr.err.cli.preset_with_engine_tuning.to_string(),
         ));
     }
 
@@ -189,8 +198,7 @@ fn handle_config_only_save(
         || args.no_backup;
     if !has_saveable {
         return Err(crate::error::TermonetError::Config(
-            "Option '--save' requires at least one persistent setting (--variant, --contrast, --preset, --backup, --no-backup, --theme, or --toggle-theme)"
-                .to_string(),
+            tr.err.cli.save_requires_setting.to_string(),
         ));
     }
 
@@ -290,7 +298,7 @@ pub fn run_cli_mode_with_options(
 
     if args.no_backup && args.backup {
         return Err(crate::error::TermonetError::Config(
-            "Options '--backup' and '--no-backup' cannot be combined".to_string(),
+            tr.err.cli.backup_conflict.to_string(),
         ));
     }
 
@@ -325,13 +333,14 @@ pub fn run_cli_mode_with_options(
     if let Some(ref active_preset) = effective_preset
         && (args.variant.is_some() || args.contrast.is_some())
     {
-        let origin = if preset_from_cli {
-            "passed via --preset"
+        let tpl = if preset_from_cli {
+            tr.err.cli.preset_active_conflict_cli
         } else {
-            "is active in config.toml"
+            tr.err.cli.preset_active_conflict_config
         };
-        return Err(crate::error::TermonetError::Config(format!(
-            "Preset '{active_preset}' {origin} and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options."
+        return Err(crate::error::TermonetError::Config(render_tpl(
+            tpl,
+            &[("{preset}", active_preset)],
         )));
     }
 
@@ -395,8 +404,9 @@ pub fn run_cli_mode_with_options(
             "dark" => true,
             "light" => false,
             other => {
-                return Err(crate::error::TermonetError::Config(format!(
-                    "Invalid theme mode: '{other}'. Expected 'dark' or 'light'"
+                return Err(crate::error::TermonetError::Config(render_tpl(
+                    tr.err.cli.invalid_theme_mode,
+                    &[("{mode}", other)],
                 )));
             }
         };
@@ -524,18 +534,17 @@ pub fn run_cli_mode_with_options(
             #[cfg(not(feature = "images"))]
             {
                 return Err(crate::error::TermonetError::Config(
-                "Image palette extraction requires the 'images' feature to be enabled (use -c/--color <HEX> or --preset <NAME> instead)"
-                    .to_string(),
-            ));
+                    tr.err.cli.feature_images_extraction_required.to_string(),
+                ));
             }
             #[cfg(feature = "images")]
             {
                 let wp: PathBuf = if let Some(ref manual) = args.wallpaper {
                     let p = crate::config::paths::AppPaths::resolve_user_path(manual);
                     if !p.exists() {
-                        return Err(crate::error::TermonetError::WallpaperNotFound(format!(
-                            "Specified wallpaper not found: {}",
-                            p.display()
+                        return Err(crate::error::TermonetError::WallpaperNotFound(render_tpl(
+                            tr.err.cli.specified_wallpaper_not_found,
+                            &[("{path}", &p.display().to_string())],
                         )));
                     }
                     p
