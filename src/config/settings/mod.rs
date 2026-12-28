@@ -18,8 +18,8 @@ use crate::error::{Result, TermonetError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
-    #[default]
     Ru,
+    #[default]
     En,
 }
 
@@ -255,7 +255,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            language: Language::Ru,
+            language: Language::En,
             tui_theme: TuiTheme::Dark,
             tui_style: TuiStyle::Expressive,
             font_mode: FontMode::Pixel,

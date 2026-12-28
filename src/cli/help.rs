@@ -1,4 +1,10 @@
 //! Feature-aware `--version` and `--help` output formatters.
+use crate::config::Language;
+use crate::i18n::{get_translations, resolve_language};
+
+fn fmt_opt(flag: &str, desc: &str) -> String {
+    format!("  {flag:<25}{desc}")
+}
 
 /// Formats the binary version string alongside active Cargo feature flags.
 pub fn format_version_string() -> String {
@@ -27,175 +33,90 @@ pub fn format_version_string() -> String {
 }
 
 /// Renders the CLI and TUI usage summary filtered to active Cargo features.
-pub fn format_help_string() -> String {
+pub fn format_help_string(lang: Language) -> String {
+    let tr = get_translations(lang);
     let mut lines = Vec::new();
     lines.push(format!("Termonet v{}", env!("CARGO_PKG_VERSION")));
     if cfg!(feature = "images") {
-        lines.push("Usage: termonet [OPTIONS] [WALLPAPER_PATH]".to_string());
+        lines.push(tr.cli_help_usage_images.to_string());
     } else {
-        lines.push("Usage: termonet [OPTIONS]".to_string());
+        lines.push(tr.cli_help_usage_no_images.to_string());
     }
 
     lines.push(String::new());
-    lines.push("Headless / Automation Options:".to_string());
+    lines.push(tr.cli_help_sec_headless.to_string());
     if cfg!(feature = "images") {
-        lines.push(
-            "  -a, --apply              Headless mode: apply theme from active wallpaper and exit"
-                .to_string(),
-        );
+        lines.push(fmt_opt("-a, --apply", tr.cli_help_apply_images));
     } else {
-        lines.push(
-            "  -a, --apply              Headless mode: apply theme (requires -c/--color or --preset <NAME>) and exit"
-                .to_string(),
-        );
+        lines.push(fmt_opt("-a, --apply", tr.cli_help_apply_no_images));
     }
-    lines.push(
-        "  -f, --force              Force re-application or overwrite locally edited rules"
-            .to_string(),
-    );
-    lines.push(
-        "  -c, --color <HEX>        Generate palette directly from seed HEX color (e.g. '#385e72')"
-            .to_string(),
-    );
-    lines.push(
-        "      --toggle-theme       Instantly toggle between dark and light themes and apply"
-            .to_string(),
-    );
-    lines.push(
-        "      --theme <MODE>       Set and apply theme mode ('dark' or 'light')".to_string(),
-    );
-    lines.push(
-        "      --save               Persist passed settings (--variant, --contrast, --preset, --backup/--no-backup, --theme) to config.toml"
-            .to_string(),
-    );
+    lines.push(fmt_opt("-f, --force", tr.cli_help_force));
+    lines.push(fmt_opt("-c, --color <HEX>", tr.cli_help_color));
+    lines.push(fmt_opt("--toggle-theme", tr.cli_help_toggle_theme));
+    lines.push(fmt_opt("--theme <MODE>", tr.cli_help_theme));
+    lines.push(fmt_opt("--save", tr.cli_help_save));
 
     lines.push(String::new());
-    lines.push("Color Engine & Presets:".to_string());
-    lines.push(
-        "      --variant <VARIANT>  Material 3 scheme variant (content, tonal-spot, vibrant, expressive, fidelity, monochrome, neutral, rainbow, fruit-salad)"
-            .to_string(),
-    );
-    lines.push(
-        "      --contrast <LEVEL>   Material 3 contrast level in [-1.0, 1.0] (default: 0.0)"
-            .to_string(),
-    );
-    lines.push(
-        "      --preset <NAME|none> Apply a built-in/local preset, or 'none'/'off' to clear"
-            .to_string(),
-    );
-    lines.push(
-        "      --list-presets       List built-in and local custom presets and exit".to_string(),
-    );
+    lines.push(tr.cli_help_sec_engine.to_string());
+    lines.push(fmt_opt("--variant <VARIANT>", tr.cli_help_variant));
+    lines.push(fmt_opt("--contrast <LEVEL>", tr.cli_help_contrast));
+    lines.push(fmt_opt("--preset <NAME|none>", tr.cli_help_preset));
+    lines.push(fmt_opt("--list-presets", tr.cli_help_list_presets));
 
     #[cfg(feature = "registry")]
     {
         lines.push(String::new());
-        lines.push("Registry & Template Management:".to_string());
-        lines.push(
-            "      --list-rules         List installed, local custom, and repository programs"
-                .to_string(),
-        );
-        lines.push(
-            "      --install <ID>       Install rule & template from repository (supports repo/id)"
-                .to_string(),
-        );
-        lines.push(
-            "      --remove-rule <ID>   Uninstall a registry-managed rule & template".to_string(),
-        );
-        lines.push(
-            "      --update-rules       Sync repositories and update unmodified installed rules"
-                .to_string(),
-        );
-        lines.push(
-            "      --reset-rules        Force-reset tracked rules to upstream (creates .bak)"
-                .to_string(),
-        );
-        lines.push(
-            "      --sync-repos         Refresh cached repository indexes without installing"
-                .to_string(),
-        );
-        lines.push(
-            "  -y, --yes                Confirm install/remove prompts non-interactively"
-                .to_string(),
-        );
+        lines.push(tr.cli_help_sec_registry.to_string());
+        lines.push(fmt_opt("--list-rules", tr.cli_help_list_rules));
+        lines.push(fmt_opt("--install <ID>", tr.cli_help_install));
+        lines.push(fmt_opt("--remove-rule <ID>", tr.cli_help_remove_rule));
+        lines.push(fmt_opt("--update-rules", tr.cli_help_update_rules));
+        lines.push(fmt_opt("--reset-rules", tr.cli_help_reset_rules));
+        lines.push(fmt_opt("--sync-repos", tr.cli_help_sync_repos));
+        lines.push(fmt_opt("-y, --yes", tr.cli_help_yes));
     }
 
     lines.push(String::new());
-    lines.push("General Options:".to_string());
+    lines.push(tr.cli_help_sec_general.to_string());
     #[cfg(feature = "images")]
     lines.push(if cfg!(feature = "video") {
-        "  -w, --wallpaper <PATH>   Path to wallpaper image/video (PNG, JPG, GIF, WebP, MP4/MKV/WebM/MOV/M4V)"
-            .to_string()
+        fmt_opt("-w, --wallpaper <PATH>", tr.cli_help_wallpaper_video)
     } else {
-        "  -w, --wallpaper <PATH>   Path to wallpaper image (PNG, JPG, GIF, WebP)".to_string()
+        fmt_opt("-w, --wallpaper <PATH>", tr.cli_help_wallpaper_images)
     });
     #[cfg(feature = "tui")]
-    lines.push("  -i, --wizard, --init     Launch first-run configuration wizard".to_string());
-    lines.push(
-        "      --no-backup          Disable creation of backup copies (.bak, .original)"
-            .to_string(),
-    );
-    lines.push(
-        "      --backup             Enable creation of backup copies (.bak, .original)".to_string(),
-    );
+    lines.push(fmt_opt("-i, --wizard, --init", tr.cli_help_wizard));
+    lines.push(fmt_opt("--no-backup", tr.cli_help_no_backup));
+    lines.push(fmt_opt("--backup", tr.cli_help_backup));
     #[cfg(feature = "wallpaper")]
-    lines.push(
-        "      --debug-wallpaper    Print active wallpaper managers diagnostic report".to_string(),
-    );
-    lines.push("  -V, --version            Print version information".to_string());
-    lines.push("  -h, --help               Print help information".to_string());
+    lines.push(fmt_opt("--debug-wallpaper", tr.cli_help_debug_wallpaper));
+    lines.push(fmt_opt("-V, --version", tr.cli_help_version));
+    lines.push(fmt_opt("-h, --help", tr.cli_help_help));
 
     #[cfg(feature = "tui")]
     {
         lines.push(String::new());
-        lines.push("TUI Controls:".to_string());
-        lines.push(
-            "  Left / Right (h / l)     Switch between tabs (1. Theme .. 4. Apply)".to_string(),
-        );
-        lines.push(
-            "  1, 2, 3, 4               Jump directly to Theme / Preview / Apps / Apply"
-                .to_string(),
-        );
-        lines.push(
-            "  Up / Down (k / j)        Navigate controls, apps, pickers, or summary".to_string(),
-        );
+        lines.push(tr.cli_help_sec_tui.to_string());
+        lines.push(fmt_opt("Left / Right (h / l)", tr.cli_help_tui_tabs));
+        lines.push(fmt_opt("1, 2, 3, 4", tr.cli_help_tui_jump));
+        lines.push(fmt_opt("Up / Down (k / j)", tr.cli_help_tui_nav));
         if cfg!(feature = "registry") {
-            lines.push(
-                "  Enter / Space            Activate option, toggle app, or install [↓] app"
-                    .to_string(),
-            );
+            lines.push(fmt_opt("Enter / Space", tr.cli_help_tui_enter_registry));
         } else {
-            lines.push(
-                "  Enter / Space            Activate option, toggle app, or apply theme"
-                    .to_string(),
-            );
+            lines.push(fmt_opt("Enter / Space", tr.cli_help_tui_enter_no_registry));
         }
-        lines.push(
-            "  Tab                      Toggle WCAG 2.1 Contrast / 16 ANSI table (in Preview)"
-                .to_string(),
-        );
-        lines.push(
-            "  x                        Toggle reload hook for selected app (in Apps)".to_string(),
-        );
+        lines.push(fmt_opt("Tab", tr.cli_help_tui_tab));
+        lines.push(fmt_opt("x", tr.cli_help_tui_hook));
         if cfg!(feature = "registry") {
-            lines.push(
-                "  u                        Sync repositories and update installed rules (in Apps)"
-                    .to_string(),
-            );
-            lines.push(
-                "  d / Delete               Remove downloaded registry program files (in Apps)"
-                    .to_string(),
-            );
+            lines.push(fmt_opt("u", tr.cli_help_tui_update));
+            lines.push(fmt_opt("d / Delete", tr.cli_help_tui_delete));
         }
         if cfg!(feature = "wallpaper") {
-            lines.push(
-                "  r                        Auto-detect wallpaper from active daemon (in Theme)"
-                    .to_string(),
-            );
+            lines.push(fmt_opt("r", tr.cli_help_tui_detect));
         }
-        lines.push("  s / F2                   Open compact System Settings modal".to_string());
-        lines.push("  F1 / ?                   Show keyboard shortcuts help overlay".to_string());
-        lines.push("  q / Esc                  Close modal or quit".to_string());
+        lines.push(fmt_opt("s / F2", tr.cli_help_tui_settings));
+        lines.push(fmt_opt("F1 / ?", tr.cli_help_tui_help));
+        lines.push(fmt_opt("q / Esc", tr.cli_help_tui_quit));
     }
 
     lines.join("\n")
@@ -203,5 +124,5 @@ pub fn format_help_string() -> String {
 
 /// Prints formatted help text to stdout.
 pub fn print_help() {
-    println!("{}", format_help_string());
+    println!("{}", format_help_string(resolve_language()));
 }

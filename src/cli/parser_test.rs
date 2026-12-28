@@ -1,7 +1,7 @@
 #[cfg(feature = "registry")]
 use crate::TermonetError;
 use crate::cli::*;
-use crate::config::AppConfig;
+use crate::config::{AppConfig, Language};
 #[cfg(feature = "registry")]
 use crate::error::Result;
 #[cfg(feature = "registry")]
@@ -449,7 +449,7 @@ fn test_format_version_string_lists_all_seven_flags() {
 
 #[test]
 fn test_help_output_matches_enabled_features() {
-    let help = format_help_string();
+    let help = format_help_string(Language::En);
     assert!(help.contains("--apply"));
     assert!(help.contains("--color"));
     assert!(help.contains("--version"));
@@ -742,7 +742,7 @@ fn test_parse_allows_preset_clear_with_engine_flags_and_save() {
 
 #[test]
 fn test_help_output_documents_block_b_options() {
-    let help = format_help_string();
+    let help = format_help_string(Language::En);
     assert!(help.contains("Color Engine & Presets:"));
     assert!(help.contains("--variant"));
     assert!(help.contains("--contrast"));

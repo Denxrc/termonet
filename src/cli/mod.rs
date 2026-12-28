@@ -8,6 +8,7 @@ mod parser_test;
 pub mod registry_cmd;
 
 pub use crate::config::AppStateCache;
+use crate::i18n::{get_translations, render_tpl};
 #[cfg(feature = "registry")]
 pub use parser::current_epoch_secs;
 #[cfg(any(feature = "registry", test))]
@@ -120,10 +121,9 @@ pub fn run_cli_mode(args: &CliArgs) -> crate::error::Result<bool> {
     run_cli_mode_with_options(args, config, CliRunContext::default())
 }
 
-fn format_preset_precedence_note(active_preset: &str) -> String {
-    format!(
-        "Note: preset '{active_preset}' is still active in config.toml and takes precedence over dynamic Material 3 options. Clear it with `termonet --preset none --save`."
-    )
+fn format_preset_precedence_note(active_preset: &str, lang: crate::config::Language) -> String {
+    let tr = get_translations(lang);
+    render_tpl(tr.cli_run_preset_precedence, &[("{preset}", active_preset)])
 }
 
 fn maybe_print_preset_precedence_note(args: &CliArgs, config: &crate::config::AppConfig) {
@@ -131,7 +131,10 @@ fn maybe_print_preset_precedence_note(args: &CliArgs, config: &crate::config::Ap
         && (args.variant.is_some() || args.contrast.is_some())
         && let Some(ref active_preset) = config.preset
     {
-        println!("{}", format_preset_precedence_note(active_preset));
+        println!(
+            "{}",
+            format_preset_precedence_note(active_preset, config.language)
+        );
     }
 }
 
@@ -230,7 +233,14 @@ fn handle_config_only_save(
     }
 
     persist_cli_config(true, &config, custom_config_file)?;
-    println!("Saved configuration: {}", saved_items.join(", "));
+    let tr = get_translations(config.language);
+    println!(
+        "{}",
+        render_tpl(
+            tr.cli_run_saved_config,
+            &[("{items}", &saved_items.join(", "))]
+        )
+    );
     maybe_print_preset_precedence_note(
         &CliArgs {
             save: true,
@@ -250,6 +260,7 @@ pub fn run_cli_mode_with_options(
     config: crate::config::AppConfig,
     ctx: CliRunContext<'_>,
 ) -> crate::error::Result<bool> {
+    let tr = get_translations(config.language);
     let CliRunContext {
         custom_rules,
         state_file: custom_state_file,
@@ -350,12 +361,15 @@ pub fn run_cli_mode_with_options(
     let (cache, state_warn) = match AppStateCache::load_with_warning_from_path(&state_path_owned) {
         Ok(res) => res,
         Err(err) => {
-            eprintln!("Warning: could not read state cache: {err}");
+            eprintln!(
+                "{}",
+                render_tpl(tr.cli_run_warn_read_cache, &[("{err}", &err.to_string())])
+            );
             (AppStateCache::default(), None)
         }
     };
     if let Some(warn) = state_warn {
-        eprintln!("Warning: {warn}");
+        eprintln!("{} {warn}", tr.cli_run_warn_prefix);
     }
 
     let config_fp = if custom_rules.is_none() {
@@ -446,7 +460,10 @@ pub fn run_cli_mode_with_options(
             {
                 persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
                 maybe_print_preset_precedence_note(args, &persisted_config);
-                println!("Theme is already up to date with preset: {preset_id}");
+                println!(
+                    "{}",
+                    render_tpl(tr.cli_run_up_to_date_preset, &[("{preset}", preset_id)])
+                );
                 return Ok(true);
             }
             (resolved.palette, src, None)
@@ -463,7 +480,7 @@ pub fn run_cli_mode_with_options(
             {
                 persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
                 maybe_print_preset_precedence_note(args, &persisted_config);
-                println!("Theme is already up to date.");
+                println!("{}", tr.cli_run_up_to_date);
                 return Ok(true);
             }
             let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
@@ -492,7 +509,7 @@ pub fn run_cli_mode_with_options(
             {
                 persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
                 maybe_print_preset_precedence_note(args, &persisted_config);
-                println!("Theme is already up to date.");
+                println!("{}", tr.cli_run_up_to_date);
                 return Ok(true);
             }
             let palette = crate::core::GeneratedPalette::from_seed_color_with_options(
@@ -524,6 +541,7 @@ pub fn run_cli_mode_with_options(
                 };
 
                 let wp_path = wallpaper_path_buf.insert(wp).as_path();
+                let wp_display = wp_path.display().to_string();
                 let source = crate::config::CacheSource::Wallpaper(wp_path);
                 if !args.force
                     && cache.is_up_to_date_with_options(
@@ -536,13 +554,16 @@ pub fn run_cli_mode_with_options(
                     persist_cli_config(should_persist, &persisted_config, custom_config_file)?;
                     maybe_print_preset_precedence_note(args, &persisted_config);
                     println!(
-                        "Theme is already up to date with active wallpaper: {}",
-                        wp_path.display()
+                        "{}",
+                        render_tpl(tr.cli_run_up_to_date_wallpaper, &[("{path}", &wp_display)])
                     );
                     return Ok(true);
                 }
 
-                println!("Generating Material You palette for: {}", wp_path.display());
+                println!(
+                    "{}",
+                    render_tpl(tr.cli_run_generating_palette, &[("{path}", &wp_display)])
+                );
                 let (palette, candidates) =
                     crate::core::GeneratedPalette::from_image_path_with_candidates(
                         wp_path,
@@ -571,7 +592,7 @@ pub fn run_cli_mode_with_options(
     } else {
         let (loaded_rules, warnings) = crate::template::ProgramRule::load_all_with_warnings()?;
         for warning in warnings {
-            eprintln!("Warning: {warning}");
+            eprintln!("{} {warning}", tr.cli_run_warn_prefix);
         }
         loaded_rules
     };
@@ -591,7 +612,10 @@ pub fn run_cli_mode_with_options(
             ) {
                 Ok(()) => {
                     applied_count += 1;
-                    println!("  [ok] Applied theme for: {}", rule.name);
+                    println!(
+                        "{}",
+                        render_tpl(tr.cli_run_applied_program, &[("{name}", &rule.name)])
+                    );
                     if let Some(cmd) = rule.effective_reload_cmd()
                         && seen_hooks.insert(cmd)
                     {
@@ -599,7 +623,13 @@ pub fn run_cli_mode_with_options(
                     }
                 }
                 Err(err) => {
-                    eprintln!("  [err] Failed applying theme for {}: {err}", rule.name);
+                    eprintln!(
+                        "{}",
+                        render_tpl(
+                            tr.cli_run_failed_program,
+                            &[("{name}", &rule.name), ("{err}", &err.to_string())]
+                        )
+                    );
                     rule_errors.push(format!("{}: {err}", rule.name));
                 }
             }
@@ -610,9 +640,12 @@ pub fn run_cli_mode_with_options(
     if pending_hooks.len() == 1 {
         let cmd = pending_hooks[0];
         if crate::template::ProgramRule::execute_hook_command(cmd) {
-            println!("    Hook executed: {cmd}");
+            println!(
+                "{}",
+                render_tpl(tr.cli_run_hook_executed, &[("{cmd}", cmd)])
+            );
         } else {
-            eprintln!("    Warning: hook failed or timed out: {cmd}");
+            eprintln!("{}", render_tpl(tr.cli_run_hook_warn, &[("{cmd}", cmd)]));
         }
     } else if pending_hooks.len() > 1 {
         let results: Vec<(&str, bool)> = std::thread::scope(|s| {
@@ -632,9 +665,12 @@ pub fn run_cli_mode_with_options(
         });
         for (cmd, ok) in results {
             if ok {
-                println!("    Hook executed: {cmd}");
+                println!(
+                    "{}",
+                    render_tpl(tr.cli_run_hook_executed, &[("{cmd}", cmd)])
+                );
             } else {
-                eprintln!("    Warning: hook failed or timed out: {cmd}");
+                eprintln!("{}", render_tpl(tr.cli_run_hook_warn, &[("{cmd}", cmd)]));
             }
         }
     }
@@ -644,15 +680,22 @@ pub fn run_cli_mode_with_options(
     }
 
     if applied_count == 0 && !config.enabled_programs.is_empty() {
+        let programs = config.enabled_programs.join(", ");
         #[cfg(feature = "registry")]
         eprintln!(
-            "Warning: none of the enabled programs ({}) have installed rules in rules/. Run 'termonet --list-rules' and 'termonet --install <id>' to install them.",
-            config.enabled_programs.join(", ")
+            "{}",
+            render_tpl(
+                tr.cli_run_warn_no_rules_registry,
+                &[("{programs}", &programs)]
+            )
         );
         #[cfg(not(feature = "registry"))]
         eprintln!(
-            "Warning: none of the enabled programs ({}) have installed rules in ~/.config/termonet/rules/. Place .toml/.tmpl files in ~/.config/termonet/rules/ and ~/.config/termonet/templates/ (or rebuild with the 'registry' feature).",
-            config.enabled_programs.join(", ")
+            "{}",
+            render_tpl(
+                tr.cli_run_warn_no_rules_manual,
+                &[("{programs}", &programs)]
+            )
         );
     }
 
@@ -674,10 +717,18 @@ pub fn run_cli_mode_with_options(
     }
     new_cache.save_to_path(&state_path_owned)?;
 
+    let mode = if is_dark {
+        tr.cli_run_mode_dark
+    } else {
+        tr.cli_run_mode_light
+    };
+    let count_str = applied_count.to_string();
     println!(
-        "Successfully applied Material You theme ({}) across {} program(s)!",
-        if is_dark { "dark" } else { "light" },
-        applied_count
+        "{}",
+        render_tpl(
+            tr.cli_run_success_summary,
+            &[("{mode}", mode), ("{count}", &count_str)]
+        )
     );
     Ok(true)
 }

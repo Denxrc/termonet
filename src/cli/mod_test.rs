@@ -1395,7 +1395,7 @@ fn test_cli_active_config_preset_conflicts_with_variant_unless_overridden() {
     );
 
     // 5. Preset precedence note formats cleanly when preset stays active in config
-    let note = super::format_preset_precedence_note("nord");
+    let note = super::format_preset_precedence_note("nord", crate::config::Language::En);
     assert!(note.contains("nord") && note.contains("--preset none --save"));
 
     let _ = std::fs::remove_dir_all(&temp_dir);
