@@ -43,6 +43,7 @@ impl HttpTransport {
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_recv_response(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(30)))
+            .proxy(None)
             .max_redirects(0)
             .user_agent(concat!("termonet/", env!("CARGO_PKG_VERSION")))
             .build();

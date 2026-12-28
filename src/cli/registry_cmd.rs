@@ -193,10 +193,7 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
         writer.flush()?;
         let mut answer = String::new();
         reader.read_line(&mut answer)?;
-        let confirmed = matches!(
-            answer.trim().to_ascii_lowercase().as_str(),
-            "y" | "yes"
-        );
+        let confirmed = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
         if !confirmed {
             writeln!(writer, "{}", tr.cli_reg_install_cancelled)?;
             return Ok(false);
@@ -262,10 +259,7 @@ pub fn execute_remove_rule_with_io<T: RegistryTransport, R: BufRead, W: Write>(
         writer.flush()?;
         let mut answer = String::new();
         reader.read_line(&mut answer)?;
-        let confirmed = matches!(
-            answer.trim().to_ascii_lowercase().as_str(),
-            "y" | "yes"
-        );
+        let confirmed = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
         if !confirmed {
             writeln!(writer, "{}", tr.cli_reg_remove_cancelled)?;
             return Ok(false);
