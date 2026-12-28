@@ -1699,3 +1699,100 @@ fn test_cli_wallpaper_apply_saves_seed_candidates() {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_cli_lang_oneshot_does_not_mutate_config_and_save_persists() {
+    use crate::config::{AppConfig, Language};
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("termonet_test_cli_lang_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let cfg_file = temp_dir.join("config.toml");
+    let state_file = temp_dir.join("state.toml");
+    let presets_dir = temp_dir.join("presets");
+    std::fs::create_dir_all(&presets_dir).unwrap();
+
+    // 1. Config-only `--lang ru --save` persists language = "ru"
+    let base_en = AppConfig {
+        language: Language::En,
+        ..Default::default()
+    };
+    base_en.save_to_path(&cfg_file).unwrap();
+
+    let handled = run_cli_mode_with_options(
+        &CliArgs {
+            lang: Some(Language::Ru),
+            save: true,
+            ..Default::default()
+        },
+        base_en.clone(),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
+    )
+    .unwrap();
+    assert!(handled);
+    let saved = AppConfig::load_with_migration_from_path(&cfg_file)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.language, Language::Ru);
+
+    // 2. One-shot `--lang ru -a -c '#2196f3'` (without --save) does NOT mutate config.toml
+    base_en.save_to_path(&cfg_file).unwrap();
+    let handled = run_cli_mode_with_options(
+        &CliArgs {
+            apply: true,
+            force: true,
+            color: Some("#2196f3".to_string()),
+            lang: Some(Language::Ru),
+            ..Default::default()
+        },
+        base_en.clone(),
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
+    )
+    .unwrap();
+    assert!(handled);
+    let after_oneshot = AppConfig::load_with_migration_from_path(&cfg_file)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_oneshot.language, Language::En);
+
+    // 3. Apply with `--lang ru -a -c '#2196f3' --save` persists language = "ru"
+    let handled = run_cli_mode_with_options(
+        &CliArgs {
+            apply: true,
+            force: true,
+            color: Some("#2196f3".to_string()),
+            lang: Some(Language::Ru),
+            save: true,
+            ..Default::default()
+        },
+        base_en,
+        CliRunContext {
+            custom_rules: Some(Vec::new()),
+            state_file: Some(&state_file),
+            config_file: Some(&cfg_file),
+            templates_dir: Some(&temp_dir),
+            presets_dir: Some(&presets_dir),
+        },
+    )
+    .unwrap();
+    assert!(handled);
+    let after_save = AppConfig::load_with_migration_from_path(&cfg_file)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_save.language, Language::Ru);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

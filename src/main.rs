@@ -430,7 +430,8 @@ fn dispatch_action(action: CliAction) -> Result<()> {
     #[cfg(feature = "tui")]
     let is_first_run = loaded_config.is_none();
     let config = loaded_config.unwrap_or_default();
-    termonet::i18n::set_active_language(config.language);
+    let effective_lang = cli_args.lang.unwrap_or(config.language);
+    termonet::i18n::set_active_language(effective_lang);
 
     // 1. Fast-path check for headless CLI mode (skip registry network checks on --toggle-theme / --theme)
     if is_headless {
@@ -441,7 +442,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
             let _ = service.ensure_default_repo_config();
             match service.maybe_auto_update(&config, current_epoch_secs()) {
                 AutoUpdateOutcome::Completed(report) if !report.updated.is_empty() => {
-                    let tr = termonet::i18n::get_translations(config.language);
+                    let tr = termonet::i18n::current();
                     println!(
                         "{}",
                         termonet::i18n::render_tpl(
@@ -451,7 +452,7 @@ fn dispatch_action(action: CliAction) -> Result<()> {
                     );
                 }
                 AutoUpdateOutcome::FailedNonFatal(warn) => {
-                    let tr = termonet::i18n::get_translations(config.language);
+                    let tr = termonet::i18n::current();
                     eprintln!(
                         "{}",
                         termonet::i18n::render_tpl(tr.cli.run_weekly_warn, &[("{err}", &warn)])
@@ -467,6 +468,10 @@ fn dispatch_action(action: CliAction) -> Result<()> {
     // 2. Interactive TUI mode
     #[cfg(feature = "tui")]
     {
+        let mut config = config;
+        if let Some(lang) = cli_args.lang {
+            config.language = lang;
+        }
         let start_wizard = force_wizard || is_first_run;
         #[cfg(feature = "registry")]
         let mut state = {
@@ -512,8 +517,10 @@ fn run_with_args(args: &[String]) -> Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
-    termonet::i18n::set_active_language(termonet::i18n::resolve_language());
     let args: Vec<String> = env::args().collect();
+    let initial_lang = termonet::cli::extract_cli_lang_override(&args)
+        .unwrap_or_else(termonet::i18n::resolve_language);
+    termonet::i18n::set_active_language(initial_lang);
     match run_with_args(&args) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {

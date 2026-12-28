@@ -88,6 +88,7 @@ pub fn format_help_string(lang: Language) -> String {
     lines.push(fmt_opt("-i, --wizard, --init", tr.cli.help_wizard));
     lines.push(fmt_opt("--no-backup", tr.cli.help_no_backup));
     lines.push(fmt_opt("--backup", tr.cli.help_backup));
+    lines.push(fmt_opt("--lang <en|ru>", tr.cli.help_lang));
     #[cfg(feature = "wallpaper")]
     lines.push(fmt_opt("--debug-wallpaper", tr.cli.help_debug_wallpaper));
     lines.push(fmt_opt("-V, --version", tr.cli.help_version));

@@ -826,3 +826,132 @@ fn test_cli_parser_and_runner_errors_localize_in_ru_and_en() {
         );
     });
 }
+
+#[test]
+fn test_parse_and_extract_lang_flag() {
+    // Space-separated and inline forms (case-insensitive)
+    match parse_cli_args(&owned_args(&["termonet", "--lang", "ru"])).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.lang, Some(Language::Ru));
+            assert!(!cli_args.save);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+    match parse_cli_args(&owned_args(&["termonet", "--lang=en"])).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.lang, Some(Language::En));
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+    match parse_cli_args(&owned_args(&["termonet", "--lang=RU", "--save"])).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.lang, Some(Language::Ru));
+            assert!(cli_args.save);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    // Works globally with --help, --list-rules, --list-presets, --install, and --apply
+    assert_eq!(
+        parse_cli_args(&owned_args(&["termonet", "--lang", "en", "--help"])).unwrap(),
+        CliAction::Help
+    );
+    assert_eq!(
+        parse_cli_args(&owned_args(&["termonet", "--lang", "ru", "--list-rules"])).unwrap(),
+        CliAction::ListRules
+    );
+    assert_eq!(
+        parse_cli_args(&owned_args(&["termonet", "--lang=ru", "--list-presets"])).unwrap(),
+        CliAction::ListPresets
+    );
+    assert!(matches!(
+        parse_cli_args(&owned_args(&[
+            "termonet",
+            "--lang",
+            "en",
+            "--install",
+            "kitty"
+        ]))
+        .unwrap(),
+        CliAction::Install { .. }
+    ));
+    match parse_cli_args(&owned_args(&["termonet", "--lang", "ru", "-a"])).unwrap() {
+        CliAction::Run { cli_args, .. } => {
+            assert_eq!(cli_args.lang, Some(Language::Ru));
+            assert!(cli_args.apply);
+        }
+        other => panic!("Expected CliAction::Run, got: {other:?}"),
+    }
+
+    // Pre-scan helper: last valid wins, respects `--`, skips value-taking flags
+    assert_eq!(
+        extract_cli_lang_override(&owned_args(&["termonet", "--help", "--lang", "ru"])),
+        Some(Language::Ru)
+    );
+    assert_eq!(
+        extract_cli_lang_override(&owned_args(&["termonet", "--lang", "ru", "--lang=EN"])),
+        Some(Language::En)
+    );
+    assert_eq!(
+        extract_cli_lang_override(&owned_args(&["termonet", "--", "--lang", "ru"])),
+        None
+    );
+    assert_eq!(
+        extract_cli_lang_override(&owned_args(&["termonet", "-w", "--lang", "ru"])),
+        None
+    );
+    assert_eq!(
+        extract_cli_lang_override(&owned_args(&["termonet", "--lang", "fr"])),
+        None
+    );
+    assert_eq!(
+        extract_cli_lang_override(&owned_args(&["termonet", "--lang"])),
+        None
+    );
+
+    // Help output documents --lang <en|ru> in both languages
+    assert!(format_help_string(Language::En).contains("--lang <en|ru>"));
+    assert!(format_help_string(Language::Ru).contains("--lang <en|ru>"));
+
+    // Invalid and missing values return localized errors
+    crate::i18n::with_language(Language::Ru, || {
+        let missing = parse_cli_args(&owned_args(&["termonet", "--lang"]))
+            .expect_err("Expected missing lang error");
+        assert!(
+            missing.to_string().contains("Не указан код языка"),
+            "Expected Russian missing lang error, got: {missing}"
+        );
+        let flag_as_val = parse_cli_args(&owned_args(&["termonet", "--lang", "--apply"]))
+            .expect_err("Expected missing lang error before flag");
+        assert!(
+            flag_as_val.to_string().contains("Не указан код языка"),
+            "Expected Russian missing lang error, got: {flag_as_val}"
+        );
+        let invalid = parse_cli_args(&owned_args(&["termonet", "--lang", "fr"]))
+            .expect_err("Expected invalid lang error");
+        assert!(
+            invalid.to_string().contains("Некорректный язык 'fr'"),
+            "Expected Russian invalid lang error, got: {invalid}"
+        );
+        let empty = parse_cli_args(&owned_args(&["termonet", "--lang="]))
+            .expect_err("Expected empty inline lang error");
+        assert!(
+            empty.to_string().contains("Не указан код языка"),
+            "Expected Russian missing lang error for empty inline, got: {empty}"
+        );
+    });
+    crate::i18n::with_language(Language::En, || {
+        let missing = parse_cli_args(&owned_args(&["termonet", "--lang"]))
+            .expect_err("Expected missing lang error");
+        assert!(
+            missing.to_string().contains("Missing language code"),
+            "Expected English missing lang error, got: {missing}"
+        );
+        let invalid = parse_cli_args(&owned_args(&["termonet", "--lang", "fr"]))
+            .expect_err("Expected invalid lang error");
+        assert!(
+            invalid.to_string().contains("Invalid language 'fr'"),
+            "Expected English invalid lang error, got: {invalid}"
+        );
+    });
+}

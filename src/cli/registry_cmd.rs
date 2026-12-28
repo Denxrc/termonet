@@ -148,7 +148,7 @@ pub fn execute_install_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     if prepared.is_empty() {
         return Ok(false);
     }
-    let tr = get_translations(config.language);
+    let tr = get_translations(active_language());
 
     writeln!(writer, "{}", tr.cli.reg_install_header)?;
     for item in &prepared {
@@ -282,7 +282,7 @@ pub fn execute_remove_rule_with_io<T: RegistryTransport, R: BufRead, W: Write>(
     writer: &mut W,
 ) -> Result<bool> {
     crate::registry::validate_program_id(id)?;
-    let tr = get_translations(config.language);
+    let tr = get_translations(active_language());
 
     if !yes {
         write!(
@@ -316,7 +316,7 @@ pub fn execute_remove_rule_with_io<T: RegistryTransport, R: BufRead, W: Write>(
 pub fn handle_update_rules(force: bool, no_backup: bool, backup: bool) -> Result<()> {
     let mut cfg = AppConfig::load()?.unwrap_or_default();
     apply_backup_flags(&mut cfg, no_backup, backup);
-    let tr = get_translations(cfg.language);
+    let tr = get_translations(active_language());
     let service = RegistryService::from_system_paths()?;
     service.ensure_default_repo_config()?;
 

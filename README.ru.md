@@ -204,7 +204,7 @@ termonet --debug-wallpaper              # Вывести диагностиче�
 - **Тонкая настройка Material 3**: Флаг `--variant <ВАРИАНТ>` поддерживает все 9 алгоритмов (`content` *(по умолчанию)*, `tonal-spot`, `vibrant`, `expressive`, `fidelity`, `monochrome`, `neutral`, `rainbow`, `fruit-salad`), а `--contrast <УРОВЕНЬ>` задаёт контрастность в диапазоне `-1.0..=1.0` (поддерживаются отрицательные значения: `--contrast -0.5` и `--contrast=-0.5`).
 - **Встроенные двухрежимные пресеты (13 тем)**: `catppuccin` (`catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (`dracula-dark`, `alucard`), `everforest` (`everforest-dark`, `everforest-light`), `gruvbox` (`gruvbox-dark`, `gruvbox-light`), `kanagawa` (`kanagawa-wave`, `kanagawa-lotus`), `midnight-spark` (`midnight_spark`, `champagne`, `nye` — *Новый год*), `nord` (`nord-dark`, `nord-light`), `one-dark` (`onedark`, `one_dark`, `one-light`), `rose-pine` (`rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (`solarized-dark`, `solarized-light`), `spruce-gold` (`spruce`, `spruce_gold`, `evergreen-gold`, `new-year` — *Новый год*), `tokyo-night` (`tokyonight`, `tokyo_night`, `tokyo-night-day`) и `winter-frost` (`frost`, `winter_frost`, `winter-frost-dark`, `winter-frost-light` — *Новый год*). Каждый пресет содержит и тёмную, и светлую схемы, остаётся доступен круглый год и поднимается в верхнюю праздничную секцию `SourcePicker` во время активного праздника (`holiday_mode = "auto" | "off" | "new-year"`, либо переменная `TERMONET_HOLIDAY=new-year` / `off`). Для просмотра всех пресетов используйте `--list-presets`, а для сброса — `--preset none` или `--preset off`.
 - **Единый контракт CLI и `--save`**:
-  - Переопределения в headless CLI (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) по умолчанию **разовые (one-shot)** и не изменяют `config.toml` без флага `--save` (например, `termonet --variant vibrant --contrast 0.5 -a --save` применяет и транзакционно сохраняет только при нуле ошибок; `termonet --preset nord --save` или `termonet --preset none --save` обновляют только `config.toml` без применения).
+  - Переопределения в headless CLI (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`, `--lang <en|ru>`) по умолчанию **разовые (one-shot)** и не изменяют `config.toml` без флага `--save` (например, `termonet --variant vibrant --contrast 0.5 -a --save` применяет и транзакционно сохраняет только при нуле ошибок; `termonet --preset nord --save`, `termonet --preset none --save` или `termonet --lang ru --save` обновляют только `config.toml` без применения; `--lang` также работает глобально с `--help` и автономными командами).
   - Обычный интерактивный TUI (`termonet` без флагов) продолжает сохранять `config.toml` автоматически без необходимости указывать `--save`.
   - Флаги `--variant`, `--contrast`, `--preset`, `--list-presets` и `--save` компилируются всегда и работают даже при сборке с `--no-default-features`.
 
@@ -220,7 +220,7 @@ termonet --debug-wallpaper              # Вывести диагностиче�
   -c, --color <HEX>        Сгенерировать палитру напрямую из HEX-цвета (например, '#385e72')
       --toggle-theme       Мгновенно переключить тему (тёмная/светлая) и применить
       --theme <РЕЖИМ>      Установить и применить тему ('dark' или 'light')
-      --save               Сохранить переданные настройки (--variant, --contrast, --preset, --backup/--no-backup, --theme) в config.toml
+      --save               Сохранить переданные настройки (--variant, --contrast, --preset, --backup/--no-backup, --theme, --lang) в config.toml
 
 Движок цветов и пресеты:
       --variant <ВАРИАНТ>  Вариант схемы Material 3 (content, tonal-spot, vibrant, expressive, fidelity, monochrome, neutral, rainbow, fruit-salad)
@@ -242,6 +242,7 @@ termonet --debug-wallpaper              # Вывести диагностиче�
   -i, --wizard, --init     Запустить мастер начальной настройки
       --no-backup          Отключить создание резервных копий (.bak, .original)
       --backup             Включить создание резервных копий (.bak, .original)
+      --lang <en|ru>       Переопределить язык интерфейса и вывода ('en' или 'ru')
       --debug-wallpaper    Вывести диагностический отчёт менеджеров обоев
   -V, --version            Показать версию программы
   -h, --help               Показать справочную информацию

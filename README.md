@@ -204,7 +204,7 @@ termonet --debug-wallpaper              # Inspect raw outputs from all wallpaper
 - **Material 3 engine tuning**: Pass `--variant <VARIANT>` (`content` *(default)*, `tonal-spot`, `vibrant`, `expressive`, `fidelity`, `monochrome`, `neutral`, `rainbow`, `fruit-salad`) and `--contrast <LEVEL>` (`-1.0..=1.0`, supporting negative values like `--contrast -0.5` or `--contrast=-0.5`).
 - **Built-in dual-mode presets (13 themes)**: `catppuccin` (`catppuccin-mocha`, `catppuccin-latte`, `mocha`, `latte`), `dracula` (`dracula-dark`, `alucard`), `everforest` (`everforest-dark`, `everforest-light`), `gruvbox` (`gruvbox-dark`, `gruvbox-light`), `kanagawa` (`kanagawa-wave`, `kanagawa-lotus`), `midnight-spark` (`midnight_spark`, `champagne`, `nye` — *New Year*), `nord` (`nord-dark`, `nord-light`), `one-dark` (`onedark`, `one_dark`, `one-light`), `rose-pine` (`rosepine`, `rose_pine`, `rose-pine-dawn`), `solarized` (`solarized-dark`, `solarized-light`), `spruce-gold` (`spruce`, `spruce_gold`, `evergreen-gold`, `new-year` — *New Year*), `tokyo-night` (`tokyonight`, `tokyo_night`, `tokyo-night-day`), and `winter-frost` (`frost`, `winter_frost`, `winter-frost-dark`, `winter-frost-light` — *New Year*). Every preset ships both dark and light schemes, remains available year-round, and seasonal presets are promoted at the top of `SourcePicker` during active holidays (`holiday_mode = "auto" | "off" | "new-year"`, or `TERMONET_HOLIDAY=new-year` / `off`). Use `--list-presets` to inspect all built-in and local presets, or `--preset none` / `--preset off` to return to dynamic generation.
 - **Unified CLI flag contract & `--save`**:
-  - Headless CLI overrides (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`) are **one-shot by default** and never mutate `config.toml` unless `--save` is passed (e.g. `termonet --variant vibrant --contrast 0.5 -a --save` applies and saves transactionally only on zero errors; `termonet --preset nord --save` or `termonet --preset none --save` updates `config.toml` without applying).
+  - Headless CLI overrides (`--variant`, `--contrast`, `--preset`, `--backup`/`--no-backup`, `--lang <en|ru>`) are **one-shot by default** and never mutate `config.toml` unless `--save` is passed (e.g. `termonet --variant vibrant --contrast 0.5 -a --save` applies and saves transactionally only on zero errors; `termonet --preset nord --save`, `termonet --preset none --save`, or `termonet --lang ru --save` updates `config.toml` without applying; `--lang` also works globally with `--help` and standalone commands).
   - Ordinary interactive TUI (`termonet` without flags) continues to save `config.toml` automatically without needing `--save`.
   - `--variant`, `--contrast`, `--preset`, `--list-presets`, and `--save` are always compiled and work even under `--no-default-features`.
 
@@ -220,7 +220,7 @@ Headless / Automation Options:
   -c, --color <HEX>        Generate palette directly from seed HEX color (e.g. '#385e72')
       --toggle-theme       Instantly toggle between dark and light themes and apply
       --theme <MODE>       Set and apply theme mode ('dark' or 'light')
-      --save               Persist passed settings (--variant, --contrast, --preset, --backup/--no-backup, --theme) to config.toml
+      --save               Persist passed settings (--variant, --contrast, --preset, --backup/--no-backup, --theme, --lang) to config.toml
 
 Color Engine & Presets:
       --variant <VARIANT>  Material 3 scheme variant (content, tonal-spot, vibrant, expressive, fidelity, monochrome, neutral, rainbow, fruit-salad)
@@ -242,6 +242,7 @@ General Options:
   -i, --wizard, --init     Launch first-run configuration wizard
       --no-backup          Disable creation of backup copies (.bak, .original)
       --backup             Enable creation of backup copies (.bak, .original)
+      --lang <en|ru>       Override interface and output language ('en' or 'ru')
       --debug-wallpaper    Print active wallpaper managers diagnostic report
   -V, --version            Print version information
   -h, --help               Print help information

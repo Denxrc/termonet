@@ -14,8 +14,8 @@ pub use parser::current_epoch_secs;
 #[cfg(any(feature = "registry", test))]
 pub use parser::should_run_weekly_auto_update;
 pub use parser::{
-    CliAction, apply_backup_flags, format_help_string, format_version_string, parse_cli_args,
-    print_help,
+    CliAction, apply_backup_flags, extract_cli_lang_override, format_help_string,
+    format_version_string, parse_cli_args, print_help,
 };
 #[cfg(feature = "registry")]
 pub use registry_cmd::{
@@ -48,12 +48,14 @@ pub struct CliArgs {
     pub contrast: Option<f64>,
     pub preset: Option<PresetArg>,
     pub save: bool,
+    pub lang: Option<crate::config::Language>,
 }
 
 /// Resolves the configured wallpaper path when `-w/--wallpaper` is not explicitly provided.
 #[cfg(feature = "images")]
 fn resolve_configured_wallpaper(
     config: &crate::config::AppConfig,
+    #[cfg_attr(feature = "wallpaper", allow(unused_variables))] lang: crate::config::Language,
 ) -> crate::error::Result<PathBuf> {
     #[cfg(feature = "wallpaper")]
     {
@@ -69,7 +71,7 @@ fn resolve_configured_wallpaper(
             crate::config::WallpaperBackend::Manual => {
                 let raw = config.manual_wallpaper_path.as_deref().ok_or_else(|| {
                     crate::error::TermonetError::WallpaperNotFound(
-                        get_translations(config.language)
+                        get_translations(lang)
                             .err
                             .cli
                             .manual_wallpaper_not_configured
@@ -81,16 +83,13 @@ fn resolve_configured_wallpaper(
                     Ok(expanded)
                 } else {
                     Err(crate::error::TermonetError::WallpaperNotFound(render_tpl(
-                        get_translations(config.language)
-                            .err
-                            .cli
-                            .manual_wallpaper_not_found,
+                        get_translations(lang).err.cli.manual_wallpaper_not_found,
                         &[("{path}", &expanded.display().to_string())],
                     )))
                 }
             }
             _ => Err(crate::error::TermonetError::Config(
-                get_translations(config.language)
+                get_translations(lang)
                     .err
                     .cli
                     .feature_wallpaper_required
@@ -143,7 +142,7 @@ fn maybe_print_preset_precedence_note(args: &CliArgs, config: &crate::config::Ap
     {
         println!(
             "{}",
-            format_preset_precedence_note(active_preset, config.language)
+            format_preset_precedence_note(active_preset, args.lang.unwrap_or(config.language))
         );
     }
 }
@@ -170,7 +169,8 @@ fn handle_config_only_save(
     custom_config_file: Option<&std::path::Path>,
     effective_presets_dir: Option<&std::path::Path>,
 ) -> crate::error::Result<bool> {
-    let tr = get_translations(config.language);
+    let effective_lang = args.lang.unwrap_or(config.language);
+    let tr = get_translations(effective_lang);
     if args.no_backup && args.backup {
         return Err(crate::error::TermonetError::Config(
             tr.err.cli.backup_conflict.to_string(),
@@ -195,7 +195,8 @@ fn handle_config_only_save(
         || args.contrast.is_some()
         || args.preset.is_some()
         || args.backup
-        || args.no_backup;
+        || args.no_backup
+        || args.lang.is_some();
     if !has_saveable {
         return Err(crate::error::TermonetError::Config(
             tr.err.cli.save_requires_setting.to_string(),
@@ -239,9 +240,13 @@ fn handle_config_only_save(
         config.create_backups = true;
         saved_items.push("create_backups = true".to_string());
     }
+    if let Some(lang) = args.lang {
+        config.language = lang;
+        saved_items.push(format!("language = {lang}"));
+    }
 
     persist_cli_config(true, &config, custom_config_file)?;
-    let tr = get_translations(config.language);
+    let tr = get_translations(effective_lang);
     println!(
         "{}",
         render_tpl(
@@ -268,7 +273,8 @@ pub fn run_cli_mode_with_options(
     config: crate::config::AppConfig,
     ctx: CliRunContext<'_>,
 ) -> crate::error::Result<bool> {
-    let tr = get_translations(config.language);
+    let effective_lang = args.lang.unwrap_or(config.language);
+    let tr = get_translations(effective_lang);
     let CliRunContext {
         custom_rules,
         state_file: custom_state_file,
@@ -360,6 +366,9 @@ pub fn run_cli_mode_with_options(
             persisted_config.create_backups = false;
         } else if args.backup {
             persisted_config.create_backups = true;
+        }
+        if let Some(lang) = args.lang {
+            persisted_config.language = lang;
         }
     }
 
@@ -549,7 +558,7 @@ pub fn run_cli_mode_with_options(
                     }
                     p
                 } else {
-                    resolve_configured_wallpaper(&config)?
+                    resolve_configured_wallpaper(&config, effective_lang)?
                 };
 
                 let wp_path = wallpaper_path_buf.insert(wp).as_path();

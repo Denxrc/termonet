@@ -23,6 +23,30 @@ pub enum Language {
     En,
 }
 
+impl std::fmt::Display for Language {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::En => f.write_str("en"),
+            Self::Ru => f.write_str("ru"),
+        }
+    }
+}
+
+impl std::str::FromStr for Language {
+    type Err = TermonetError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "en" => Ok(Self::En),
+            "ru" => Ok(Self::Ru),
+            _ => Err(TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.cli.invalid_lang,
+                &[("{val}", s)],
+            ))),
+        }
+    }
+}
+
 /// Visual surface and layout style for the interactive TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]

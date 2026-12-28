@@ -1,7 +1,7 @@
 //! Command-line argument parsing and validation.
 
 use super::{CliArgs, PresetArg};
-use crate::config::AppConfig;
+use crate::config::{AppConfig, Language};
 use crate::core::presets::{is_preset_clear_keyword, validate_preset_name};
 use crate::core::{PaletteOptions, SchemeVariant};
 use crate::error::{Result, TermonetError};
@@ -100,6 +100,65 @@ fn assign_wallpaper_path(slot: &mut Option<String>, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Pre-scans CLI arguments for a valid `--lang <en|ru>` / `--lang=<en|ru>` override.
+///
+/// Stops at `--`, skips values of standalone value-taking flags, and applies last-wins semantics.
+/// Invalid values are ignored here so [`parse_cli_args`] reports a localized error.
+#[must_use]
+pub fn extract_cli_lang_override(args: &[String]) -> Option<Language> {
+    fn parse_lang_token(raw: &str) -> Option<Language> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "en" => Some(Language::En),
+            "ru" => Some(Language::Ru),
+            _ => None,
+        }
+    }
+
+    let mut found = None;
+    let mut i = 1;
+    while let Some(arg) = args.get(i) {
+        let raw = arg.as_str();
+        if raw == "--" {
+            break;
+        }
+        if raw == "--lang" {
+            if let Some(next) = args.get(i + 1) {
+                if let Some(lang) = parse_lang_token(next) {
+                    found = Some(lang);
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(val) = raw.strip_prefix("--lang=") {
+            if let Some(lang) = parse_lang_token(val) {
+                found = Some(lang);
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(
+            raw,
+            "-c" | "--color"
+                | "--theme"
+                | "-w"
+                | "--wallpaper"
+                | "--variant"
+                | "--contrast"
+                | "--preset"
+                | "--install"
+                | "--remove-rule"
+        ) {
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    found
+}
+
 pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
     let mut wallpaper_path: Option<String> = None;
     let mut force_wizard = false;
@@ -137,6 +196,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
                     | "--preset"
                     | "--install"
                     | "--remove-rule"
+                    | "--lang"
             )
         {
             return Err(TermonetError::Config(render_tpl(
@@ -224,6 +284,10 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
             }
             "--backup" => {
                 cli_args.backup = true;
+            }
+            "--lang" => {
+                let val = take_option_value(args, &mut i, inline_val, true, ce().missing_lang)?;
+                cli_args.lang = Some(val.parse::<Language>()?);
             }
             "--list-rules" => {
                 list_rules = true;
@@ -329,7 +393,8 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliAction> {
         || cli_args.backup
         || cli_args.no_backup
         || cli_args.theme.is_some()
-        || cli_args.toggle_theme;
+        || cli_args.toggle_theme
+        || cli_args.lang.is_some();
 
     if cli_args.save && !has_saveable_option {
         return Err(TermonetError::Config(

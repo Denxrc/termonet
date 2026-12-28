@@ -44,6 +44,8 @@ pub struct CliErrorStrings {
     pub preset_active_conflict_cli: &'static str,
     pub preset_active_conflict_config: &'static str,
     pub install_save_rollback_failed: &'static str,
+    pub missing_lang: &'static str,
+    pub invalid_lang: &'static str,
 }
 
 impl CliErrorStrings {
@@ -154,6 +156,8 @@ impl CliErrorStrings {
                 "cli.install_save_rollback_failed",
                 self.install_save_rollback_failed,
             ),
+            ("cli.missing_lang", self.missing_lang),
+            ("cli.invalid_lang", self.invalid_lang),
         ]
     }
 }
@@ -201,6 +205,8 @@ pub(super) const EN: CliErrorStrings = CliErrorStrings {
     preset_active_conflict_cli: "Preset '{preset}' passed via --preset and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options.",
     preset_active_conflict_config: "Preset '{preset}' is active in config.toml and does not use --variant/--contrast. Pass '--preset none' (or '-w'/'-c') to use dynamic Material 3 options.",
     install_save_rollback_failed: "Failed saving config '{path}' after install (rolled back newly installed rules {rules}): {err}",
+    missing_lang: "Missing language code after --lang (expected 'en' or 'ru')",
+    invalid_lang: "Invalid language '{val}': expected 'en' or 'ru'",
 };
 
 pub(super) const RU: CliErrorStrings = CliErrorStrings {
@@ -246,4 +252,6 @@ pub(super) const RU: CliErrorStrings = CliErrorStrings {
     preset_active_conflict_cli: "Пресет '{preset}' передан через --preset и не использует --variant/--contrast. Передайте '--preset none' (или '-w'/'-c') для динамических настроек Material 3.",
     preset_active_conflict_config: "Пресет '{preset}' активен в config.toml и не использует --variant/--contrast. Передайте '--preset none' (или '-w'/'-c') для динамических настроек Material 3.",
     install_save_rollback_failed: "Не удалось сохранить конфиг '{path}' после установки (откачены новые правила {rules}): {err}",
+    missing_lang: "Не указан код языка после --lang (ожидается 'en' или 'ru')",
+    invalid_lang: "Некорректный язык '{val}': ожидается 'en' или 'ru'",
 };
