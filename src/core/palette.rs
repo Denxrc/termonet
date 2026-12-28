@@ -102,9 +102,9 @@ impl FromStr for SchemeVariant {
             "neutral" => Ok(Self::Neutral),
             "rainbow" => Ok(Self::Rainbow),
             "fruit-salad" | "fruit_salad" => Ok(Self::FruitSalad),
-            _ => Err(TermonetError::Config(format!(
-                "Invalid scheme variant '{}'. Expected one of: content, tonal-spot, vibrant, expressive, fidelity, monochrome, neutral, rainbow, fruit-salad",
-                s.trim()
+            _ => Err(TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.invalid_scheme_variant,
+                &[("{val}", s.trim())],
             ))),
         }
     }
@@ -132,8 +132,9 @@ impl PaletteOptions {
     /// Validates a contrast level in `[-1.0, 1.0]` and normalizes `-0.0` to `0.0`.
     pub fn validate_contrast(level: f64) -> Result<f64> {
         if !level.is_finite() || !(-1.0..=1.0).contains(&level) {
-            return Err(TermonetError::Config(format!(
-                "Invalid contrast level '{level}': expected a finite number in range -1.0..=1.0"
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.invalid_contrast_range,
+                &[("{val}", &level.to_string())],
             )));
         }
         Ok(if level == 0.0 { 0.0 } else { level })

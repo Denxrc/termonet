@@ -75,10 +75,12 @@ impl AppStateCache {
             Ok(cache) => Ok((cache, None)),
             Err(e) => Ok((
                 Self::default(),
-                Some(format!(
-                    "Corrupted state cache {}: {}; resetting cache",
-                    path.display(),
-                    e
+                Some(crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.state_corrupted,
+                    &[
+                        ("{path}", &path.display().to_string()),
+                        ("{err}", &e.to_string()),
+                    ],
                 )),
             )),
         }
@@ -136,9 +138,12 @@ impl AppStateCache {
             Duration::from_millis(20),
         )
         .map_err(|err| {
-            TermonetError::Config(format!(
-                "Failed locking state cache '{}': {err}",
-                lock_path.display()
+            TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.state_lock_failed,
+                &[
+                    ("{path}", &lock_path.display().to_string()),
+                    ("{err}", &err.to_string()),
+                ],
             ))
         })
     }

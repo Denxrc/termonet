@@ -306,19 +306,26 @@ impl AppConfig {
 
     /// Loads configuration from an explicit file path.
     pub fn load_from_path(path: &std::path::Path) -> Result<Self> {
+        let ce = &crate::i18n::current().err.core;
+        let path_str = path.display().to_string();
         let content = std::fs::read_to_string(path).map_err(|e| {
-            TermonetError::Config(format!("Failed to read {}: {}", path.display(), e))
+            TermonetError::Config(crate::i18n::render_tpl(
+                ce.config_read_failed,
+                &[("{path}", &path_str), ("{err}", &e.to_string())],
+            ))
         })?;
 
         let mut config: AppConfig = ::toml::from_str(&content).map_err(|e| {
-            TermonetError::Config(format!("Failed to parse {}: {}", path.display(), e))
+            TermonetError::Config(crate::i18n::render_tpl(
+                ce.config_parse_failed,
+                &[("{path}", &path_str), ("{err}", &e.to_string())],
+            ))
         })?;
 
         config.validate().map_err(|e| match e {
-            TermonetError::Config(msg) => TermonetError::Config(format!(
-                "Invalid configuration in {}: {}",
-                path.display(),
-                msg
+            TermonetError::Config(msg) => TermonetError::Config(crate::i18n::render_tpl(
+                ce.config_invalid,
+                &[("{path}", &path_str), ("{err}", &msg)],
             )),
             other => other,
         })?;
@@ -330,34 +337,45 @@ impl AppConfig {
     pub fn save_to_path(&self, path: &std::path::Path) -> Result<()> {
         let toml_string = self.to_commented_toml();
         crate::template::backup::atomic_write_bytes(path, toml_string.as_bytes(), None).map_err(
-            |e| TermonetError::Config(format!("Failed to write {}: {}", path.display(), e)),
+            |e| {
+                TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.config_write_failed,
+                    &[
+                        ("{path}", &path.display().to_string()),
+                        ("{err}", &e.to_string()),
+                    ],
+                ))
+            },
         )
     }
 
     /// Loads configuration from `path`, returning `Ok(None)` if missing and automatically
     /// migrating outdated generated schemas unless the filesystem/file is read-only.
     pub(crate) fn load_with_migration_from_path(path: &std::path::Path) -> Result<Option<Self>> {
+        let ce = &crate::i18n::current().err.core;
+        let path_str = path.display().to_string();
         let content = match std::fs::read_to_string(path) {
             Ok(c) => c,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => {
-                return Err(TermonetError::Config(format!(
-                    "Failed to read {}: {}",
-                    path.display(),
-                    e
+                return Err(TermonetError::Config(crate::i18n::render_tpl(
+                    ce.config_read_failed,
+                    &[("{path}", &path_str), ("{err}", &e.to_string())],
                 )));
             }
         };
 
         let mut config: AppConfig = ::toml::from_str(&content).map_err(|e| {
-            TermonetError::Config(format!("Failed to parse {}: {}", path.display(), e))
+            TermonetError::Config(crate::i18n::render_tpl(
+                ce.config_parse_failed,
+                &[("{path}", &path_str), ("{err}", &e.to_string())],
+            ))
         })?;
 
         config.validate().map_err(|e| match e {
-            TermonetError::Config(msg) => TermonetError::Config(format!(
-                "Invalid configuration in {}: {}",
-                path.display(),
-                msg
+            TermonetError::Config(msg) => TermonetError::Config(crate::i18n::render_tpl(
+                ce.config_invalid,
+                &[("{path}", &path_str), ("{err}", &msg)],
             )),
             other => other,
         })?;
@@ -376,10 +394,9 @@ impl AppConfig {
                                 | std::io::ErrorKind::ReadOnlyFilesystem
                         ) => {}
                     other => {
-                        return Err(TermonetError::Config(format!(
-                            "Failed to write {}: {}",
-                            path.display(),
-                            other
+                        return Err(TermonetError::Config(crate::i18n::render_tpl(
+                            ce.config_write_failed,
+                            &[("{path}", &path_str), ("{err}", &other.to_string())],
                         )));
                     }
                 }
@@ -411,10 +428,12 @@ impl AppConfig {
             AppPaths::presets_dir()?,
         ] {
             std::fs::create_dir_all(&dir).map_err(|e| {
-                TermonetError::Config(format!(
-                    "Failed to create directory {}: {}",
-                    dir.display(),
-                    e
+                TermonetError::Config(crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.config_create_dir_failed,
+                    &[
+                        ("{path}", &dir.display().to_string()),
+                        ("{err}", &e.to_string()),
+                    ],
                 ))
             })?;
         }

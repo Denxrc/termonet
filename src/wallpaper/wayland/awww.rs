@@ -135,8 +135,11 @@ pub(crate) fn query_awww_or_swww_detailed() -> DetailedQueryResult {
 pub fn query_awww_or_swww() -> Result<MonitorWallpapers> {
     query_awww_or_swww_detailed().monitors.ok_or_else(|| {
         TermonetError::WallpaperNotFound(
-            "No active awww or swww wallpaper detected (checked awww query, swww query, and cache)"
-                .into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .awww_not_found
+                .to_string(),
         )
     })
 }
@@ -154,7 +157,11 @@ pub fn query_awww_or_swww_cache() -> Result<MonitorWallpapers> {
     }
     if cache_dirs.is_empty() {
         return Err(TermonetError::WallpaperNotFound(
-            "Neither XDG_CACHE_HOME nor HOME directory is set".into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .cache_or_home_unset
+                .to_string(),
         ));
     }
 
@@ -209,7 +216,11 @@ pub fn query_awww_or_swww_cache() -> Result<MonitorWallpapers> {
     }
 
     Err(TermonetError::WallpaperNotFound(
-        "No active awww/swww wallpapers found in cache".into(),
+        crate::i18n::current()
+            .err
+            .wallpaper
+            .awww_cache_empty
+            .to_string(),
     ))
 }
 

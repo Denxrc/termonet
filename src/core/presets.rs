@@ -69,33 +69,39 @@ pub fn is_preset_clear_keyword(raw: &str) -> bool {
 /// reserved clear keywords (`"none"`, `"off"`), path traversal tokens (`/`, `\`, `..`), or any
 /// character outside `[a-z0-9_-]`.
 pub fn validate_preset_name(raw: &str) -> Result<String> {
+    let ce = &crate::i18n::current().err.core;
     let normalized = raw.trim().to_ascii_lowercase();
     if normalized.is_empty() {
-        return Err(TermonetError::Config(
-            "Preset name cannot be empty".to_string(),
-        ));
+        return Err(TermonetError::Config(ce.preset_name_empty.to_string()));
     }
     if normalized.len() > MAX_PRESET_NAME_LEN {
-        return Err(TermonetError::Config(format!(
-            "Preset name '{normalized}' is too long (maximum {MAX_PRESET_NAME_LEN} characters)"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_name_too_long,
+            &[
+                ("{name}", &normalized),
+                ("{max}", &MAX_PRESET_NAME_LEN.to_string()),
+            ],
         )));
     }
     if is_preset_clear_keyword(&normalized) {
-        return Err(TermonetError::Config(format!(
-            "Preset name '{normalized}' is reserved for clearing the active preset"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_name_reserved,
+            &[("{name}", &normalized)],
         )));
     }
     if normalized.contains("..") || normalized.contains('/') || normalized.contains('\\') {
-        return Err(TermonetError::Config(format!(
-            "Invalid preset name '{raw}': path separators and '..' are not allowed"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_name_path_chars,
+            &[("{name}", raw)],
         )));
     }
     if !normalized
         .bytes()
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
     {
-        return Err(TermonetError::Config(format!(
-            "Invalid preset name '{raw}': only ASCII letters, digits, '-' and '_' are allowed"
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_name_charset,
+            &[("{name}", raw)],
         )));
     }
     Ok(normalized)
@@ -164,9 +170,9 @@ pub fn resolve_preset_from(name: &str, presets_dir: Option<&Path>) -> Result<Res
         return Ok(builtin);
     }
 
-    Err(TermonetError::Config(format!(
-        "Unknown preset '{}'. Run `termonet --list-presets` to view available presets.",
-        name.trim()
+    Err(TermonetError::Config(crate::i18n::render_tpl(
+        crate::i18n::current().err.core.preset_unknown,
+        &[("{name}", name.trim())],
     )))
 }
 
@@ -201,13 +207,25 @@ pub fn list_presets_from(presets_dir: Option<&Path>) -> (Vec<PresetInfo>, Vec<St
         match parse_local_preset_file(&id, &path) {
             Ok(parsed) => {
                 if let Err(err) = validate_local_preset_overrides(&parsed, &path) {
-                    warnings.push(format!("Skipping preset '{}': {err}", path.display()));
+                    warnings.push(crate::i18n::render_tpl(
+                        crate::i18n::current().err.core.preset_warn_skip,
+                        &[
+                            ("{path}", &path.display().to_string()),
+                            ("{err}", &err.to_string()),
+                        ],
+                    ));
                     continue;
                 }
                 entries.insert(parsed.info.id.clone(), parsed.info);
             }
             Err(err) => {
-                warnings.push(format!("Skipping preset '{}': {err}", path.display()));
+                warnings.push(crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.preset_warn_skip,
+                    &[
+                        ("{path}", &path.display().to_string()),
+                        ("{err}", &err.to_string()),
+                    ],
+                ));
             }
         }
     }
@@ -247,7 +265,13 @@ pub fn list_resolved_presets_from(
                 );
             }
             Err(err) => {
-                warnings.push(format!("Skipping preset '{}': {err}", path.display()));
+                warnings.push(crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.preset_warn_skip,
+                    &[
+                        ("{path}", &path.display().to_string()),
+                        ("{err}", &err.to_string()),
+                    ],
+                ));
             }
         }
     }
@@ -283,9 +307,12 @@ fn collect_local_preset_candidates(
     let read_dir = match std::fs::read_dir(dir) {
         Ok(iter) => iter,
         Err(err) => {
-            warnings.push(format!(
-                "Failed to read presets directory '{}': {err}",
-                dir.display()
+            warnings.push(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.preset_warn_read_dir,
+                &[
+                    ("{dir}", &dir.display().to_string()),
+                    ("{err}", &err.to_string()),
+                ],
             ));
             return (candidates, warnings);
         }
@@ -306,9 +333,12 @@ fn collect_local_preset_candidates(
                 }
             }
             Err(err) => {
-                warnings.push(format!(
-                    "Failed to inspect entry in '{}': {err}",
-                    dir.display()
+                warnings.push(crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.preset_warn_inspect_entry,
+                    &[
+                        ("{dir}", &dir.display().to_string()),
+                        ("{err}", &err.to_string()),
+                    ],
                 ));
             }
         }
@@ -318,9 +348,9 @@ fn collect_local_preset_candidates(
 
     for path in candidate_paths {
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            warnings.push(format!(
-                "Skipping preset '{}': filename is not valid UTF-8",
-                path.display()
+            warnings.push(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.preset_warn_non_utf8,
+                &[("{path}", &path.display().to_string())],
             ));
             continue;
         };
@@ -328,7 +358,13 @@ fn collect_local_preset_candidates(
         let id = match validate_preset_name(stem) {
             Ok(valid) => valid,
             Err(err) => {
-                warnings.push(format!("Skipping preset '{}': {err}", path.display()));
+                warnings.push(crate::i18n::render_tpl(
+                    crate::i18n::current().err.core.preset_warn_skip,
+                    &[
+                        ("{path}", &path.display().to_string()),
+                        ("{err}", &err.to_string()),
+                    ],
+                ));
                 continue;
             }
         };
@@ -465,31 +501,35 @@ struct ParsedLocalPreset {
 }
 
 fn parse_local_preset_file(expected_id: &str, path: &Path) -> Result<ParsedLocalPreset> {
+    let ce = &crate::i18n::current().err.core;
+    let path_str = path.display().to_string();
     let meta = std::fs::metadata(path).map_err(|err| {
-        TermonetError::Config(format!(
-            "Failed to inspect local preset '{}': {err}",
-            path.display()
+        TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_inspect_failed,
+            &[("{path}", &path_str), ("{err}", &err.to_string())],
         ))
     })?;
     if !meta.is_file() {
-        return Err(TermonetError::Config(format!(
-            "Local preset '{}' is not a regular file",
-            path.display()
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_not_regular_file,
+            &[("{path}", &path_str)],
         )));
     }
     if meta.len() > MAX_LOCAL_PRESET_BYTES {
-        return Err(TermonetError::Config(format!(
-            "Local preset '{}' is too large ({} bytes, maximum {} bytes)",
-            path.display(),
-            meta.len(),
-            MAX_LOCAL_PRESET_BYTES
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_too_large,
+            &[
+                ("{path}", &path_str),
+                ("{size}", &meta.len().to_string()),
+                ("{max}", &MAX_LOCAL_PRESET_BYTES.to_string()),
+            ],
         )));
     }
 
     let file = std::fs::File::open(path).map_err(|err| {
-        TermonetError::Config(format!(
-            "Failed to open local preset '{}': {err}",
-            path.display()
+        TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_open_failed,
+            &[("{path}", &path_str), ("{err}", &err.to_string())],
         ))
     })?;
     let mut raw_bytes =
@@ -497,62 +537,72 @@ fn parse_local_preset_file(expected_id: &str, path: &Path) -> Result<ParsedLocal
     file.take(MAX_LOCAL_PRESET_BYTES + 1)
         .read_to_end(&mut raw_bytes)
         .map_err(|err| {
-            TermonetError::Config(format!(
-                "Failed to read local preset '{}': {err}",
-                path.display()
+            TermonetError::Config(crate::i18n::render_tpl(
+                ce.preset_read_failed,
+                &[("{path}", &path_str), ("{err}", &err.to_string())],
             ))
         })?;
     if raw_bytes.len() as u64 > MAX_LOCAL_PRESET_BYTES {
-        return Err(TermonetError::Config(format!(
-            "Local preset '{}' exceeds maximum size of {} bytes",
-            path.display(),
-            MAX_LOCAL_PRESET_BYTES
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_exceeds_max_size,
+            &[
+                ("{path}", &path_str),
+                ("{max}", &MAX_LOCAL_PRESET_BYTES.to_string()),
+            ],
         )));
     }
 
     let raw_text = std::str::from_utf8(&raw_bytes).map_err(|err| {
-        TermonetError::Config(format!(
-            "Local preset '{}' is not valid UTF-8: {err}",
-            path.display()
+        TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_invalid_utf8,
+            &[("{path}", &path_str), ("{err}", &err.to_string())],
         ))
     })?;
 
     let parsed: LocalPresetFile = toml::from_str(raw_text).map_err(|err| {
-        TermonetError::Config(format!("Invalid local preset '{}': {err}", path.display()))
+        TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_invalid_toml,
+            &[("{path}", &path_str), ("{err}", &err.to_string())],
+        ))
     })?;
 
     if parsed.version != LOCAL_PRESET_SCHEMA_VERSION {
-        return Err(TermonetError::Config(format!(
-            "Unsupported preset schema version {} in '{}' (expected {})",
-            parsed.version,
-            path.display(),
-            LOCAL_PRESET_SCHEMA_VERSION
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_unsupported_version,
+            &[
+                ("{found}", &parsed.version.to_string()),
+                ("{path}", &path_str),
+                ("{expected}", &LOCAL_PRESET_SCHEMA_VERSION.to_string()),
+            ],
         )));
     }
 
     if let Some(ref declared_id) = parsed.id {
         let validated_declared = validate_preset_name(declared_id)?;
         if validated_declared != expected_id {
-            return Err(TermonetError::Config(format!(
-                "Preset id '{}' in '{}' does not match filename stem '{expected_id}'",
-                declared_id,
-                path.display()
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                ce.preset_id_mismatch,
+                &[
+                    ("{declared}", declared_id),
+                    ("{path}", &path_str),
+                    ("{expected}", expected_id),
+                ],
             )));
         }
     }
 
     let name = parsed.name.trim().to_string();
     if name.is_empty() {
-        return Err(TermonetError::Config(format!(
-            "Preset '{}' has an empty 'name' field",
-            path.display()
+        return Err(TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_empty_name,
+            &[("{path}", &path_str)],
         )));
     }
 
     let seed = RgbColor::from_hex(&parsed.seed).map_err(|err| {
-        TermonetError::Config(format!(
-            "Invalid 'seed' color in '{}': {err}",
-            path.display()
+        TermonetError::Config(crate::i18n::render_tpl(
+            ce.preset_invalid_seed,
+            &[("{path}", &path_str), ("{err}", &err.to_string())],
         ))
     })?;
 
@@ -591,9 +641,14 @@ fn validate_hex_override(
 ) -> Result<()> {
     if let Some(hex) = raw {
         RgbColor::from_hex(hex).map_err(|err| {
-            TermonetError::Config(format!(
-                "Invalid color for '{section}.{field}' in '{}': {err}",
-                path.display()
+            TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.preset_invalid_slot_color,
+                &[
+                    ("{section}", section),
+                    ("{field}", field),
+                    ("{path}", &path.display().to_string()),
+                    ("{err}", &err.to_string()),
+                ],
             ))
         })?;
     }
@@ -757,9 +812,14 @@ fn apply_hex_override(
 ) -> Result<()> {
     if let Some(hex) = raw {
         *slot = RgbColor::from_hex(hex).map_err(|err| {
-            TermonetError::Config(format!(
-                "Invalid color for '{section}.{field}' in '{}': {err}",
-                path.display()
+            TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.preset_invalid_slot_color,
+                &[
+                    ("{section}", section),
+                    ("{field}", field),
+                    ("{path}", &path.display().to_string()),
+                    ("{err}", &err.to_string()),
+                ],
             ))
         })?;
     }

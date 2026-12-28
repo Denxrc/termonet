@@ -1,14 +1,20 @@
 //! ERRORS localization strings.
 
 pub mod cli;
+pub mod core;
 mod en;
 pub mod filters;
 mod ru;
 pub mod template;
+#[cfg(feature = "wallpaper")]
+pub mod wallpaper;
 
 pub use cli::CliErrorStrings;
+pub use core::CoreErrorStrings;
 pub use filters::FilterErrorStrings;
 pub use template::TemplateErrorStrings;
+#[cfg(feature = "wallpaper")]
+pub use wallpaper::WallpaperErrorStrings;
 
 pub use en::ERROR_EN;
 pub use ru::ERROR_RU;
@@ -27,6 +33,9 @@ pub struct ErrorStrings {
     pub filters: FilterErrorStrings,
     pub cli: CliErrorStrings,
     pub template: TemplateErrorStrings,
+    pub core: CoreErrorStrings,
+    #[cfg(feature = "wallpaper")]
+    pub wallpaper: WallpaperErrorStrings,
 }
 
 impl ErrorStrings {
@@ -48,6 +57,9 @@ impl ErrorStrings {
         out.extend(self.filters.entries());
         out.extend(self.cli.entries());
         out.extend(self.template.entries());
+        out.extend(self.core.entries());
+        #[cfg(feature = "wallpaper")]
+        out.extend(self.wallpaper.entries());
         out
     }
 }

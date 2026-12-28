@@ -105,7 +105,13 @@ impl AppPaths {
             })
             .as_ref()
             .ok_or_else(|| {
-                TermonetError::Config("Unable to determine user home or XDG directories".into())
+                TermonetError::Config(
+                    crate::i18n::current()
+                        .err
+                        .core
+                        .paths_no_home_or_xdg
+                        .to_string(),
+                )
             })
     }
 

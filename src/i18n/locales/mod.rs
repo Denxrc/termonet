@@ -8,7 +8,11 @@ pub mod tui;
 pub mod wizard;
 
 pub use cli::CliStrings;
-pub use errors::{CliErrorStrings, ErrorStrings, FilterErrorStrings, TemplateErrorStrings};
+#[cfg(feature = "wallpaper")]
+pub use errors::WallpaperErrorStrings;
+pub use errors::{
+    CliErrorStrings, CoreErrorStrings, ErrorStrings, FilterErrorStrings, TemplateErrorStrings,
+};
 #[cfg(feature = "tui")]
 pub use tui::TuiStrings;
 #[cfg(feature = "tui")]

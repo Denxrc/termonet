@@ -801,3 +801,50 @@ color1 = "#zzzzzz"
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_core_color_palette_and_preset_errors_localize_in_ru_and_en() {
+    crate::i18n::with_language(crate::config::Language::Ru, || {
+        let hex_err = RgbColor::from_hex("zzz").expect_err("Expected invalid hex error");
+        assert!(
+            hex_err.to_string().contains("Некорректный HEX-цвет"),
+            "Expected Russian hex error, got: {hex_err}"
+        );
+
+        let var_err = "bad"
+            .parse::<SchemeVariant>()
+            .expect_err("Expected invalid variant error");
+        assert!(
+            var_err.to_string().contains("Некорректный вариант схемы"),
+            "Expected Russian variant error, got: {var_err}"
+        );
+
+        let preset_err = validate_preset_name("").expect_err("Expected empty preset name error");
+        assert!(
+            preset_err.to_string().contains("не может быть пустым"),
+            "Expected Russian empty preset error, got: {preset_err}"
+        );
+    });
+
+    crate::i18n::with_language(crate::config::Language::En, || {
+        let hex_err = RgbColor::from_hex("zzz").expect_err("Expected invalid hex error");
+        assert!(
+            hex_err.to_string().contains("Invalid hex color"),
+            "Expected English hex error, got: {hex_err}"
+        );
+
+        let var_err = "bad"
+            .parse::<SchemeVariant>()
+            .expect_err("Expected invalid variant error");
+        assert!(
+            var_err.to_string().contains("Invalid scheme variant"),
+            "Expected English variant error, got: {var_err}"
+        );
+
+        let preset_err = validate_preset_name("").expect_err("Expected empty preset name error");
+        assert!(
+            preset_err.to_string().contains("cannot be empty"),
+            "Expected English empty preset error, got: {preset_err}"
+        );
+    });
+}

@@ -349,7 +349,11 @@ pub fn query_mpvpaper_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
                 Err(TermonetError::WallpaperNotFound(first_note.clone()))
             } else {
                 Err(TermonetError::WallpaperNotFound(
-                    "No active mpvpaper process found in proc".into(),
+                    crate::i18n::current()
+                        .err
+                        .wallpaper
+                        .mpvpaper_not_found
+                        .to_string(),
                 ))
             }
         }

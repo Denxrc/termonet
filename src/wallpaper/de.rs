@@ -178,7 +178,11 @@ pub(crate) fn query_gnome_detailed() -> DetailedQueryResult {
         monitors: None,
         raw_output,
         error: Some(
-            "No active GNOME wallpaper found via gsettings or wallpaper file does not exist".into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .gnome_not_found
+                .to_string(),
         ),
     }
 }
@@ -188,7 +192,11 @@ pub fn query_gnome() -> Result<MonitorWallpapers> {
     let detail = query_gnome_detailed();
     detail.monitors.ok_or_else(|| {
         TermonetError::WallpaperNotFound(detail.error.unwrap_or_else(|| {
-            "No active GNOME wallpaper found via gsettings or wallpaper file does not exist".into()
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .gnome_not_found
+                .to_string()
         }))
     })
 }
@@ -435,7 +443,11 @@ pub fn query_kde() -> Result<MonitorWallpapers> {
     }
 
     Err(TermonetError::WallpaperNotFound(
-        "No active KDE Plasma wallpaper found in plasma-org.kde.plasma.desktop-appletsrc".into(),
+        crate::i18n::current()
+            .err
+            .wallpaper
+            .kde_not_found
+            .to_string(),
     ))
 }
 

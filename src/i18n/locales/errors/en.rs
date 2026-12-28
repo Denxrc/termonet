@@ -15,4 +15,7 @@ pub const ERROR_EN: ErrorStrings = ErrorStrings {
     filters: super::filters::EN,
     cli: super::cli::EN,
     template: super::template::EN,
+    core: super::core::EN,
+    #[cfg(feature = "wallpaper")]
+    wallpaper: super::wallpaper::EN,
 };

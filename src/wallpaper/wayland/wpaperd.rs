@@ -104,16 +104,22 @@ pub(crate) fn query_wpaperd_detailed() -> DetailedQueryResult {
 /// falling back to inspecting symlinks in its state/cache directory.
 pub fn query_wpaperd() -> Result<MonitorWallpapers> {
     query_wpaperd_detailed().monitors.ok_or_else(|| {
-        TermonetError::WallpaperNotFound("No active wpaperd wallpapers found".into())
+        TermonetError::WallpaperNotFound(
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .wpaperd_not_found
+                .to_string(),
+        )
     })
 }
 
 /// Helper function to inspect symlinks in a wpaperd output directory.
 pub fn query_wpaperd_from_dir(dir: &Path) -> Result<MonitorWallpapers> {
     if !dir.exists() || !dir.is_dir() {
-        return Err(TermonetError::WallpaperNotFound(format!(
-            "wpaperd directory {} does not exist",
-            dir.display()
+        return Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+            crate::i18n::current().err.wallpaper.wpaperd_dir_missing,
+            &[("{path}", &dir.display().to_string())],
         )));
     }
 
@@ -140,7 +146,11 @@ pub fn query_wpaperd_from_dir(dir: &Path) -> Result<MonitorWallpapers> {
 
     if outputs.is_empty() {
         Err(TermonetError::WallpaperNotFound(
-            "No valid symlinks found in wpaperd directory".into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .wpaperd_no_symlinks
+                .to_string(),
         ))
     } else {
         Ok(MonitorWallpapers { outputs })

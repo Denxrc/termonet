@@ -115,7 +115,11 @@ pub fn query_swaybg_and_mpvpaper_from_proc(
     let swaybg_outputs = retain_existing(swaybg_outputs);
     let swaybg_res = if swaybg_outputs.is_empty() {
         Err(TermonetError::WallpaperNotFound(
-            "No active swaybg process found in proc".into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .swaybg_not_found
+                .to_string(),
         ))
     } else {
         Ok(MonitorWallpapers {
@@ -128,7 +132,11 @@ pub fn query_swaybg_and_mpvpaper_from_proc(
         let msg = if let Some(note) = mpvpaper_notes.first() {
             note.clone()
         } else {
-            "No active mpvpaper process found in proc".into()
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .mpvpaper_not_found
+                .to_string()
         };
         Err(TermonetError::WallpaperNotFound(msg))
     } else {

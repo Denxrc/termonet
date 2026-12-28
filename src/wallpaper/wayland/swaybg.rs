@@ -56,7 +56,13 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
     use std::os::unix::fs::MetadataExt;
 
     let entries = std::fs::read_dir(proc_root).map_err(|e| {
-        TermonetError::WallpaperNotFound(format!("Failed to read {}: {e}", proc_root.display()))
+        TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+            crate::i18n::current().err.wallpaper.proc_read_failed,
+            &[
+                ("{path}", &proc_root.display().to_string()),
+                ("{err}", &e.to_string()),
+            ],
+        ))
     })?;
 
     let current_uid = std::fs::metadata("/proc/self")
@@ -103,7 +109,11 @@ pub fn query_swaybg_from_proc(proc_root: &Path) -> Result<MonitorWallpapers> {
     let outputs = retain_existing(outputs);
     if outputs.is_empty() {
         Err(TermonetError::WallpaperNotFound(
-            "No active swaybg process found in proc".into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .swaybg_not_found
+                .to_string(),
         ))
     } else {
         Ok(MonitorWallpapers { outputs })

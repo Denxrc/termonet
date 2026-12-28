@@ -66,7 +66,11 @@ impl WallpaperProvider for FehProvider {
             }
         }
         Err(TermonetError::WallpaperNotFound(
-            "No active feh wallpaper found in ~/.fehbg".into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .feh_not_found
+                .to_string(),
         ))
     }
 
@@ -160,7 +164,11 @@ impl WallpaperProvider for NitrogenProvider {
             }
         }
         Err(TermonetError::WallpaperNotFound(
-            "No active nitrogen wallpaper found in bg-saved.cfg".into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .nitrogen_not_found
+                .to_string(),
         ))
     }
 

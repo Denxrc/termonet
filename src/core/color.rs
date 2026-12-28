@@ -102,63 +102,53 @@ impl RgbColor {
             trimmed
         };
 
+        let ce = &crate::i18n::current().err.core;
         if !hex.is_ascii() {
-            return Err(crate::error::TermonetError::Config(format!(
-                "Invalid hex color '{s}': expected #RRGGBB or #RGB"
-            )));
+            return Err(crate::error::TermonetError::Config(
+                crate::i18n::render_tpl(ce.invalid_hex_format, &[("{val}", s)]),
+            ));
         }
 
-        let parse_nibble = |b: u8| -> std::result::Result<u8, ()> {
+        let invalid_hex = || {
+            crate::error::TermonetError::Config(crate::i18n::render_tpl(
+                ce.invalid_hex,
+                &[("{val}", s)],
+            ))
+        };
+
+        let parse_nibble = |b: u8| -> crate::error::Result<u8> {
             match b {
                 b'0'..=b'9' => Ok(b - b'0'),
                 b'a'..=b'f' => Ok(b - b'a' + 10),
                 b'A'..=b'F' => Ok(b - b'A' + 10),
-                _ => Err(()),
+                _ => Err(invalid_hex()),
             }
         };
 
         let bytes = hex.as_bytes();
         if hex.len() == 6 {
-            let n0 = parse_nibble(bytes[0]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
-            let n1 = parse_nibble(bytes[1]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
-            let n2 = parse_nibble(bytes[2]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
-            let n3 = parse_nibble(bytes[3]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
-            let n4 = parse_nibble(bytes[4]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
-            let n5 = parse_nibble(bytes[5]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
+            let n0 = parse_nibble(bytes[0])?;
+            let n1 = parse_nibble(bytes[1])?;
+            let n2 = parse_nibble(bytes[2])?;
+            let n3 = parse_nibble(bytes[3])?;
+            let n4 = parse_nibble(bytes[4])?;
+            let n5 = parse_nibble(bytes[5])?;
             let r = (n0 << 4) | n1;
             let g = (n2 << 4) | n3;
             let b = (n4 << 4) | n5;
             Ok(Self::new(r, g, b))
         } else if hex.len() == 3 {
-            let n0 = parse_nibble(bytes[0]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
-            let n1 = parse_nibble(bytes[1]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
-            let n2 = parse_nibble(bytes[2]).map_err(|()| {
-                crate::error::TermonetError::Config(format!("Invalid hex color '{s}'"))
-            })?;
+            let n0 = parse_nibble(bytes[0])?;
+            let n1 = parse_nibble(bytes[1])?;
+            let n2 = parse_nibble(bytes[2])?;
             let r = (n0 << 4) | n0;
             let g = (n1 << 4) | n1;
             let b = (n2 << 4) | n2;
             Ok(Self::new(r, g, b))
         } else {
-            Err(crate::error::TermonetError::Config(format!(
-                "Invalid hex color '{s}': expected #RRGGBB or #RGB"
-            )))
+            Err(crate::error::TermonetError::Config(
+                crate::i18n::render_tpl(ce.invalid_hex_format, &[("{val}", s)]),
+            ))
         }
     }
 

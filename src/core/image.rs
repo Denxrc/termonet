@@ -76,9 +76,9 @@ pub fn load_and_preprocess_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage
         }
         #[cfg(not(feature = "video"))]
         {
-            return Err(TermonetError::Config(format!(
-                "Video wallpaper '{}' requires compiling Termonet with the 'video' feature enabled",
-                path_ref.display()
+            return Err(TermonetError::Config(crate::i18n::render_tpl(
+                crate::i18n::current().err.core.video_feature_required,
+                &[("{path}", &path_ref.display().to_string())],
             )));
         }
     } else {

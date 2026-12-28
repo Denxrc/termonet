@@ -59,14 +59,21 @@ pub fn get_current_wallpaper(
             WallpaperBackend::Feh => "feh",
             WallpaperBackend::Nitrogen => "nitrogen",
         };
-        TermonetError::WallpaperNotFound(format!("No active {} wallpaper detected", backend_name))
+        TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+            crate::i18n::current().err.wallpaper.no_active_backend,
+            &[("{backend}", backend_name)],
+        ))
     })
 }
 
 #[cfg(not(all(feature = "wayland", feature = "de", feature = "x11")))]
 fn disabled_backend_error(backend_name: &str, feature: &str) -> TermonetError {
-    TermonetError::WallpaperNotFound(format!(
-        "{backend_name} backend requires the '{feature}' feature to be enabled"
+    TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+        crate::i18n::current()
+            .err
+            .wallpaper
+            .backend_feature_required,
+        &[("{backend}", backend_name), ("{feature}", feature)],
     ))
 }
 
@@ -79,16 +86,20 @@ pub fn get_wallpaper_monitors(
         WallpaperBackend::Manual => {
             let path = manual_path.ok_or_else(|| {
                 TermonetError::WallpaperNotFound(
-                    "Manual wallpaper path not specified in configuration".into(),
+                    crate::i18n::current()
+                        .err
+                        .cli
+                        .manual_wallpaper_not_configured
+                        .to_string(),
                 )
             })?;
             let p = AppPaths::resolve_user_path(path);
             if p.exists() {
                 Ok(MonitorWallpapers::single(p))
             } else {
-                Err(TermonetError::WallpaperNotFound(format!(
-                    "Manual wallpaper file not found: {}",
-                    path
+                Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                    crate::i18n::current().err.cli.manual_wallpaper_not_found,
+                    &[("{path}", path)],
                 )))
             }
         }
@@ -191,7 +202,11 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
     #[cfg(not(any(feature = "wayland", feature = "de", feature = "x11")))]
     {
         Err(TermonetError::WallpaperNotFound(
-            "Automatic wallpaper detection failed: no wallpaper backend features (wayland, x11, de) are enabled".into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .auto_no_features
+                .to_string(),
         ))
     }
 
@@ -216,8 +231,9 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
 
             #[cfg(feature = "wayland")]
             let unavailable_err = |name: &str| -> Result<MonitorWallpapers> {
-                Err(TermonetError::WallpaperNotFound(format!(
-                    "{name} inactive in current session"
+                Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                    crate::i18n::current().err.wallpaper.backend_inactive,
+                    &[("{backend}", name)],
                 )))
             };
 
@@ -289,13 +305,15 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     None
                 };
 
+                let we = &crate::i18n::current().err.wallpaper;
                 #[cfg(feature = "wayland")]
                 let res_awww = h_awww
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
-                            Err(TermonetError::WallpaperNotFound(
-                                "awww thread panicked".into(),
-                            ))
+                            Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                                we.thread_panicked,
+                                &[("{backend}", "awww")],
+                            )))
                         })
                     })
                     .unwrap_or_else(|| unavailable_err("awww/swww"));
@@ -303,9 +321,10 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                 let res_hypr = h_hypr
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
-                            Err(TermonetError::WallpaperNotFound(
-                                "hyprpaper thread panicked".into(),
-                            ))
+                            Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                                we.thread_panicked,
+                                &[("{backend}", "hyprpaper")],
+                            )))
                         })
                     })
                     .unwrap_or_else(|| unavailable_err("hyprpaper"));
@@ -314,12 +333,14 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
                             (
-                                Err(TermonetError::WallpaperNotFound(
-                                    "swaybg thread panicked".into(),
-                                )),
-                                Err(TermonetError::WallpaperNotFound(
-                                    "mpvpaper thread panicked".into(),
-                                )),
+                                Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                                    we.thread_panicked,
+                                    &[("{backend}", "swaybg")],
+                                ))),
+                                Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                                    we.thread_panicked,
+                                    &[("{backend}", "mpvpaper")],
+                                ))),
                             )
                         })
                     })
@@ -328,9 +349,10 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                 let res_wpaperd = h_wpaperd
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
-                            Err(TermonetError::WallpaperNotFound(
-                                "wpaperd thread panicked".into(),
-                            ))
+                            Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                                we.thread_panicked,
+                                &[("{backend}", "wpaperd")],
+                            )))
                         })
                     })
                     .unwrap_or_else(|| unavailable_err("wpaperd"));
@@ -338,29 +360,29 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
                 let res_gnome = h_gnome
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
-                            Err(TermonetError::WallpaperNotFound(
-                                "gnome thread panicked".into(),
-                            ))
+                            Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                                we.thread_panicked,
+                                &[("{backend}", "gnome")],
+                            )))
                         })
                     })
                     .unwrap_or_else(|| {
                         Err(TermonetError::WallpaperNotFound(
-                            "Not in GNOME session".into(),
+                            we.not_in_gnome.to_string(),
                         ))
                     });
                 #[cfg(feature = "de")]
                 let res_kde = h_kde
                     .map(|h| {
                         h.join().unwrap_or_else(|_| {
-                            Err(TermonetError::WallpaperNotFound(
-                                "kde thread panicked".into(),
-                            ))
+                            Err(TermonetError::WallpaperNotFound(crate::i18n::render_tpl(
+                                we.thread_panicked,
+                                &[("{backend}", "kde")],
+                            )))
                         })
                     })
                     .unwrap_or_else(|| {
-                        Err(TermonetError::WallpaperNotFound(
-                            "Not in KDE session".into(),
-                        ))
+                        Err(TermonetError::WallpaperNotFound(we.not_in_kde.to_string()))
                     });
 
                 let mut order = Vec::new();
@@ -447,8 +469,11 @@ pub fn query_auto_monitors() -> Result<MonitorWallpapers> {
         }
 
         Err(TermonetError::WallpaperNotFound(
-            "Automatic wallpaper detection failed: no active wallpapers found from compiled backends"
-                .into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .auto_none_found
+                .to_string(),
         ))
     }
 }

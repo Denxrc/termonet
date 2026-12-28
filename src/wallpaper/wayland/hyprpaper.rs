@@ -153,8 +153,11 @@ pub(crate) fn query_hyprpaper_detailed() -> DetailedQueryResult {
 pub fn query_hyprpaper() -> Result<MonitorWallpapers> {
     query_hyprpaper_detailed().monitors.ok_or_else(|| {
         TermonetError::WallpaperNotFound(
-            "No active hyprpaper wallpaper detected (socket, hyprctl, and hyprpaper.conf failed)"
-                .into(),
+            crate::i18n::current()
+                .err
+                .wallpaper
+                .hyprpaper_not_found
+                .to_string(),
         )
     })
 }

@@ -199,3 +199,24 @@ fn test_disabled_backend_returns_clear_error() {
         }
     }
 }
+
+#[test]
+fn test_wallpaper_errors_localize_in_ru_and_en() {
+    crate::i18n::with_language(crate::config::Language::Ru, || {
+        let err = get_wallpaper_monitors(&WallpaperBackend::Manual, None)
+            .expect_err("Expected missing manual path error");
+        assert!(
+            err.to_string().contains("не указан в конфигурации"),
+            "Expected Russian manual path error, got: {err}"
+        );
+    });
+
+    crate::i18n::with_language(crate::config::Language::En, || {
+        let err = get_wallpaper_monitors(&WallpaperBackend::Manual, None)
+            .expect_err("Expected missing manual path error");
+        assert!(
+            err.to_string().contains("not specified in configuration"),
+            "Expected English manual path error, got: {err}"
+        );
+    });
+}
