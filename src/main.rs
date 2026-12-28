@@ -187,8 +187,11 @@ fn init_tui_palette_state(
                 let t = termonet::i18n::get_translations(state.config.language);
                 state.active_preset = None;
                 state.active_preset_hash = None;
-                state.status_message =
-                    Some(format!("{} '{preset_name}': {err}", t.status_error_prefix));
+                state.status_message = Some(format!(
+                    "{} '{preset_name}': {}",
+                    t.status_error_prefix,
+                    err.display_with(t)
+                ));
                 state.status_is_error = true;
                 let default_seed = material_colors::color::Rgb::new(0x38, 0x5e, 0x72);
                 state.palette = Some(GeneratedPalette::from_seed_color_with_options(
@@ -241,7 +244,7 @@ fn init_tui_palette_state(
                         "{} {}: {}",
                         t.wallpaper_error_decode,
                         path.display(),
-                        e
+                        e.display_with(t)
                     ));
                     state.status_is_error = true;
                 }
@@ -487,9 +490,16 @@ fn run_with_args(args: &[String]) -> Result<()> {
     dispatch_action(action)
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
     let args: Vec<String> = env::args().collect();
-    run_with_args(&args)
+    match run_with_args(&args) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            let lang = termonet::i18n::resolve_language();
+            eprintln!("{}", err.localized(lang));
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]

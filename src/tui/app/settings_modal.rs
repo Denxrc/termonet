@@ -140,7 +140,10 @@ impl AppState {
 
                 if changed && let Err(e) = self.save_config_target(&self.config) {
                     let t = get_translations(self.config.language);
-                    self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+                    self.set_status(
+                        format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                        true,
+                    );
                 }
             }
             _ => {}

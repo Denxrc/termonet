@@ -401,4 +401,14 @@ pub const EN_TRANSLATIONS: Translations = Translations {
     cli_run_success_summary: "Successfully applied Material You theme ({mode}) across {count} program(s)!",
     cli_run_mode_dark: "dark",
     cli_run_mode_light: "light",
+
+    err_prefix_io: "I/O error",
+    err_prefix_image: "Image processing error",
+    err_prefix_video: "Video decoding error",
+    err_prefix_toml_de: "TOML deserialization error",
+    err_prefix_toml_ser: "TOML serialization error",
+    err_prefix_template: "Template engine error",
+    err_prefix_wallpaper: "Wallpaper detection error",
+    err_prefix_config: "Configuration error",
+    err_prefix_registry: "Registry error",
 };

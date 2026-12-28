@@ -35,21 +35,62 @@ pub enum TermonetError {
     Registry(String),
 }
 
+/// Localized display wrapper for [`TermonetError`] using a specific [`crate::i18n::Translations`] catalog.
+pub struct LocalizedTermonetError<'a> {
+    err: &'a TermonetError,
+    translations: &'a crate::i18n::Translations,
+}
+
+impl fmt::Display for LocalizedTermonetError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.err.fmt_with_translations(self.translations, f)
+    }
+}
+
+impl TermonetError {
+    fn fmt_with_translations(
+        &self,
+        t: &crate::i18n::Translations,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        match self {
+            Self::Io(err) => write!(f, "{}: {err}", t.err_prefix_io),
+            #[cfg(feature = "images")]
+            Self::Image(err) => write!(f, "{}: {err}", t.err_prefix_image),
+            #[cfg(feature = "video")]
+            Self::Video(msg) => write!(f, "{}: {msg}", t.err_prefix_video),
+            Self::TomlDe(err) => write!(f, "{}: {err}", t.err_prefix_toml_de),
+            Self::TomlSer(err) => write!(f, "{}: {err}", t.err_prefix_toml_ser),
+            Self::Template(msg) => write!(f, "{}: {msg}", t.err_prefix_template),
+            Self::WallpaperNotFound(msg) => write!(f, "{}: {msg}", t.err_prefix_wallpaper),
+            Self::Config(msg) => write!(f, "{}: {msg}", t.err_prefix_config),
+            Self::Registry(msg) => write!(f, "{}: {msg}", t.err_prefix_registry),
+        }
+    }
+
+    /// Returns a zero-allocation display adapter formatted with `translations`.
+    #[must_use]
+    pub fn display_with<'a>(
+        &'a self,
+        translations: &'a crate::i18n::Translations,
+    ) -> LocalizedTermonetError<'a> {
+        LocalizedTermonetError {
+            err: self,
+            translations,
+        }
+    }
+
+    /// Formats this error with the category prefix localized for `lang`.
+    #[must_use]
+    pub fn localized(&self, lang: crate::config::Language) -> String {
+        self.display_with(crate::i18n::get_translations(lang))
+            .to_string()
+    }
+}
+
 impl fmt::Display for TermonetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io(err) => write!(f, "I/O error: {err}"),
-            #[cfg(feature = "images")]
-            Self::Image(err) => write!(f, "Image processing error: {err}"),
-            #[cfg(feature = "video")]
-            Self::Video(msg) => write!(f, "Video decoding error: {msg}"),
-            Self::TomlDe(err) => write!(f, "TOML deserialization error: {err}"),
-            Self::TomlSer(err) => write!(f, "TOML serialization error: {err}"),
-            Self::Template(msg) => write!(f, "Template engine error: {msg}"),
-            Self::WallpaperNotFound(msg) => write!(f, "Wallpaper detection error: {msg}"),
-            Self::Config(msg) => write!(f, "Configuration error: {msg}"),
-            Self::Registry(msg) => write!(f, "Registry error: {msg}"),
-        }
+        self.fmt_with_translations(&crate::i18n::EN_TRANSLATIONS, f)
     }
 }
 

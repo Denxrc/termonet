@@ -19,10 +19,7 @@ impl AppState {
             self.registry_notice = None;
             if self.registry.is_some() {
                 self.run_or_spawn_registry(|reg| {
-                    let res = reg
-                        .sync_indexes_if_empty()
-                        .map(|_| ())
-                        .map_err(|e| e.to_string());
+                    let res = reg.sync_indexes_if_empty().map(|_| ());
                     RegistryTaskResult::WizardSync(res)
                 });
                 return;
@@ -43,7 +40,10 @@ impl AppState {
         }
 
         if let Err(e) = self.save_config_target(&saved_config) {
-            self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+            self.set_status(
+                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                true,
+            );
             return Err(e);
         }
 
@@ -60,7 +60,10 @@ impl AppState {
             if !wallpaper_changed && self.active_preset.is_some() {
                 self.set_status(t.wizard_saved_success.to_string(), false);
             } else if let Err(e) = self.reload_wallpaper() {
-                self.set_status(format!("{} {})", t.status_config_saved_wall_err, e), false);
+                self.set_status(
+                    format!("{} {})", t.status_config_saved_wall_err, e.display_with(t)),
+                    false,
+                );
             } else {
                 self.set_status(t.wizard_saved_success.to_string(), false);
             }
@@ -89,7 +92,10 @@ impl AppState {
                     let err = crate::error::TermonetError::Registry(
                         t.registry_unavailable_err.to_string(),
                     );
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        true,
+                    );
                     return Err(err);
                 }
                 if self.async_registry {
@@ -107,13 +113,19 @@ impl AppState {
                         let err = crate::error::TermonetError::Registry(
                             t.registry_unavailable_err.to_string(),
                         );
-                        self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                        self.set_status(
+                            format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                            true,
+                        );
                         return Err(err);
                     };
                     let prepared = match reg.prepare_install(&pending_ids, false) {
                         Ok(p) => p,
                         Err(e) => {
-                            self.set_status(format!("{} {}", t.status_error_prefix, e), true);
+                            self.set_status(
+                                format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                                true,
+                            );
                             return Err(e);
                         }
                     };
@@ -348,7 +360,10 @@ impl AppState {
                 if current_step == Some(WizardStep::Finish) && selected_idx == 2 {
                     if let Err(e) = self.finish_wizard() {
                         let t = get_translations(self.config.language);
-                        self.set_status(format!("{} {}", t.status_error_prefix, e), true);
+                        self.set_status(
+                            format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                            true,
+                        );
                     }
                 } else {
                     self.toggle_wizard_option();
@@ -497,7 +512,10 @@ impl AppState {
             if selected_idx == 2 {
                 if let Err(e) = self.finish_wizard() {
                     let t = get_translations(self.config.language);
-                    self.set_status(format!("{} {}", t.status_error_prefix, e), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                        true,
+                    );
                 }
             } else {
                 self.toggle_wizard_option();

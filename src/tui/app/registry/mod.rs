@@ -241,7 +241,11 @@ impl AppState {
                 }
                 Err(err) => {
                     let t = get_translations(self.config.language);
-                    self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
+                    self.registry_notice = Some(format!(
+                        "{} {}",
+                        t.registry_offline_notice,
+                        err.display_with(t)
+                    ));
                 }
             }
         }

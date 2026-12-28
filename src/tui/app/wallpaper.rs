@@ -85,7 +85,10 @@ impl AppState {
             } else if self.config.preset.is_some() {
                 self.config.preset = None;
                 if let Err(e) = self.save_config_target(&self.config) {
-                    self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+                    self.set_status(
+                        format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                        true,
+                    );
                 } else {
                     self.set_status(
                         format!("{} {}", t.status_seed_applied, color.to_hex()),
@@ -149,7 +152,10 @@ impl AppState {
                         self.config.wallpaper_backend = WallpaperBackend::Manual;
                         self.config.preset = None;
                         if let Err(e) = self.save_config_target(&self.config) {
-                            self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+                            self.set_status(
+                                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                                true,
+                            );
                         } else {
                             self.set_status(t.wallpaper_applied_success.to_string(), false);
                         }
@@ -160,8 +166,11 @@ impl AppState {
                 }
                 Err(e) => {
                     if let Some(input_state) = self.wallpaper_input_mut() {
-                        input_state.error_msg =
-                            Some(format!("{}: {}", t.wallpaper_error_decode, e));
+                        input_state.error_msg = Some(format!(
+                            "{}: {}",
+                            t.wallpaper_error_decode,
+                            e.display_with(t)
+                        ));
                     }
                     false
                 }
@@ -354,7 +363,12 @@ impl AppState {
                 }
                 Err(e) => {
                     self.set_status(
-                        format!("{} ({}): {}", t.wallpaper_error_decode, name, e),
+                        format!(
+                            "{} ({}): {}",
+                            t.wallpaper_error_decode,
+                            name,
+                            e.display_with(t)
+                        ),
                         true,
                     );
                 }

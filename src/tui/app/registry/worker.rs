@@ -35,7 +35,11 @@ impl AppState {
             },
             RegistryTaskResult::WizardSync(res) => {
                 if let Err(err) = res {
-                    self.registry_notice = Some(format!("{} {}", t.registry_offline_notice, err));
+                    self.registry_notice = Some(format!(
+                        "{} {}",
+                        t.registry_offline_notice,
+                        err.display_with(t)
+                    ));
                 }
                 self.refresh_catalog();
                 if self.registry_notice.is_none()
@@ -64,7 +68,10 @@ impl AppState {
                     }
                 }
                 Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        true,
+                    );
                 }
             },
             RegistryTaskResult::PrepareWizardInstall {
@@ -102,7 +109,10 @@ impl AppState {
                     }
                 }
                 Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        true,
+                    );
                 }
             },
             RegistryTaskResult::CheckUpdates(res) => match res {
@@ -168,7 +178,10 @@ impl AppState {
                     }
                 }
                 Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        true,
+                    );
                 }
             },
             RegistryTaskResult::CommitSingleInstall { id, result } => match result {
@@ -186,13 +199,17 @@ impl AppState {
                     match save_res {
                         Ok(()) => self
                             .set_status(format!("{} {}", t.registry_installed_success, id), false),
-                        Err(e) => {
-                            self.set_status(format!("{} {}", t.status_config_save_error, e), true)
-                        }
+                        Err(e) => self.set_status(
+                            format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                            true,
+                        ),
                     }
                 }
                 Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        true,
+                    );
                 }
             },
             RegistryTaskResult::CommitWizardInstall {
@@ -203,7 +220,10 @@ impl AppState {
                     let _ = self.complete_wizard_save(*saved_config);
                 }
                 Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        true,
+                    );
                 }
             },
             RegistryTaskResult::ForceUpdate { ids, result } => match result {
@@ -236,7 +256,10 @@ impl AppState {
                     }
                 }
                 Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        true,
+                    );
                 }
             },
             RegistryTaskResult::RemoveProgram { id, result } => match result {
@@ -250,13 +273,17 @@ impl AppState {
                         Ok(()) => {
                             self.set_status(format!("{} {}", t.registry_removed_success, id), false)
                         }
-                        Err(e) => {
-                            self.set_status(format!("{} {}", t.status_config_save_error, e), true)
-                        }
+                        Err(e) => self.set_status(
+                            format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                            true,
+                        ),
                     }
                 }
                 Err(err) => {
-                    self.set_status(format!("{} {}", t.status_error_prefix, err), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, err.display_with(t)),
+                        true,
+                    );
                 }
             },
         }

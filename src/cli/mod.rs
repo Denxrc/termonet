@@ -363,7 +363,10 @@ pub fn run_cli_mode_with_options(
         Err(err) => {
             eprintln!(
                 "{}",
-                render_tpl(tr.cli_run_warn_read_cache, &[("{err}", &err.to_string())])
+                render_tpl(
+                    tr.cli_run_warn_read_cache,
+                    &[("{err}", &err.display_with(tr).to_string())],
+                )
             );
             (AppStateCache::default(), None)
         }
@@ -627,10 +630,13 @@ pub fn run_cli_mode_with_options(
                         "{}",
                         render_tpl(
                             tr.cli_run_failed_program,
-                            &[("{name}", &rule.name), ("{err}", &err.to_string())]
+                            &[
+                                ("{name}", &rule.name),
+                                ("{err}", &err.display_with(tr).to_string()),
+                            ],
                         )
                     );
-                    rule_errors.push(format!("{}: {err}", rule.name));
+                    rule_errors.push(format!("{}: {}", rule.name, err.display_with(tr)));
                 }
             }
         }

@@ -378,7 +378,7 @@ pub struct ConfirmModalState {
 #[cfg(feature = "registry")]
 pub enum RegistryTaskResult {
     StartupAutoUpdate(crate::registry::AutoUpdateOutcome),
-    WizardSync(std::result::Result<(), String>),
+    WizardSync(Result<()>),
     PrepareSingleInstall {
         id: String,
         result: Result<Vec<PreparedInstall>>,

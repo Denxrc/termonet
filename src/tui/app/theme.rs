@@ -212,7 +212,10 @@ impl AppState {
                     }
                     Err(e) => {
                         let t = get_translations(self.config.language);
-                        self.set_status(format!("{} {}", t.status_error_prefix, e), true);
+                        self.set_status(
+                            format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                            true,
+                        );
                     }
                 }
             }
@@ -316,7 +319,11 @@ impl AppState {
                                 self.clamp_theme_row();
                                 if let Err(e) = self.save_config_target(&self.config) {
                                     self.set_status(
-                                        format!("{} {}", t.status_config_save_error, e),
+                                        format!(
+                                            "{} {}",
+                                            t.status_config_save_error,
+                                            e.display_with(t)
+                                        ),
                                         true,
                                     );
                                 } else {
@@ -328,7 +335,10 @@ impl AppState {
                             }
                             Err(e) => {
                                 self.restore_preview_snapshot(sp.snapshot);
-                                self.set_status(format!("{} {}", t.status_error_prefix, e), true);
+                                self.set_status(
+                                    format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                                    true,
+                                );
                             }
                         }
                     }
@@ -457,7 +467,10 @@ impl AppState {
 
                 if let Err(e) = self.save_config_target(&self.config) {
                     let t = get_translations(self.config.language);
-                    self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+                    self.set_status(
+                        format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                        true,
+                    );
                 }
             }
             _ => {}
@@ -474,7 +487,10 @@ impl AppState {
         self.refresh_theme_mode();
         if let Err(e) = self.save_config_target(&self.config) {
             let t = get_translations(self.config.language);
-            self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+            self.set_status(
+                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                true,
+            );
         }
     }
 
@@ -488,7 +504,10 @@ impl AppState {
         self.refresh_theme_mode();
         if let Err(e) = self.save_config_target(&self.config) {
             let t = get_translations(self.config.language);
-            self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+            self.set_status(
+                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                true,
+            );
         }
     }
 
@@ -502,7 +521,10 @@ impl AppState {
         self.refresh_theme_mode();
         if let Err(e) = self.save_config_target(&self.config) {
             let t = get_translations(self.config.language);
-            self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+            self.set_status(
+                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                true,
+            );
         }
     }
 
@@ -522,7 +544,10 @@ impl AppState {
 
         if let Err(e) = self.save_config_target(&self.config) {
             let t = get_translations(self.config.language);
-            self.set_status(format!("{} {}", t.status_config_save_error, e), true);
+            self.set_status(
+                format!("{} {}", t.status_config_save_error, e.display_with(t)),
+                true,
+            );
         }
     }
 

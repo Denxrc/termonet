@@ -401,4 +401,14 @@ pub const RU_TRANSLATIONS: Translations = Translations {
     cli_run_success_summary: "Тема Material You ({mode}) успешно применена для {count} программ(ы)!",
     cli_run_mode_dark: "тёмная",
     cli_run_mode_light: "светлая",
+
+    err_prefix_io: "Ошибка ввода-вывода",
+    err_prefix_image: "Ошибка обработки изображения",
+    err_prefix_video: "Ошибка декодирования видео",
+    err_prefix_toml_de: "Ошибка чтения TOML",
+    err_prefix_toml_ser: "Ошибка записи TOML",
+    err_prefix_template: "Ошибка шаблонизатора",
+    err_prefix_wallpaper: "Ошибка определения обоев",
+    err_prefix_config: "Ошибка конфигурации",
+    err_prefix_registry: "Ошибка реестра",
 };

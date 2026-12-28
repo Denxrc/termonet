@@ -280,7 +280,10 @@ impl AppState {
             KeyCode::Enter => {
                 if let Err(e) = self.apply_theme() {
                     let t = get_translations(self.config.language);
-                    self.set_status(format!("{} {}", t.status_error_prefix, e), true);
+                    self.set_status(
+                        format!("{} {}", t.status_error_prefix, e.display_with(t)),
+                        true,
+                    );
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => {

@@ -18,7 +18,7 @@ pub fn handle_list_rules() -> Result<()> {
         eprintln!(
             "{}",
             tr.cli_reg_warn_fetch_index
-                .replace("{err}", &err.to_string())
+                .replace("{err}", &err.display_with(tr).to_string())
         );
     }
 

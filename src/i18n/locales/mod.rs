@@ -416,6 +416,17 @@ pub struct Translations {
     pub cli_run_success_summary: &'static str,
     pub cli_run_mode_dark: &'static str,
     pub cli_run_mode_light: &'static str,
+
+    // Error category prefixes
+    pub err_prefix_io: &'static str,
+    pub err_prefix_image: &'static str,
+    pub err_prefix_video: &'static str,
+    pub err_prefix_toml_de: &'static str,
+    pub err_prefix_toml_ser: &'static str,
+    pub err_prefix_template: &'static str,
+    pub err_prefix_wallpaper: &'static str,
+    pub err_prefix_config: &'static str,
+    pub err_prefix_registry: &'static str,
 }
 
 impl Translations {

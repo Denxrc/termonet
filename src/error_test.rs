@@ -101,3 +101,73 @@ fn test_from_image_error_preserves_display_and_source() {
     let source = err.source().expect("Image error must expose source");
     assert_eq!(source.to_string(), inner_msg);
 }
+
+#[test]
+fn test_localized_en_matches_display_and_ru_uses_russian_prefixes() {
+    use crate::config::Language;
+    use crate::i18n::RU_TRANSLATIONS;
+
+    let mut cases: Vec<(TermonetError, &str)> = vec![
+        (
+            TermonetError::Io(io::Error::new(io::ErrorKind::NotFound, "missing file")),
+            "Ошибка ввода-вывода: missing file",
+        ),
+        (
+            TermonetError::Template("bad syntax".into()),
+            "Ошибка шаблонизатора: bad syntax",
+        ),
+        (
+            TermonetError::WallpaperNotFound("no daemon".into()),
+            "Ошибка определения обоев: no daemon",
+        ),
+        (
+            TermonetError::Config("invalid key".into()),
+            "Ошибка конфигурации: invalid key",
+        ),
+        (
+            TermonetError::Registry("bad sha256".into()),
+            "Ошибка реестра: bad sha256",
+        ),
+    ];
+
+    let de_err = toml::from_str::<toml::Value>("= invalid").unwrap_err();
+    let de_msg = de_err.to_string();
+    let expected_de_ru = format!("Ошибка чтения TOML: {de_msg}");
+    cases.push((TermonetError::TomlDe(de_err), &expected_de_ru));
+
+    struct FailingSerialize;
+    impl serde::Serialize for FailingSerialize {
+        fn serialize<S>(&self, _serializer: S) -> std::result::Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            Err(serde::ser::Error::custom("cannot serialize"))
+        }
+    }
+    let ser_err = toml::to_string(&FailingSerialize).unwrap_err();
+    let ser_msg = ser_err.to_string();
+    let expected_ser_ru = format!("Ошибка записи TOML: {ser_msg}");
+    cases.push((TermonetError::TomlSer(ser_err), &expected_ser_ru));
+
+    #[cfg(feature = "video")]
+    cases.push((
+        TermonetError::Video("truncated packet".into()),
+        "Ошибка декодирования видео: truncated packet",
+    ));
+
+    #[cfg(feature = "images")]
+    let expected_img_ru = {
+        let img_err =
+            image::ImageError::IoError(io::Error::new(io::ErrorKind::InvalidData, "bad png"));
+        let msg = format!("Ошибка обработки изображения: {img_err}");
+        (img_err, msg)
+    };
+    #[cfg(feature = "images")]
+    cases.push((TermonetError::Image(expected_img_ru.0), &expected_img_ru.1));
+
+    for (err, expected_ru) in cases {
+        assert_eq!(err.localized(Language::En), err.to_string());
+        assert_eq!(err.localized(Language::Ru), expected_ru);
+        assert_eq!(err.display_with(&RU_TRANSLATIONS).to_string(), expected_ru);
+    }
+}

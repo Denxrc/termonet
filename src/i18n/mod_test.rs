@@ -113,3 +113,27 @@ fn test_tui_style_translations_are_populated() {
     assert_ne!(en.val_style_classic, ru.val_style_classic);
     assert_ne!(en.wizard_style_classic, ru.wizard_style_classic);
 }
+
+#[test]
+fn test_error_prefix_translations_are_populated_and_distinct() {
+    let en = get_translations(crate::config::Language::En);
+    let ru = get_translations(crate::config::Language::Ru);
+
+    let pairs = [
+        (en.err_prefix_io, ru.err_prefix_io),
+        (en.err_prefix_image, ru.err_prefix_image),
+        (en.err_prefix_video, ru.err_prefix_video),
+        (en.err_prefix_toml_de, ru.err_prefix_toml_de),
+        (en.err_prefix_toml_ser, ru.err_prefix_toml_ser),
+        (en.err_prefix_template, ru.err_prefix_template),
+        (en.err_prefix_wallpaper, ru.err_prefix_wallpaper),
+        (en.err_prefix_config, ru.err_prefix_config),
+        (en.err_prefix_registry, ru.err_prefix_registry),
+    ];
+
+    for (en_prefix, ru_prefix) in pairs {
+        assert!(!en_prefix.is_empty());
+        assert!(!ru_prefix.is_empty());
+        assert_ne!(en_prefix, ru_prefix);
+    }
+}
