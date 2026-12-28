@@ -1,19 +1,108 @@
 //! Standard filesystem and XDG path resolutions for Termonet.
 
 use crate::error::{Result, TermonetError};
-use directories::{ProjectDirs, UserDirs};
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-static PROJECT_DIRS: OnceLock<Option<ProjectDirs>> = OnceLock::new();
+const APP_DIR_NAME: &str = "termonet";
+
+struct XdgProjectDirs {
+    config_dir: PathBuf,
+    state_dir: PathBuf,
+}
+
+static PROJECT_DIRS: OnceLock<Option<XdgProjectDirs>> = OnceLock::new();
+
+fn parse_absolute_dir(raw: Option<OsString>) -> Option<PathBuf> {
+    let path = PathBuf::from(raw?);
+    path.is_absolute().then_some(path)
+}
+
+fn resolve_xdg_dirs(
+    home: Option<PathBuf>,
+    xdg_config_home: Option<OsString>,
+    xdg_state_home: Option<OsString>,
+) -> Option<XdgProjectDirs> {
+    let config_base =
+        parse_absolute_dir(xdg_config_home).or_else(|| home.as_ref().map(|h| h.join(".config")))?;
+    let state_base = parse_absolute_dir(xdg_state_home)
+        .or_else(|| home.as_ref().map(|h| h.join(".local/state")))?;
+    Some(XdgProjectDirs {
+        config_dir: config_base.join(APP_DIR_NAME),
+        state_dir: state_base.join(APP_DIR_NAME),
+    })
+}
+
+#[cfg(unix)]
+fn passwd_home_dir() -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStringExt;
+
+    const DEFAULT_BUF_SIZE: usize = 1024;
+    const MAX_BUF_SIZE: usize = 65_536;
+
+    // SAFETY: `sysconf` has no preconditions and returns `-1` when indeterminate.
+    let initial_len = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
+        n if n > 0 => usize::try_from(n)
+            .ok()
+            .unwrap_or(DEFAULT_BUF_SIZE)
+            .clamp(DEFAULT_BUF_SIZE, MAX_BUF_SIZE),
+        _ => DEFAULT_BUF_SIZE,
+    };
+
+    let mut buf_len = initial_len;
+    loop {
+        let mut buf = vec![0u8; buf_len];
+        // SAFETY: `libc::passwd` is a plain C struct where all-zeros is valid before `getpwuid_r` writes to it.
+        let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+
+        // SAFETY: `buf` is initialized writable memory of length `buf.len()`; `passwd` and `result`
+        // point to live stack storage for the duration of the call.
+        let rc = unsafe {
+            libc::getpwuid_r(
+                libc::getuid(),
+                &mut passwd,
+                buf.as_mut_ptr().cast::<libc::c_char>(),
+                buf.len(),
+                &mut result,
+            )
+        };
+
+        if rc == libc::ERANGE && buf_len < MAX_BUF_SIZE {
+            buf_len = buf_len.saturating_mul(2).min(MAX_BUF_SIZE);
+            continue;
+        }
+        if rc != 0 || result.is_null() || passwd.pw_dir.is_null() {
+            return None;
+        }
+
+        // SAFETY: `getpwuid_r` succeeded with non-null `result` and `passwd.pw_dir`, which points
+        // to a NUL-terminated string inside `buf` (still alive in this scope).
+        let bytes = unsafe { CStr::from_ptr(passwd.pw_dir) }.to_bytes();
+        return (!bytes.is_empty()).then(|| PathBuf::from(OsString::from_vec(bytes.to_vec())));
+    }
+}
+
+#[cfg(not(unix))]
+fn passwd_home_dir() -> Option<PathBuf> {
+    None
+}
 
 /// Resolves standard XDG paths for configuration, state, and data.
 pub struct AppPaths;
 
 impl AppPaths {
-    fn project_dirs() -> Result<&'static ProjectDirs> {
+    fn project_dirs() -> Result<&'static XdgProjectDirs> {
         PROJECT_DIRS
-            .get_or_init(|| ProjectDirs::from("", "", "termonet"))
+            .get_or_init(|| {
+                resolve_xdg_dirs(
+                    Self::home_dir(),
+                    std::env::var_os("XDG_CONFIG_HOME"),
+                    std::env::var_os("XDG_STATE_HOME"),
+                )
+            })
             .as_ref()
             .ok_or_else(|| {
                 TermonetError::Config("Unable to determine user home or XDG directories".into())
@@ -21,7 +110,7 @@ impl AppPaths {
     }
 
     /// Resolves the current user's home directory, checking non-empty `HOME` first
-    /// and falling back to XDG/passwd `UserDirs`.
+    /// and falling back to the Unix passwd entry.
     #[must_use]
     pub fn home_dir() -> Option<PathBuf> {
         if let Some(home) = std::env::var_os("HOME")
@@ -29,12 +118,12 @@ impl AppPaths {
         {
             return Some(PathBuf::from(home));
         }
-        UserDirs::new().map(|u| u.home_dir().to_path_buf())
+        passwd_home_dir()
     }
 
     /// Returns the path to the configuration directory (`~/.config/termonet/`).
     pub fn config_dir() -> Result<PathBuf> {
-        Ok(Self::project_dirs()?.config_dir().to_path_buf())
+        Ok(Self::project_dirs()?.config_dir.clone())
     }
 
     /// Returns the path to the main configuration file (`~/.config/termonet/config.toml`).
@@ -64,9 +153,7 @@ impl AppPaths {
 
     /// Returns the path to the state directory (`~/.local/state/termonet/`).
     pub fn state_dir() -> Result<PathBuf> {
-        let dirs = Self::project_dirs()?;
-        let path = dirs.state_dir().unwrap_or_else(|| dirs.data_dir());
-        Ok(path.to_path_buf())
+        Ok(Self::project_dirs()?.state_dir.clone())
     }
 
     /// Returns the path to the cached registry indexes directory (`~/.local/state/termonet/registry_cache/`).

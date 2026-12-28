@@ -160,7 +160,7 @@ termonet/
 ├── Cargo.toml                  # Манифест (Edition 2024, MSRV 1.97, 8 feature-флагов Cargo, Thin LTO, strip = true, panic = "unwind")
 └── src/
     ├── main.rs                 # Точка входа, маршрутизация CLI/реестра/TUI и недельная проверка обновлений
-    ├── lib.rs & error.rs       # Корень крейта, feature-gated экспорты модулей и TermonetError (thiserror)
+    ├── lib.rs & error.rs       # Корень крейта, feature-gated экспорты модулей и типизированный TermonetError
     ├── cli/                    # Строгий парсер CLI, справка/--version, headless-режим и команды реестра
     ├── config/                 # Пути XDG (presets/, repos/), config.toml (Schema v7), детектор темы, state.toml
     ├── core/                   # Обработка фото/видео ("images", "video"), реестр праздников, RgbColor, MD3 + ANSI 16, 13 пресетов

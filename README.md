@@ -160,7 +160,7 @@ termonet/
 ├── Cargo.toml                  # Package manifest (Edition 2024, MSRV 1.97, 8 Cargo features, LTO, strip = true, panic = "unwind")
 └── src/
     ├── main.rs                 # Entry point, CLI/registry/TUI dispatch, weekly update check
-    ├── lib.rs & error.rs       # Crate root, feature-gated module exports, and typed TermonetError (thiserror)
+    ├── lib.rs & error.rs       # Crate root, feature-gated module exports, and typed TermonetError
     ├── cli/                    # Strict CLI parser, help/version formatting, headless apply & registry commands
     ├── config/                 # XDG paths (presets/, repos/), Schema v7 config.toml, system dark detector, state.toml
     ├── core/                   # Image/video preprocessing ("images", "video"), holiday registry, RgbColor, MD3 + ANSI 16, 13 presets

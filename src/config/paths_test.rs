@@ -64,3 +64,77 @@ fn test_normalize_lexical_and_resolve_from_base() {
         );
     }
 }
+
+#[test]
+fn test_parse_absolute_dir() {
+    assert_eq!(parse_absolute_dir(None), None);
+    assert_eq!(parse_absolute_dir(Some(OsString::from(""))), None);
+    assert_eq!(parse_absolute_dir(Some(OsString::from("rel/path"))), None);
+    assert_eq!(parse_absolute_dir(Some(OsString::from("./rel"))), None);
+    assert_eq!(
+        parse_absolute_dir(Some(OsString::from("/tmp/xdg"))),
+        Some(PathBuf::from("/tmp/xdg"))
+    );
+}
+
+#[test]
+fn test_resolve_xdg_dirs_defaults_and_overrides() {
+    let home = PathBuf::from("/home/tester");
+
+    let defaults = resolve_xdg_dirs(Some(home.clone()), None, None).unwrap();
+    assert_eq!(defaults.config_dir, home.join(".config/termonet"));
+    assert_eq!(defaults.state_dir, home.join(".local/state/termonet"));
+
+    let overridden = resolve_xdg_dirs(
+        Some(home.clone()),
+        Some(OsString::from("/custom/config")),
+        Some(OsString::from("/custom/state")),
+    )
+    .unwrap();
+    assert_eq!(
+        overridden.config_dir,
+        PathBuf::from("/custom/config/termonet")
+    );
+    assert_eq!(
+        overridden.state_dir,
+        PathBuf::from("/custom/state/termonet")
+    );
+
+    let relative_ignored = resolve_xdg_dirs(
+        Some(home.clone()),
+        Some(OsString::from("relative/config")),
+        Some(OsString::from("")),
+    )
+    .unwrap();
+    assert_eq!(relative_ignored.config_dir, home.join(".config/termonet"));
+    assert_eq!(
+        relative_ignored.state_dir,
+        home.join(".local/state/termonet")
+    );
+
+    assert!(resolve_xdg_dirs(None, None, None).is_none());
+    assert!(resolve_xdg_dirs(None, Some(OsString::from("/custom/config")), None).is_none());
+    assert!(resolve_xdg_dirs(None, None, Some(OsString::from("/custom/state"))).is_none());
+
+    let no_home_both_set = resolve_xdg_dirs(
+        None,
+        Some(OsString::from("/etc/xdg")),
+        Some(OsString::from("/var/state")),
+    )
+    .unwrap();
+    assert_eq!(
+        no_home_both_set.config_dir,
+        PathBuf::from("/etc/xdg/termonet")
+    );
+    assert_eq!(
+        no_home_both_set.state_dir,
+        PathBuf::from("/var/state/termonet")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_passwd_home_dir_returns_absolute_path() {
+    let home = passwd_home_dir().expect("unix passwd entry should exist for current uid");
+    assert!(home.is_absolute());
+}
